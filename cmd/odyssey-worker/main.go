@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 
 	"github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
@@ -12,8 +13,8 @@ import (
 
 func main() {
 	ctx := context.Background()
-	mem := store.NewMemoryStore()
-	rt := runtime.New(mem, mem, mem)
+	stores := newStores()
+	rt := runtime.New(stores, stores, stores)
 
 	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
 		Plugin: hello.NewPlugin(),
@@ -38,4 +39,20 @@ func main() {
 		len(result.Checkpoints),
 		len(result.DLQItems),
 	)
+}
+
+func newStores() interface {
+	runtime.TaskStore
+	runtime.EventStore
+	runtime.CheckpointStore
+} {
+	dir := os.Getenv("ODYSSEY_STORE_DIR")
+	if dir == "" {
+		return store.NewMemoryStore()
+	}
+	fileStore, err := store.NewFileStore(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return fileStore
 }
