@@ -25,4 +25,6 @@ cat .odyssey-data/odyssey-store.json
 - `go test ./...` passes.
 - Worker demo completes.
 - Failure path creates a DLQ item.
+- Restore path writes a `task.restored` event and pauses the task.
+- Restore fails closed when checkpoint event history is missing.
 - Runtime docs stay aligned with code.

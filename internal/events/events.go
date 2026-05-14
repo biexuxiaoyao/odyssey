@@ -9,6 +9,7 @@ const (
 	TaskStarted       Type = "task.started"
 	TaskCompleted     Type = "task.completed"
 	TaskFailed        Type = "task.failed"
+	TaskRestored      Type = "task.restored"
 	StateTransitioned Type = "state.transitioned"
 )
 

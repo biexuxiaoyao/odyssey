@@ -81,6 +81,17 @@ func (s *MemoryStore) CreateCheckpoint(_ context.Context, cp checkpoint.Checkpoi
 	return nil
 }
 
+func (s *MemoryStore) GetCheckpoint(_ context.Context, taskID string, checkpointID string) (checkpoint.Checkpoint, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, cp := range s.checkpoints[taskID] {
+		if cp.ID == checkpointID {
+			return cp, nil
+		}
+	}
+	return checkpoint.Checkpoint{}, fmt.Errorf("checkpoint %q not found for task %q", checkpointID, taskID)
+}
+
 func (s *MemoryStore) ListCheckpoints(_ context.Context, taskID string) ([]checkpoint.Checkpoint, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

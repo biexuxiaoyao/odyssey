@@ -10,11 +10,12 @@ const (
 )
 
 type Checkpoint struct {
-	ID        string
-	TaskID    string
-	Type      Type
-	State     string
-	CreatedAt time.Time
+	ID          string
+	TaskID      string
+	Type        Type
+	State       string
+	LastEventID string
+	CreatedAt   time.Time
 }
 
 func New(id string, taskID string, checkpointType Type, state string) Checkpoint {
@@ -25,4 +26,9 @@ func New(id string, taskID string, checkpointType Type, state string) Checkpoint
 		State:     state,
 		CreatedAt: time.Now().UTC(),
 	}
+}
+
+func (c Checkpoint) WithLastEventID(eventID string) Checkpoint {
+	c.LastEventID = eventID
+	return c
 }

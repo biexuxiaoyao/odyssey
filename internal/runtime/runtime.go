@@ -26,6 +26,7 @@ type EventStore interface {
 
 type CheckpointStore interface {
 	CreateCheckpoint(context.Context, checkpoint.Checkpoint) error
+	GetCheckpoint(context.Context, string, string) (checkpoint.Checkpoint, error)
 	ListCheckpoints(context.Context, string) ([]checkpoint.Checkpoint, error)
 	EnqueueDLQ(context.Context, dlq.Item) error
 	ListDLQ(context.Context, string) ([]dlq.Item, error)
@@ -63,6 +64,12 @@ type RunResult struct {
 	Events      []events.Event
 	Checkpoints []checkpoint.Checkpoint
 	DLQItems    []dlq.Item
+}
+
+type RestoreTaskRequest struct {
+	TaskID       string
+	CheckpointID string
+	Reason       string
 }
 
 func New(tasks TaskStore, events EventStore, checkpoints CheckpointStore) *Runtime {
@@ -136,7 +143,10 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	}
 
 	for task.Status == TaskStatusRunning {
-		before := checkpoint.New(r.ids.NewID("chk"), task.ID, checkpoint.BeforeTransition, task.CurrentState)
+		before, err := r.newCheckpoint(ctx, task.ID, checkpoint.BeforeTransition, task.CurrentState)
+		if err != nil {
+			return RunResult{}, err
+		}
 		if err := r.checkpoints.CreateCheckpoint(ctx, before); err != nil {
 			return RunResult{}, err
 		}
@@ -193,7 +203,10 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			return RunResult{}, err
 		}
 
-		after := checkpoint.New(r.ids.NewID("chk"), task.ID, checkpoint.AfterTransition, task.CurrentState)
+		after, err := r.newCheckpoint(ctx, task.ID, checkpoint.AfterTransition, task.CurrentState)
+		if err != nil {
+			return RunResult{}, err
+		}
 		if err := r.checkpoints.CreateCheckpoint(ctx, after); err != nil {
 			return RunResult{}, err
 		}
@@ -217,6 +230,93 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 		Checkpoints: checkpoints,
 		DLQItems:    dlqItems,
 	}, nil
+}
+
+func (r *Runtime) RestoreTask(ctx context.Context, req RestoreTaskRequest) (Task, error) {
+	if req.TaskID == "" {
+		return Task{}, errors.New("task ID is required")
+	}
+	if req.CheckpointID == "" {
+		return Task{}, errors.New("checkpoint ID is required")
+	}
+	task, err := r.tasks.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return Task{}, err
+	}
+	cp, err := r.checkpoints.GetCheckpoint(ctx, req.TaskID, req.CheckpointID)
+	if err != nil {
+		return Task{}, err
+	}
+	if cp.TaskID != task.ID {
+		return Task{}, fmt.Errorf("checkpoint %q does not belong to task %q", cp.ID, task.ID)
+	}
+	if err := r.validateCheckpointEvent(ctx, cp); err != nil {
+		return Task{}, err
+	}
+
+	previousState := task.CurrentState
+	previousStatus := task.Status
+	task.CurrentState = cp.State
+	task.Status = TaskStatusPaused
+	task.UpdatedAt = r.clock.Now()
+	if err := r.tasks.UpdateTask(ctx, task); err != nil {
+		return Task{}, err
+	}
+
+	payload := map[string]string{
+		"checkpoint_id":   cp.ID,
+		"checkpoint_type": string(cp.Type),
+		"last_event_id":   cp.LastEventID,
+		"from_state":      previousState,
+		"to_state":        task.CurrentState,
+		"from_status":     string(previousStatus),
+		"to_status":       string(task.Status),
+	}
+	if req.Reason != "" {
+		payload["reason"] = req.Reason
+	}
+	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskRestored, payload)); err != nil {
+		return Task{}, err
+	}
+	return task, nil
+}
+
+func (r *Runtime) newCheckpoint(ctx context.Context, taskID string, checkpointType checkpoint.Type, state string) (checkpoint.Checkpoint, error) {
+	lastEventID, err := r.lastEventID(ctx, taskID)
+	if err != nil {
+		return checkpoint.Checkpoint{}, err
+	}
+	if lastEventID == "" {
+		return checkpoint.Checkpoint{}, fmt.Errorf("cannot create checkpoint for task %q without event history", taskID)
+	}
+	return checkpoint.New(r.ids.NewID("chk"), taskID, checkpointType, state).WithLastEventID(lastEventID), nil
+}
+
+func (r *Runtime) validateCheckpointEvent(ctx context.Context, cp checkpoint.Checkpoint) error {
+	if cp.LastEventID == "" {
+		return fmt.Errorf("checkpoint %q has no event reference", cp.ID)
+	}
+	eventsList, err := r.events.ListEvents(ctx, cp.TaskID)
+	if err != nil {
+		return err
+	}
+	for _, event := range eventsList {
+		if event.ID == cp.LastEventID {
+			return nil
+		}
+	}
+	return fmt.Errorf("checkpoint %q references missing event %q", cp.ID, cp.LastEventID)
+}
+
+func (r *Runtime) lastEventID(ctx context.Context, taskID string) (string, error) {
+	eventsList, err := r.events.ListEvents(ctx, taskID)
+	if err != nil {
+		return "", err
+	}
+	if len(eventsList) == 0 {
+		return "", nil
+	}
+	return eventsList[len(eventsList)-1].ID, nil
 }
 
 func cloneInput(input map[string]string) map[string]string {

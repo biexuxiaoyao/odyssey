@@ -36,7 +36,7 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 	if err := first.AppendEvent(ctx, events.New(task.ID, events.TaskCreated, map[string]string{"state": "created"})); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.CreateCheckpoint(ctx, checkpoint.New("chk_1", task.ID, checkpoint.BeforeTransition, "created")); err != nil {
+	if err := first.CreateCheckpoint(ctx, checkpoint.New("chk_1", task.ID, checkpoint.BeforeTransition, "created").WithLastEventID("evt_1")); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.EnqueueDLQ(ctx, dlq.New("dlq_1", task.ID, "created", assertErr("boom"))); err != nil {
@@ -65,7 +65,7 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(gotCheckpoints) != 1 || gotCheckpoints[0].ID != "chk_1" {
+	if len(gotCheckpoints) != 1 || gotCheckpoints[0].ID != "chk_1" || gotCheckpoints[0].LastEventID != "evt_1" {
 		t.Fatalf("unexpected checkpoints after reload: %#v", gotCheckpoints)
 	}
 	gotDLQ, err := second.ListDLQ(ctx, task.ID)
