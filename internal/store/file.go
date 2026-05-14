@@ -12,6 +12,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
 	"github.com/odyssey-ai/odyssey/internal/dlq"
 	"github.com/odyssey-ai/odyssey/internal/events"
+	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 )
 
@@ -29,6 +30,7 @@ type fileStoreData struct {
 	Events      map[string][]events.Event          `json:"events"`
 	Checkpoints map[string][]checkpoint.Checkpoint `json:"checkpoints"`
 	DLQ         map[string][]dlq.Item              `json:"dlq"`
+	Invocations map[string]idempotency.Invocation  `json:"invocations"`
 	NextEventID int                                `json:"next_event_id"`
 }
 
@@ -130,6 +132,20 @@ func (s *FileStore) ListDLQ(_ context.Context, taskID string) ([]dlq.Item, error
 	return append([]dlq.Item(nil), s.data.DLQ[taskID]...), nil
 }
 
+func (s *FileStore) GetInvocation(_ context.Context, key string) (idempotency.Invocation, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	invocation, ok := s.data.Invocations[key]
+	return invocation, ok, nil
+}
+
+func (s *FileStore) SaveInvocation(_ context.Context, invocation idempotency.Invocation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.Invocations[invocation.Key] = invocation
+	return s.flush()
+}
+
 func (s *FileStore) load() error {
 	s.data = newFileStoreData()
 	bytes, err := os.ReadFile(s.path)
@@ -181,5 +197,8 @@ func (d *fileStoreData) ensure() {
 	}
 	if d.DLQ == nil {
 		d.DLQ = map[string][]dlq.Item{}
+	}
+	if d.Invocations == nil {
+		d.Invocations = map[string]idempotency.Invocation{}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
 	"github.com/odyssey-ai/odyssey/internal/dlq"
 	"github.com/odyssey-ai/odyssey/internal/events"
+	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 )
 
@@ -17,6 +18,7 @@ type MemoryStore struct {
 	events      map[string][]events.Event
 	checkpoints map[string][]checkpoint.Checkpoint
 	dlq         map[string][]dlq.Item
+	invocations map[string]idempotency.Invocation
 	nextEventID int
 }
 
@@ -26,6 +28,7 @@ func NewMemoryStore() *MemoryStore {
 		events:      map[string][]events.Event{},
 		checkpoints: map[string][]checkpoint.Checkpoint{},
 		dlq:         map[string][]dlq.Item{},
+		invocations: map[string]idempotency.Invocation{},
 	}
 }
 
@@ -109,4 +112,18 @@ func (s *MemoryStore) ListDLQ(_ context.Context, taskID string) ([]dlq.Item, err
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]dlq.Item(nil), s.dlq[taskID]...), nil
+}
+
+func (s *MemoryStore) GetInvocation(_ context.Context, key string) (idempotency.Invocation, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	invocation, ok := s.invocations[key]
+	return invocation, ok, nil
+}
+
+func (s *MemoryStore) SaveInvocation(_ context.Context, invocation idempotency.Invocation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.invocations[invocation.Key] = invocation
+	return nil
 }

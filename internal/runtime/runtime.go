@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
 	"github.com/odyssey-ai/odyssey/internal/dlq"
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/fsm"
+	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
 )
 
@@ -32,10 +35,23 @@ type CheckpointStore interface {
 	ListDLQ(context.Context, string) ([]dlq.Item, error)
 }
 
+type InvocationStore interface {
+	GetInvocation(context.Context, string) (idempotency.Invocation, bool, error)
+	SaveInvocation(context.Context, idempotency.Invocation) error
+}
+
+type Store interface {
+	TaskStore
+	EventStore
+	CheckpointStore
+	InvocationStore
+}
+
 type Runtime struct {
 	tasks       TaskStore
 	events      EventStore
 	checkpoints CheckpointStore
+	invocations InvocationStore
 	ids         IDGenerator
 	clock       Clock
 }
@@ -72,11 +88,12 @@ type RestoreTaskRequest struct {
 	Reason       string
 }
 
-func New(tasks TaskStore, events EventStore, checkpoints CheckpointStore) *Runtime {
+func New(store Store) *Runtime {
 	return &Runtime{
-		tasks:       tasks,
-		events:      events,
-		checkpoints: checkpoints,
+		tasks:       store,
+		events:      store,
+		checkpoints: store,
+		invocations: store,
 		ids:         RandomIDGenerator{},
 		clock:       SystemClock{},
 	}
@@ -166,7 +183,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			break
 		}
 
-		if err := plugin.Execute(ctx, plugins.ExecutionContext{
+		if err := r.executePlugin(ctx, task, plugin, plugins.ExecutionContext{
 			TaskID: task.ID,
 			State:  task.CurrentState,
 			Input:  cloneInput(task.Input),
@@ -281,6 +298,73 @@ func (r *Runtime) RestoreTask(ctx context.Context, req RestoreTaskRequest) (Task
 	return task, nil
 }
 
+func (r *Runtime) executePlugin(ctx context.Context, task Task, plugin plugins.Plugin, execCtx plugins.ExecutionContext) error {
+	inputHash := idempotency.Hash(task.ID, task.PluginID, task.PluginVersion, execCtx.State, stableInput(execCtx.Input))
+	key := idempotency.Key("plugin.execute", task.ID, task.PluginID, task.PluginVersion, execCtx.State, inputHash)
+	if existing, ok, err := r.invocations.GetInvocation(ctx, key); err != nil {
+		return err
+	} else if ok && existing.Status == idempotency.InvocationCompleted && existing.InputHash == inputHash {
+		return r.events.AppendEvent(ctx, events.New(task.ID, events.InvocationDeduped, map[string]string{
+			"invocation_key": key,
+			"state":          execCtx.State,
+			"operation":      "plugin.execute",
+		}))
+	}
+
+	now := r.clock.Now()
+	invocation := idempotency.Invocation{
+		Key:       key,
+		TaskID:    task.ID,
+		State:     execCtx.State,
+		Operation: "plugin.execute",
+		InputHash: inputHash,
+		Status:    idempotency.InvocationStarted,
+		CreatedAt: now,
+	}
+	if err := r.invocations.SaveInvocation(ctx, invocation); err != nil {
+		return err
+	}
+	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.InvocationStarted, map[string]string{
+		"invocation_key": key,
+		"state":          execCtx.State,
+		"operation":      invocation.Operation,
+		"input_hash":     inputHash,
+	})); err != nil {
+		return err
+	}
+
+	if err := plugin.Execute(ctx, execCtx); err != nil {
+		invocation.Status = idempotency.InvocationFailed
+		invocation.Error = err.Error()
+		invocation.CompletedAt = r.clock.Now()
+		if saveErr := r.invocations.SaveInvocation(ctx, invocation); saveErr != nil {
+			return saveErr
+		}
+		if eventErr := r.events.AppendEvent(ctx, events.New(task.ID, events.InvocationFailed, map[string]string{
+			"invocation_key": key,
+			"state":          execCtx.State,
+			"operation":      invocation.Operation,
+			"error":          err.Error(),
+		})); eventErr != nil {
+			return eventErr
+		}
+		return err
+	}
+
+	invocation.Status = idempotency.InvocationCompleted
+	invocation.OutputHash = idempotency.Hash("ok")
+	invocation.CompletedAt = r.clock.Now()
+	if err := r.invocations.SaveInvocation(ctx, invocation); err != nil {
+		return err
+	}
+	return r.events.AppendEvent(ctx, events.New(task.ID, events.InvocationDone, map[string]string{
+		"invocation_key": key,
+		"state":          execCtx.State,
+		"operation":      invocation.Operation,
+		"output_hash":    invocation.OutputHash,
+	}))
+}
+
 func (r *Runtime) newCheckpoint(ctx context.Context, taskID string, checkpointType checkpoint.Type, state string) (checkpoint.Checkpoint, error) {
 	lastEventID, err := r.lastEventID(ctx, taskID)
 	if err != nil {
@@ -317,6 +401,25 @@ func (r *Runtime) lastEventID(ctx context.Context, taskID string) (string, error
 		return "", nil
 	}
 	return eventsList[len(eventsList)-1].ID, nil
+}
+
+func stableInput(input map[string]string) string {
+	if len(input) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(input))
+	for key := range input {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var builder strings.Builder
+	for _, key := range keys {
+		builder.WriteString(key)
+		builder.WriteByte('=')
+		builder.WriteString(input[key])
+		builder.WriteByte('\n')
+	}
+	return builder.String()
 }
 
 func cloneInput(input map[string]string) map[string]string {

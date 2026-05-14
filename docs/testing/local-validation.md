@@ -27,4 +27,5 @@ cat .odyssey-data/odyssey-store.json
 - Failure path creates a DLQ item.
 - Restore path writes a `task.restored` event and pauses the task.
 - Restore fails closed when checkpoint event history is missing.
+- Repeated completed plugin invocation emits `invocation.deduped`.
 - Runtime docs stay aligned with code.

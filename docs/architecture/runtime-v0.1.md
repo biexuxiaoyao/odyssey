@@ -9,9 +9,10 @@ Odyssey v0.1 starts with a small local runtime loop:
 5. Worker loads task.
 6. Worker creates before-transition checkpoint.
 7. Plugin executes state hook.
-8. Runtime commits state transition event.
-9. Worker creates after-transition checkpoint.
-10. Runtime marks task complete or sends failures to DLQ.
+8. Runtime records invocation completion, failure, or deduplication.
+9. Runtime commits state transition event.
+10. Worker creates after-transition checkpoint.
+11. Runtime marks task complete or sends failures to DLQ.
 
 This is intentionally narrow. The first engineering milestone is correctness of state progression and audit, not distributed scale.
 
@@ -28,3 +29,16 @@ The v0.1 restore path is intentionally conservative:
 7. Runtime appends a `task.restored` event with previous state, target state, reason, and checkpoint event reference.
 
 Restore fails closed if the checkpoint does not reference a valid event.
+
+## Invocation Idempotency
+
+Plugin execution is wrapped in an invocation envelope:
+
+1. Runtime derives an invocation key from task ID, plugin ID, plugin version, state, and normalized input hash.
+2. Runtime checks whether the same invocation already completed.
+3. If completed, runtime emits `invocation.deduped` and skips plugin execution.
+4. If not completed, runtime records `invocation.started`.
+5. Runtime executes the plugin.
+6. Runtime records `invocation.completed` or `invocation.failed`.
+
+This is the first step toward retry-safe LLM and tool execution.

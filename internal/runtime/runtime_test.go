@@ -2,10 +2,14 @@ package runtime_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
+	"github.com/odyssey-ai/odyssey/internal/events"
+	"github.com/odyssey-ai/odyssey/internal/fsm"
+	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
 )
@@ -13,7 +17,7 @@ import (
 func TestRuntimeCompletesHelloWorldTask(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore()
-	rt := runtime.New(mem, mem, mem)
+	rt := runtime.New(mem)
 
 	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
 		Plugin: hello.NewPlugin(),
@@ -36,12 +40,15 @@ func TestRuntimeCompletesHelloWorldTask(t *testing.T) {
 	if len(result.Checkpoints) == 0 {
 		t.Fatal("expected checkpoints")
 	}
+	if countEvents(result.Events, events.InvocationDone) == 0 {
+		t.Fatal("expected invocation completed events")
+	}
 }
 
 func TestRuntimeRoutesPluginFailureToDLQ(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore()
-	rt := runtime.New(mem, mem, mem)
+	rt := runtime.New(mem)
 
 	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
 		Plugin: hello.NewPlugin(),
@@ -66,7 +73,7 @@ func TestRuntimeRoutesPluginFailureToDLQ(t *testing.T) {
 func TestRuntimeRestoresTaskFromCheckpoint(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore()
-	rt := runtime.New(mem, mem, mem)
+	rt := runtime.New(mem)
 
 	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
 		Plugin: hello.NewPlugin(),
@@ -126,7 +133,7 @@ func TestRuntimeRestoresTaskFromCheckpoint(t *testing.T) {
 func TestRuntimeRestoreFailsClosedWhenCheckpointHasNoEventReference(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore()
-	rt := runtime.New(mem, mem, mem)
+	rt := runtime.New(mem)
 
 	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
 		Plugin: hello.NewPlugin(),
@@ -156,4 +163,108 @@ func checkpointWithoutEvent(id string, taskID string, state string) checkpoint.C
 		Type:   checkpoint.AfterTransition,
 		State:  state,
 	}
+}
+
+func TestRuntimeDeduplicatesCompletedPluginInvocation(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+	plugin := &countingPlugin{}
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: plugin,
+		Input:  map[string]string{"message": "hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := rt.ExecutePluginForTest(ctx, task, plugin, plugins.ExecutionContext{
+		TaskID: task.ID,
+		State:  task.CurrentState,
+		Input:  task.Input,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.ExecutePluginForTest(ctx, task, plugin, plugins.ExecutionContext{
+		TaskID: task.ID,
+		State:  task.CurrentState,
+		Input:  task.Input,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if plugin.calls != 1 {
+		t.Fatalf("expected plugin to execute once, got %d", plugin.calls)
+	}
+	taskEvents, err := mem.ListEvents(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countEvents(taskEvents, events.InvocationDeduped) != 1 {
+		t.Fatalf("expected one dedup event, got events %#v", taskEvents)
+	}
+}
+
+func TestRuntimeRecordsFailedInvocation(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+	plugin := &countingPlugin{err: errors.New("boom")}
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: plugin,
+		Input:  map[string]string{"message": "hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = rt.ExecutePluginForTest(ctx, task, plugin, plugins.ExecutionContext{
+		TaskID: task.ID,
+		State:  task.CurrentState,
+		Input:  task.Input,
+	})
+	if err == nil {
+		t.Fatal("expected plugin error")
+	}
+	taskEvents, err := mem.ListEvents(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countEvents(taskEvents, events.InvocationFailed) != 1 {
+		t.Fatalf("expected failed invocation event, got events %#v", taskEvents)
+	}
+}
+
+type countingPlugin struct {
+	calls int
+	err   error
+}
+
+func (p *countingPlugin) Manifest() plugins.Manifest {
+	return plugins.Manifest{ID: "test.counting", Name: "Counting", Version: "0.1.0"}
+}
+
+func (p *countingPlugin) Definition() fsm.Definition {
+	return fsm.Definition{
+		InitialState: "created",
+		States:       []string{"created", "done"},
+		Transitions:  []fsm.Transition{{From: "created", To: "done", Trigger: "complete"}},
+	}
+}
+
+func (p *countingPlugin) Execute(context.Context, plugins.ExecutionContext) error {
+	p.calls++
+	return p.err
+}
+
+func countEvents(eventList []events.Event, eventType events.Type) int {
+	count := 0
+	for _, event := range eventList {
+		if event.Type == eventType {
+			count++
+		}
+	}
+	return count
 }

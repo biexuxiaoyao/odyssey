@@ -8,6 +8,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
 	"github.com/odyssey-ai/odyssey/internal/dlq"
 	"github.com/odyssey-ai/odyssey/internal/events"
+	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 )
 
@@ -40,6 +41,9 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := first.EnqueueDLQ(ctx, dlq.New("dlq_1", task.ID, "created", assertErr("boom"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.SaveInvocation(ctx, testInvocation("inv_1", task.ID)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,10 +79,29 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 	if len(gotDLQ) != 1 || gotDLQ[0].Error != "boom" {
 		t.Fatalf("unexpected DLQ after reload: %#v", gotDLQ)
 	}
+	gotInvocation, ok, err := second.GetInvocation(ctx, "inv_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || gotInvocation.TaskID != task.ID {
+		t.Fatalf("unexpected invocation after reload: %#v ok=%v", gotInvocation, ok)
+	}
 }
 
 type assertErr string
 
 func (e assertErr) Error() string {
 	return string(e)
+}
+
+func testInvocation(key string, taskID string) idempotency.Invocation {
+	return idempotency.Invocation{
+		Key:       key,
+		TaskID:    taskID,
+		State:     "created",
+		Operation: "plugin.execute",
+		InputHash: "input_hash",
+		Status:    idempotency.InvocationCompleted,
+		CreatedAt: time.Date(2026, 5, 14, 12, 0, 0, 0, time.UTC),
+	}
 }

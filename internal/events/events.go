@@ -11,6 +11,10 @@ const (
 	TaskFailed        Type = "task.failed"
 	TaskRestored      Type = "task.restored"
 	StateTransitioned Type = "state.transitioned"
+	InvocationStarted Type = "invocation.started"
+	InvocationDeduped Type = "invocation.deduped"
+	InvocationDone    Type = "invocation.completed"
+	InvocationFailed  Type = "invocation.failed"
 )
 
 type Event struct {

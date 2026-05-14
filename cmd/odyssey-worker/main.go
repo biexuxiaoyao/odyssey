@@ -14,7 +14,7 @@ import (
 func main() {
 	ctx := context.Background()
 	stores := newStores()
-	rt := runtime.New(stores, stores, stores)
+	rt := runtime.New(stores)
 
 	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
 		Plugin: hello.NewPlugin(),
@@ -41,11 +41,7 @@ func main() {
 	)
 }
 
-func newStores() interface {
-	runtime.TaskStore
-	runtime.EventStore
-	runtime.CheckpointStore
-} {
+func newStores() runtime.Store {
 	dir := os.Getenv("ODYSSEY_STORE_DIR")
 	if dir == "" {
 		return store.NewMemoryStore()
