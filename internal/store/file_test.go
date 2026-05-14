@@ -65,6 +65,13 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 	if gotTask.ID != task.ID || gotTask.Input["message"] != "hello" {
 		t.Fatalf("unexpected task after reload: %#v", gotTask)
 	}
+	gotTasks, err := second.ListTasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotTasks) != 1 || gotTasks[0].ID != task.ID {
+		t.Fatalf("unexpected task list after reload: %#v", gotTasks)
+	}
 	gotEvents, err := second.ListEvents(ctx, task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +99,13 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 	}
 	if !ok || gotInvocation.TaskID != task.ID {
 		t.Fatalf("unexpected invocation after reload: %#v ok=%v", gotInvocation, ok)
+	}
+	gotInvocations, err := second.ListInvocations(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotInvocations) != 1 || gotInvocations[0].Key != "inv_1" {
+		t.Fatalf("unexpected invocations after reload: %#v", gotInvocations)
 	}
 	task.CurrentState = "running"
 	if err := second.UpdateTaskWithLease(ctx, task, "lease_1"); err != nil {

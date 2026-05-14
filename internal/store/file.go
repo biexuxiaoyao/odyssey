@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -71,6 +72,19 @@ func (s *FileStore) GetTask(_ context.Context, taskID string) (runtime.Task, err
 		return runtime.Task{}, fmt.Errorf("task %q not found", taskID)
 	}
 	return task.Clone(), nil
+}
+
+func (s *FileStore) ListTasks(_ context.Context) ([]runtime.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tasks := make([]runtime.Task, 0, len(s.data.Tasks))
+	for _, task := range s.data.Tasks {
+		tasks = append(tasks, task.Clone())
+	}
+	sort.Slice(tasks, func(i, j int) bool {
+		return tasks[i].CreatedAt.Before(tasks[j].CreatedAt)
+	})
+	return tasks, nil
 }
 
 func (s *FileStore) UpdateTask(_ context.Context, task runtime.Task) error {
@@ -164,6 +178,21 @@ func (s *FileStore) SaveInvocation(_ context.Context, invocation idempotency.Inv
 	defer s.mu.Unlock()
 	s.data.Invocations[invocation.Key] = invocation
 	return s.flush()
+}
+
+func (s *FileStore) ListInvocations(_ context.Context, taskID string) ([]idempotency.Invocation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	invocations := make([]idempotency.Invocation, 0)
+	for _, invocation := range s.data.Invocations {
+		if invocation.TaskID == taskID {
+			invocations = append(invocations, invocation)
+		}
+	}
+	sort.Slice(invocations, func(i, j int) bool {
+		return invocations[i].CreatedAt.Before(invocations[j].CreatedAt)
+	})
+	return invocations, nil
 }
 
 func (s *FileStore) AcquireLease(_ context.Context, lease scheduler.Lease, now time.Time) error {

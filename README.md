@@ -56,6 +56,7 @@ Go is required to build and test the project.
 ```bash
 go test ./...
 go run ./cmd/odyssey-worker
+go run ./cmd/odysseyctl --store .odyssey-data tasks
 ```
 
 ## Design Commitments
@@ -75,4 +76,3 @@ Read the guiding materials first:
 - `docs/materials/00-governance/PROJECT_CHARTER.md`
 - `docs/materials/01-requirements/PRD_CORE_RUNTIME.md`
 - `docs/materials/02-design/IDEMPOTENCY_AND_STATE_CONSISTENCY.md`
-

@@ -1,0 +1,136 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"text/tabwriter"
+
+	"github.com/odyssey-ai/odyssey/internal/store"
+)
+
+func main() {
+	if err := run(context.Background(), os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("odysseyctl", flag.ContinueOnError)
+	storeDir := flags.String("store", ".odyssey-data", "path to Odyssey file store directory")
+	format := flags.String("format", "table", "output format: table or json")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	remaining := flags.Args()
+	if len(remaining) == 0 {
+		return usage(flags)
+	}
+
+	fileStore, err := store.NewFileStore(*storeDir)
+	if err != nil {
+		return err
+	}
+	command := remaining[0]
+	switch command {
+	case "tasks":
+		tasks, err := fileStore.ListTasks(ctx)
+		if err != nil {
+			return err
+		}
+		if *format == "json" {
+			return writeJSON(tasks)
+		}
+		writer := newTable()
+		fmt.Fprintln(writer, "TASK ID\tSTATUS\tSTATE\tPLUGIN\tUPDATED")
+		for _, task := range tasks {
+			fmt.Fprintf(writer, "%s\t%s\t%s\t%s@%s\t%s\n", task.ID, task.Status, task.CurrentState, task.PluginID, task.PluginVersion, task.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"))
+		}
+		return writer.Flush()
+	case "show":
+		taskID, err := requireTaskID(remaining)
+		if err != nil {
+			return err
+		}
+		task, err := fileStore.GetTask(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		return writeJSON(task)
+	case "events":
+		taskID, err := requireTaskID(remaining)
+		if err != nil {
+			return err
+		}
+		items, err := fileStore.ListEvents(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		return writeJSON(items)
+	case "checkpoints":
+		taskID, err := requireTaskID(remaining)
+		if err != nil {
+			return err
+		}
+		items, err := fileStore.ListCheckpoints(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		return writeJSON(items)
+	case "dlq":
+		taskID, err := requireTaskID(remaining)
+		if err != nil {
+			return err
+		}
+		items, err := fileStore.ListDLQ(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		return writeJSON(items)
+	case "invocations":
+		taskID, err := requireTaskID(remaining)
+		if err != nil {
+			return err
+		}
+		items, err := fileStore.ListInvocations(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		return writeJSON(items)
+	default:
+		return usage(flags)
+	}
+}
+
+func requireTaskID(args []string) (string, error) {
+	if len(args) < 2 || args[1] == "" {
+		return "", fmt.Errorf("task ID is required")
+	}
+	return args[1], nil
+}
+
+func writeJSON(value any) error {
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(value)
+}
+
+func newTable() *tabwriter.Writer {
+	return tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+}
+
+func usage(flags *flag.FlagSet) error {
+	fmt.Fprintln(flags.Output(), "usage: odysseyctl [--store DIR] [--format table|json] <command> [task_id]")
+	fmt.Fprintln(flags.Output(), "")
+	fmt.Fprintln(flags.Output(), "commands:")
+	fmt.Fprintln(flags.Output(), "  tasks")
+	fmt.Fprintln(flags.Output(), "  show <task_id>")
+	fmt.Fprintln(flags.Output(), "  events <task_id>")
+	fmt.Fprintln(flags.Output(), "  checkpoints <task_id>")
+	fmt.Fprintln(flags.Output(), "  dlq <task_id>")
+	fmt.Fprintln(flags.Output(), "  invocations <task_id>")
+	return flag.ErrHelp
+}

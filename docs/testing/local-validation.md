@@ -20,6 +20,15 @@ ODYSSEY_STORE_DIR=.odyssey-data go run ./cmd/odyssey-worker
 cat .odyssey-data/odyssey-store.json
 ```
 
+To inspect local task state:
+
+```bash
+go run ./cmd/odysseyctl --store .odyssey-data tasks
+go run ./cmd/odysseyctl --store .odyssey-data events <task_id>
+go run ./cmd/odysseyctl --store .odyssey-data checkpoints <task_id>
+go run ./cmd/odysseyctl --store .odyssey-data invocations <task_id>
+```
+
 ## Required Before v0.1
 
 - `go test ./...` passes.

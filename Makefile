@@ -9,6 +9,8 @@ run-server:
 run-worker:
 	go run ./cmd/odyssey-worker
 
+ctl:
+	go run ./cmd/odysseyctl --store .odyssey-data tasks
+
 fmt:
 	gofmt -w cmd internal examples
-
