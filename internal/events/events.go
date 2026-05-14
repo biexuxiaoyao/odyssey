@@ -15,6 +15,9 @@ const (
 	InvocationDeduped Type = "invocation.deduped"
 	InvocationDone    Type = "invocation.completed"
 	InvocationFailed  Type = "invocation.failed"
+	LeaseAcquired     Type = "lease.acquired"
+	LeaseReleased     Type = "lease.released"
+	LeaseRejected     Type = "lease.rejected"
 )
 
 type Event struct {

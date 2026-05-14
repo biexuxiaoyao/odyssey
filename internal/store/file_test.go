@@ -10,6 +10,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
+	"github.com/odyssey-ai/odyssey/internal/scheduler"
 )
 
 func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
@@ -44,6 +45,9 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := first.SaveInvocation(ctx, testInvocation("inv_1", task.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.AcquireLease(ctx, testLease(task.ID), createdAt); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,6 +90,10 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 	if !ok || gotInvocation.TaskID != task.ID {
 		t.Fatalf("unexpected invocation after reload: %#v ok=%v", gotInvocation, ok)
 	}
+	task.CurrentState = "running"
+	if err := second.UpdateTaskWithLease(ctx, task, "lease_1"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type assertErr string
@@ -104,4 +112,9 @@ func testInvocation(key string, taskID string) idempotency.Invocation {
 		Status:    idempotency.InvocationCompleted,
 		CreatedAt: time.Date(2026, 5, 14, 12, 0, 0, 0, time.UTC),
 	}
+}
+
+func testLease(taskID string) scheduler.Lease {
+	now := time.Date(2026, 5, 14, 12, 0, 0, 0, time.UTC)
+	return scheduler.NewLease(taskID, "lease_1", "worker_1", now, time.Minute)
 }

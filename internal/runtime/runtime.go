@@ -14,12 +14,14 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/fsm"
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
+	"github.com/odyssey-ai/odyssey/internal/scheduler"
 )
 
 type TaskStore interface {
 	CreateTask(context.Context, Task) error
 	GetTask(context.Context, string) (Task, error)
 	UpdateTask(context.Context, Task) error
+	UpdateTaskWithLease(context.Context, Task, string) error
 }
 
 type EventStore interface {
@@ -40,11 +42,17 @@ type InvocationStore interface {
 	SaveInvocation(context.Context, idempotency.Invocation) error
 }
 
+type LeaseStore interface {
+	AcquireLease(context.Context, scheduler.Lease, time.Time) error
+	ReleaseLease(context.Context, string, string) error
+}
+
 type Store interface {
 	TaskStore
 	EventStore
 	CheckpointStore
 	InvocationStore
+	LeaseStore
 }
 
 type Runtime struct {
@@ -52,8 +60,10 @@ type Runtime struct {
 	events      EventStore
 	checkpoints CheckpointStore
 	invocations InvocationStore
+	leases      LeaseStore
 	ids         IDGenerator
 	clock       Clock
+	leaseTTL    time.Duration
 }
 
 type IDGenerator interface {
@@ -94,8 +104,10 @@ func New(store Store) *Runtime {
 		events:      store,
 		checkpoints: store,
 		invocations: store,
+		leases:      store,
 		ids:         RandomIDGenerator{},
 		clock:       SystemClock{},
+		leaseTTL:    30 * time.Second,
 	}
 }
 
@@ -137,6 +149,23 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	if err != nil {
 		return RunResult{}, err
 	}
+	lease := scheduler.NewLease(task.ID, r.ids.NewID("lease"), "odyssey-worker", r.clock.Now(), r.leaseTTL)
+	if err := r.leases.AcquireLease(ctx, lease, r.clock.Now()); err != nil {
+		_ = r.events.AppendEvent(ctx, events.New(task.ID, events.LeaseRejected, map[string]string{
+			"worker_id": "odyssey-worker",
+			"error":     err.Error(),
+		}))
+		return RunResult{}, err
+	}
+	defer func() {
+		_ = r.leases.ReleaseLease(ctx, task.ID, lease.LeaseToken)
+	}()
+	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.LeaseAcquired, map[string]string{
+		"lease_token": lease.LeaseToken,
+		"worker_id":   lease.WorkerID,
+	})); err != nil {
+		return RunResult{}, err
+	}
 
 	plugin := plugins.Lookup(task.PluginID)
 	if plugin == nil {
@@ -150,7 +179,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 
 	task.Status = TaskStatusRunning
 	task.UpdatedAt = r.clock.Now()
-	if err := r.tasks.UpdateTask(ctx, task); err != nil {
+	if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
 		return RunResult{}, err
 	}
 	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskStarted, map[string]string{
@@ -172,7 +201,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 		if !ok {
 			task.Status = TaskStatusDone
 			task.UpdatedAt = r.clock.Now()
-			if err := r.tasks.UpdateTask(ctx, task); err != nil {
+			if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
 				return RunResult{}, err
 			}
 			if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskCompleted, map[string]string{
@@ -194,7 +223,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			}
 			task.Status = TaskStatusFailed
 			task.UpdatedAt = r.clock.Now()
-			if updateErr := r.tasks.UpdateTask(ctx, task); updateErr != nil {
+			if updateErr := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); updateErr != nil {
 				return RunResult{}, updateErr
 			}
 			if eventErr := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskFailed, map[string]string{
@@ -210,7 +239,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 		task.CurrentState = next.To
 		task.CurrentAttempt++
 		task.UpdatedAt = r.clock.Now()
-		if err := r.tasks.UpdateTask(ctx, task); err != nil {
+		if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
 			return RunResult{}, err
 		}
 		if err := r.events.AppendEvent(ctx, events.New(task.ID, events.StateTransitioned, map[string]string{
@@ -229,6 +258,12 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 		}
 	}
 
+	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.LeaseReleased, map[string]string{
+		"lease_token": lease.LeaseToken,
+		"worker_id":   lease.WorkerID,
+	})); err != nil {
+		return RunResult{}, err
+	}
 	eventsList, err := r.events.ListEvents(ctx, task.ID)
 	if err != nil {
 		return RunResult{}, err

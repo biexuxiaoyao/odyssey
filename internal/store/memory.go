@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
 	"github.com/odyssey-ai/odyssey/internal/dlq"
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
+	"github.com/odyssey-ai/odyssey/internal/scheduler"
 )
 
 type MemoryStore struct {
@@ -19,6 +21,7 @@ type MemoryStore struct {
 	checkpoints map[string][]checkpoint.Checkpoint
 	dlq         map[string][]dlq.Item
 	invocations map[string]idempotency.Invocation
+	leases      map[string]scheduler.Lease
 	nextEventID int
 }
 
@@ -29,6 +32,7 @@ func NewMemoryStore() *MemoryStore {
 		checkpoints: map[string][]checkpoint.Checkpoint{},
 		dlq:         map[string][]dlq.Item{},
 		invocations: map[string]idempotency.Invocation{},
+		leases:      map[string]scheduler.Lease{},
 	}
 }
 
@@ -57,6 +61,23 @@ func (s *MemoryStore) UpdateTask(_ context.Context, task runtime.Task) error {
 	defer s.mu.Unlock()
 	if _, ok := s.tasks[task.ID]; !ok {
 		return fmt.Errorf("task %q not found", task.ID)
+	}
+	s.tasks[task.ID] = task.Clone()
+	return nil
+}
+
+func (s *MemoryStore) UpdateTaskWithLease(_ context.Context, task runtime.Task, leaseToken string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tasks[task.ID]; !ok {
+		return fmt.Errorf("task %q not found", task.ID)
+	}
+	lease, ok := s.leases[task.ID]
+	if !ok {
+		return fmt.Errorf("task %q has no active lease", task.ID)
+	}
+	if lease.LeaseToken != leaseToken {
+		return fmt.Errorf("stale lease token for task %q", task.ID)
 	}
 	s.tasks[task.ID] = task.Clone()
 	return nil
@@ -125,5 +146,29 @@ func (s *MemoryStore) SaveInvocation(_ context.Context, invocation idempotency.I
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.invocations[invocation.Key] = invocation
+	return nil
+}
+
+func (s *MemoryStore) AcquireLease(_ context.Context, lease scheduler.Lease, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.leases[lease.TaskID]; ok && !existing.IsExpired(now) && existing.LeaseToken != lease.LeaseToken {
+		return fmt.Errorf("task %q already leased by %s", lease.TaskID, existing.WorkerID)
+	}
+	s.leases[lease.TaskID] = lease
+	return nil
+}
+
+func (s *MemoryStore) ReleaseLease(_ context.Context, taskID string, leaseToken string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.leases[taskID]
+	if !ok {
+		return nil
+	}
+	if existing.LeaseToken != leaseToken {
+		return fmt.Errorf("stale lease token for task %q", taskID)
+	}
+	delete(s.leases, taskID)
 	return nil
 }

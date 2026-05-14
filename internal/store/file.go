@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
 	"github.com/odyssey-ai/odyssey/internal/dlq"
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
+	"github.com/odyssey-ai/odyssey/internal/scheduler"
 )
 
 const fileStoreVersion = 1
@@ -31,6 +33,7 @@ type fileStoreData struct {
 	Checkpoints map[string][]checkpoint.Checkpoint `json:"checkpoints"`
 	DLQ         map[string][]dlq.Item              `json:"dlq"`
 	Invocations map[string]idempotency.Invocation  `json:"invocations"`
+	Leases      map[string]scheduler.Lease         `json:"leases"`
 	NextEventID int                                `json:"next_event_id"`
 }
 
@@ -75,6 +78,23 @@ func (s *FileStore) UpdateTask(_ context.Context, task runtime.Task) error {
 	defer s.mu.Unlock()
 	if _, ok := s.data.Tasks[task.ID]; !ok {
 		return fmt.Errorf("task %q not found", task.ID)
+	}
+	s.data.Tasks[task.ID] = task.Clone()
+	return s.flush()
+}
+
+func (s *FileStore) UpdateTaskWithLease(_ context.Context, task runtime.Task, leaseToken string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.data.Tasks[task.ID]; !ok {
+		return fmt.Errorf("task %q not found", task.ID)
+	}
+	lease, ok := s.data.Leases[task.ID]
+	if !ok {
+		return fmt.Errorf("task %q has no active lease", task.ID)
+	}
+	if lease.LeaseToken != leaseToken {
+		return fmt.Errorf("stale lease token for task %q", task.ID)
 	}
 	s.data.Tasks[task.ID] = task.Clone()
 	return s.flush()
@@ -146,6 +166,30 @@ func (s *FileStore) SaveInvocation(_ context.Context, invocation idempotency.Inv
 	return s.flush()
 }
 
+func (s *FileStore) AcquireLease(_ context.Context, lease scheduler.Lease, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.data.Leases[lease.TaskID]; ok && !existing.IsExpired(now) && existing.LeaseToken != lease.LeaseToken {
+		return fmt.Errorf("task %q already leased by %s", lease.TaskID, existing.WorkerID)
+	}
+	s.data.Leases[lease.TaskID] = lease
+	return s.flush()
+}
+
+func (s *FileStore) ReleaseLease(_ context.Context, taskID string, leaseToken string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.data.Leases[taskID]
+	if !ok {
+		return nil
+	}
+	if existing.LeaseToken != leaseToken {
+		return fmt.Errorf("stale lease token for task %q", taskID)
+	}
+	delete(s.data.Leases, taskID)
+	return s.flush()
+}
+
 func (s *FileStore) load() error {
 	s.data = newFileStoreData()
 	bytes, err := os.ReadFile(s.path)
@@ -200,5 +244,8 @@ func (d *fileStoreData) ensure() {
 	}
 	if d.Invocations == nil {
 		d.Invocations = map[string]idempotency.Invocation{}
+	}
+	if d.Leases == nil {
+		d.Leases = map[string]scheduler.Lease{}
 	}
 }

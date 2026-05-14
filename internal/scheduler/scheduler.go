@@ -10,3 +10,18 @@ type Lease struct {
 	HeartbeatAt time.Time
 	ExpiresAt   time.Time
 }
+
+func NewLease(taskID string, leaseToken string, workerID string, now time.Time, ttl time.Duration) Lease {
+	return Lease{
+		TaskID:      taskID,
+		LeaseToken:  leaseToken,
+		WorkerID:    workerID,
+		AcquiredAt:  now,
+		HeartbeatAt: now,
+		ExpiresAt:   now.Add(ttl),
+	}
+}
+
+func (l Lease) IsExpired(now time.Time) bool {
+	return !l.ExpiresAt.After(now)
+}

@@ -7,12 +7,14 @@ Odyssey v0.1 starts with a small local runtime loop:
 3. Persist task.
 4. Append task event.
 5. Worker loads task.
-6. Worker creates before-transition checkpoint.
-7. Plugin executes state hook.
-8. Runtime records invocation completion, failure, or deduplication.
-9. Runtime commits state transition event.
-10. Worker creates after-transition checkpoint.
-11. Runtime marks task complete or sends failures to DLQ.
+6. Worker acquires a task lease with a fencing token.
+7. Worker creates before-transition checkpoint.
+8. Plugin executes state hook.
+9. Runtime records invocation completion, failure, or deduplication.
+10. Runtime commits state transition event through the active lease token.
+11. Worker creates after-transition checkpoint.
+12. Runtime marks task complete or sends failures to DLQ.
+13. Worker releases the task lease.
 
 This is intentionally narrow. The first engineering milestone is correctness of state progression and audit, not distributed scale.
 
@@ -42,3 +44,18 @@ Plugin execution is wrapped in an invocation envelope:
 6. Runtime records `invocation.completed` or `invocation.failed`.
 
 This is the first step toward retry-safe LLM and tool execution.
+
+## Worker Lease and Fencing
+
+`RunTask` acquires a lease before mutating task state. The store rejects task updates unless the caller provides the active lease token.
+
+This prevents a stale worker from committing a state transition after another worker has taken over the task.
+
+Current v0.1 lease behavior:
+
+1. Runtime creates a lease token and worker ID.
+2. Store accepts the lease if no active unexpired lease exists.
+3. Store rejects competing active leases.
+4. Store allows takeover after lease expiration.
+5. Task state updates from worker execution must pass `UpdateTaskWithLease`.
+6. Runtime emits `lease.acquired`, `lease.rejected`, and `lease.released` events.
