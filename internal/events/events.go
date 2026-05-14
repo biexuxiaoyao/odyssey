@@ -1,0 +1,41 @@
+package events
+
+import "time"
+
+type Type string
+
+const (
+	TaskCreated       Type = "task.created"
+	TaskStarted       Type = "task.started"
+	TaskCompleted     Type = "task.completed"
+	TaskFailed        Type = "task.failed"
+	StateTransitioned Type = "state.transitioned"
+)
+
+type Event struct {
+	ID        string
+	TaskID    string
+	Type      Type
+	Payload   map[string]string
+	CreatedAt time.Time
+}
+
+func New(taskID string, eventType Type, payload map[string]string) Event {
+	return Event{
+		TaskID:    taskID,
+		Type:      eventType,
+		Payload:   clonePayload(payload),
+		CreatedAt: time.Now().UTC(),
+	}
+}
+
+func clonePayload(payload map[string]string) map[string]string {
+	if payload == nil {
+		return map[string]string{}
+	}
+	next := make(map[string]string, len(payload))
+	for key, value := range payload {
+		next[key] = value
+	}
+	return next
+}
