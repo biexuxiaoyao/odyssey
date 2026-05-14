@@ -176,6 +176,24 @@ func (s *FileStore) AcquireLease(_ context.Context, lease scheduler.Lease, now t
 	return s.flush()
 }
 
+func (s *FileStore) RenewLease(_ context.Context, taskID string, leaseToken string, now time.Time, ttl time.Duration) (scheduler.Lease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.data.Leases[taskID]
+	if !ok {
+		return scheduler.Lease{}, fmt.Errorf("task %q has no active lease", taskID)
+	}
+	if existing.LeaseToken != leaseToken {
+		return scheduler.Lease{}, fmt.Errorf("stale lease token for task %q", taskID)
+	}
+	if existing.IsExpired(now) {
+		return scheduler.Lease{}, fmt.Errorf("lease for task %q expired", taskID)
+	}
+	renewed := existing.Renew(now, ttl)
+	s.data.Leases[taskID] = renewed
+	return renewed, s.flush()
+}
+
 func (s *FileStore) ReleaseLease(_ context.Context, taskID string, leaseToken string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

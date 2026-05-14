@@ -49,6 +49,9 @@ func TestRuntimeCompletesHelloWorldTask(t *testing.T) {
 	if countEvents(result.Events, events.LeaseReleased) != 1 {
 		t.Fatal("expected lease released event")
 	}
+	if countEvents(result.Events, events.LeaseRenewed) == 0 {
+		t.Fatal("expected lease renewed events")
+	}
 }
 
 func TestRuntimeRoutesPluginFailureToDLQ(t *testing.T) {

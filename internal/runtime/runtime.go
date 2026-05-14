@@ -44,6 +44,7 @@ type InvocationStore interface {
 
 type LeaseStore interface {
 	AcquireLease(context.Context, scheduler.Lease, time.Time) error
+	RenewLease(context.Context, string, string, time.Time, time.Duration) (scheduler.Lease, error)
 	ReleaseLease(context.Context, string, string) error
 }
 
@@ -189,6 +190,9 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	}
 
 	for task.Status == TaskStatusRunning {
+		if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {
+			return RunResult{}, err
+		}
 		before, err := r.newCheckpoint(ctx, task.ID, checkpoint.BeforeTransition, task.CurrentState)
 		if err != nil {
 			return RunResult{}, err
@@ -234,6 +238,9 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			}
 			break
 		}
+		if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {
+			return RunResult{}, err
+		}
 
 		previous := task.CurrentState
 		task.CurrentState = next.To
@@ -246,6 +253,9 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			"from": previous,
 			"to":   task.CurrentState,
 		})); err != nil {
+			return RunResult{}, err
+		}
+		if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {
 			return RunResult{}, err
 		}
 
@@ -397,6 +407,18 @@ func (r *Runtime) executePlugin(ctx context.Context, task Task, plugin plugins.P
 		"state":          execCtx.State,
 		"operation":      invocation.Operation,
 		"output_hash":    invocation.OutputHash,
+	}))
+}
+
+func (r *Runtime) renewLease(ctx context.Context, taskID string, leaseToken string) error {
+	lease, err := r.leases.RenewLease(ctx, taskID, leaseToken, r.clock.Now(), r.leaseTTL)
+	if err != nil {
+		return err
+	}
+	return r.events.AppendEvent(ctx, events.New(taskID, events.LeaseRenewed, map[string]string{
+		"lease_token": lease.LeaseToken,
+		"worker_id":   lease.WorkerID,
+		"expires_at":  lease.ExpiresAt.Format(time.RFC3339Nano),
 	}))
 }
 

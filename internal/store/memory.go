@@ -159,6 +159,24 @@ func (s *MemoryStore) AcquireLease(_ context.Context, lease scheduler.Lease, now
 	return nil
 }
 
+func (s *MemoryStore) RenewLease(_ context.Context, taskID string, leaseToken string, now time.Time, ttl time.Duration) (scheduler.Lease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.leases[taskID]
+	if !ok {
+		return scheduler.Lease{}, fmt.Errorf("task %q has no active lease", taskID)
+	}
+	if existing.LeaseToken != leaseToken {
+		return scheduler.Lease{}, fmt.Errorf("stale lease token for task %q", taskID)
+	}
+	if existing.IsExpired(now) {
+		return scheduler.Lease{}, fmt.Errorf("lease for task %q expired", taskID)
+	}
+	renewed := existing.Renew(now, ttl)
+	s.leases[taskID] = renewed
+	return renewed, nil
+}
+
 func (s *MemoryStore) ReleaseLease(_ context.Context, taskID string, leaseToken string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

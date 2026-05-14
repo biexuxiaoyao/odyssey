@@ -50,6 +50,9 @@ func TestFileStorePersistsTaskEventsCheckpointsAndDLQ(t *testing.T) {
 	if err := first.AcquireLease(ctx, testLease(task.ID), createdAt); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := first.RenewLease(ctx, task.ID, "lease_1", createdAt.Add(time.Second), time.Minute); err != nil {
+		t.Fatal(err)
+	}
 
 	second, err := NewFileStore(dir)
 	if err != nil {

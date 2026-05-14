@@ -25,3 +25,9 @@ func NewLease(taskID string, leaseToken string, workerID string, now time.Time, 
 func (l Lease) IsExpired(now time.Time) bool {
 	return !l.ExpiresAt.After(now)
 }
+
+func (l Lease) Renew(now time.Time, ttl time.Duration) Lease {
+	l.HeartbeatAt = now
+	l.ExpiresAt = now.Add(ttl)
+	return l
+}

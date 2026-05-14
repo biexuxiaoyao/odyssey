@@ -29,4 +29,5 @@ cat .odyssey-data/odyssey-store.json
 - Restore fails closed when checkpoint event history is missing.
 - Repeated completed plugin invocation emits `invocation.deduped`.
 - Worker state updates require the active lease token.
+- Worker lease renewals emit `lease.renewed` and reject stale/expired tokens.
 - Runtime docs stay aligned with code.

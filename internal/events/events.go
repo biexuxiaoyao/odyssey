@@ -16,6 +16,7 @@ const (
 	InvocationDone    Type = "invocation.completed"
 	InvocationFailed  Type = "invocation.failed"
 	LeaseAcquired     Type = "lease.acquired"
+	LeaseRenewed      Type = "lease.renewed"
 	LeaseReleased     Type = "lease.released"
 	LeaseRejected     Type = "lease.rejected"
 )

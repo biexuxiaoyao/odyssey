@@ -58,4 +58,7 @@ Current v0.1 lease behavior:
 3. Store rejects competing active leases.
 4. Store allows takeover after lease expiration.
 5. Task state updates from worker execution must pass `UpdateTaskWithLease`.
-6. Runtime emits `lease.acquired`, `lease.rejected`, and `lease.released` events.
+6. Runtime renews the lease at loop and commit boundaries.
+7. Runtime emits `lease.acquired`, `lease.renewed`, `lease.rejected`, and `lease.released` events.
+
+The current implementation uses explicit renewal points rather than a background ticker. A later worker runtime can add periodic heartbeat while long-running plugin calls are in flight.

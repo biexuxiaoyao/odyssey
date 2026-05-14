@@ -106,3 +106,48 @@ func TestStoresRejectActiveLeaseAndAllowExpiredTakeover(t *testing.T) {
 		})
 	}
 }
+
+func TestStoresRenewLeaseExtendsHeartbeatAndExpiry(t *testing.T) {
+	for _, tt := range contractStores(t) {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)
+			stores := tt.store
+			lease := scheduler.NewLease("task_renew", "lease_1", "worker_1", now, time.Minute)
+			if err := stores.AcquireLease(ctx, lease, now); err != nil {
+				t.Fatal(err)
+			}
+			renewedAt := now.Add(30 * time.Second)
+			renewed, err := stores.RenewLease(ctx, lease.TaskID, lease.LeaseToken, renewedAt, 2*time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !renewed.HeartbeatAt.Equal(renewedAt) {
+				t.Fatalf("expected heartbeat at %s, got %s", renewedAt, renewed.HeartbeatAt)
+			}
+			if !renewed.ExpiresAt.Equal(renewedAt.Add(2 * time.Minute)) {
+				t.Fatalf("unexpected expiry: %s", renewed.ExpiresAt)
+			}
+		})
+	}
+}
+
+func TestStoresRejectRenewWithStaleOrExpiredLease(t *testing.T) {
+	for _, tt := range contractStores(t) {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)
+			stores := tt.store
+			lease := scheduler.NewLease("task_bad_renew", "lease_1", "worker_1", now, time.Minute)
+			if err := stores.AcquireLease(ctx, lease, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := stores.RenewLease(ctx, lease.TaskID, "wrong_token", now.Add(10*time.Second), time.Minute); err == nil {
+				t.Fatal("expected stale renew to fail")
+			}
+			if _, err := stores.RenewLease(ctx, lease.TaskID, lease.LeaseToken, now.Add(2*time.Minute), time.Minute); err == nil {
+				t.Fatal("expected expired renew to fail")
+			}
+		})
+	}
+}
