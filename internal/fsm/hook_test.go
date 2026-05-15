@@ -273,3 +273,268 @@ func TestHook_Timeout(t *testing.T) {
 		t.Fatal("expected timeout error")
 	}
 }
+
+// TestHook_TransactionSuccess verifies that a successful full transition
+// produces a completed transaction.
+func TestHook_TransactionSuccess(t *testing.T) {
+	ctx := context.Background()
+	registry := fsm.NewHookRegistry()
+
+	registry.RegisterExitHook("created", fsm.Hook{
+		Name: "exit-created",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{Success: true}, nil
+		},
+	})
+
+	registry.RegisterTransitionHook("created", "running", fsm.Hook{
+		Name: "transition-created-running",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{Success: true}, nil
+		},
+	})
+
+	registry.RegisterEnterHook("running", fsm.Hook{
+		Name: "enter-running",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{Success: true}, nil
+		},
+	})
+
+	result, tx := registry.ExecuteFullTransitionWithTx(ctx, "created", "running", fsm.HookInput{
+		TaskID: "task-1",
+		TaskContext: map[string]interface{}{
+			"key": "value",
+		},
+	})
+
+	if !result.Success {
+		t.Fatalf("expected success, got error: %v", result.Error)
+	}
+	if tx == nil {
+		t.Fatal("expected non-nil transaction")
+	}
+	if !tx.Completed {
+		t.Fatal("expected transaction to be completed")
+	}
+	if len(tx.ExecutedHooks) != 3 {
+		t.Fatalf("expected 3 executed hooks, got %d: %v", len(tx.ExecutedHooks), tx.ExecutedHooks)
+	}
+	if tx.ContextBefore["key"] != "value" {
+		t.Fatalf("expected context before to contain key=value, got %v", tx.ContextBefore)
+	}
+}
+
+// TestHook_TransactionRollback verifies that when a hook fails mid-chain,
+// the transaction is not completed and rollback can be called.
+func TestHook_TransactionRollback(t *testing.T) {
+	ctx := context.Background()
+	registry := fsm.NewHookRegistry()
+
+	var rollbackCalled bool
+
+	registry.RegisterExitHook("created", fsm.Hook{
+		Name: "exit-created",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{
+				Success: true,
+				NewTaskContext: map[string]interface{}{
+					"exit_done": true,
+				},
+				RollbackFn: func(ctx context.Context) error {
+					rollbackCalled = true
+					return nil
+				},
+			}, nil
+		},
+	})
+
+	registry.RegisterTransitionHook("created", "running", fsm.Hook{
+		Name: "transition-fail",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{Success: false}, errors.New("transition failed")
+		},
+	})
+
+	registry.RegisterEnterHook("running", fsm.Hook{
+		Name: "enter-running",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{Success: true}, nil
+		},
+	})
+
+	result, tx := registry.ExecuteFullTransitionWithTx(ctx, "created", "running", fsm.HookInput{
+		TaskID: "task-1",
+		TaskContext: map[string]interface{}{
+			"key": "original",
+		},
+	})
+
+	if result.Success {
+		t.Fatal("expected failure")
+	}
+	if result.FailedHook != "transition-fail" {
+		t.Fatalf("expected failed hook 'transition-fail', got %q", result.FailedHook)
+	}
+	if tx.Completed {
+		t.Fatal("expected transaction to NOT be completed")
+	}
+	if len(tx.ExecutedHooks) != 1 || tx.ExecutedHooks[0] != "exit-created" {
+		t.Fatalf("expected only exit-created executed, got %v", tx.ExecutedHooks)
+	}
+
+	// Perform rollback
+	err := tx.Rollback(ctx)
+	if err != nil {
+		t.Fatalf("rollback failed: %v", err)
+	}
+	if !rollbackCalled {
+		t.Fatal("expected exit-created rollback to be called")
+	}
+}
+
+// TestHook_TransactionRollbackOrder verifies that rollback is called in
+// reverse order of execution.
+func TestHook_TransactionRollbackOrder(t *testing.T) {
+	ctx := context.Background()
+	registry := fsm.NewHookRegistry()
+
+	var rollbackOrder []string
+
+	registry.RegisterExitHook("created", fsm.Hook{
+		Name: "exit-created",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{
+				Success: true,
+				RollbackFn: func(ctx context.Context) error {
+					rollbackOrder = append(rollbackOrder, "exit-created")
+					return nil
+				},
+			}, nil
+		},
+	})
+
+	registry.RegisterTransitionHook("created", "running", fsm.Hook{
+		Name: "transition-created-running",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{
+				Success: true,
+				RollbackFn: func(ctx context.Context) error {
+					rollbackOrder = append(rollbackOrder, "transition")
+					return nil
+				},
+			}, nil
+		},
+	})
+
+	registry.RegisterEnterHook("running", fsm.Hook{
+		Name: "enter-fail",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{Success: false}, errors.New("enter failed")
+		},
+	})
+
+	result, tx := registry.ExecuteFullTransitionWithTx(ctx, "created", "running", fsm.HookInput{
+		TaskID: "task-1",
+	})
+
+	if result.Success {
+		t.Fatal("expected failure")
+	}
+
+	err := tx.Rollback(ctx)
+	if err != nil {
+		t.Fatalf("rollback failed: %v", err)
+	}
+
+	if len(rollbackOrder) != 2 {
+		t.Fatalf("expected 2 rollbacks, got %d: %v", len(rollbackOrder), rollbackOrder)
+	}
+	// Rollback should be in reverse order: transition first, then exit
+	if rollbackOrder[0] != "transition" {
+		t.Fatalf("expected first rollback to be 'transition', got %q", rollbackOrder[0])
+	}
+	if rollbackOrder[1] != "exit-created" {
+		t.Fatalf("expected second rollback to be 'exit-created', got %q", rollbackOrder[1])
+	}
+}
+
+// TestHook_TransactionContextRestore verifies that the transaction
+// captures ContextBefore and ContextAfter correctly.
+func TestHook_TransactionContextRestore(t *testing.T) {
+	ctx := context.Background()
+	registry := fsm.NewHookRegistry()
+
+	registry.RegisterExitHook("created", fsm.Hook{
+		Name: "exit-created",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{
+				Success: true,
+				NewTaskContext: map[string]interface{}{
+					"phase": "exited",
+					"exit_ts": "2024-01-01T00:00:00Z",
+				},
+			}, nil
+		},
+	})
+
+	registry.RegisterTransitionHook("created", "running", fsm.Hook{
+		Name: "transition-created-running",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{
+				Success: true,
+				NewTaskContext: map[string]interface{}{
+					"phase": "transitioned",
+					"trans_ts": "2024-01-01T00:01:00Z",
+				},
+			}, nil
+		},
+	})
+
+	registry.RegisterEnterHook("running", fsm.Hook{
+		Name: "enter-running",
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return fsm.HookOutput{
+				Success: true,
+				NewTaskContext: map[string]interface{}{
+					"phase": "entered",
+					"enter_ts": "2024-01-01T00:02:00Z",
+				},
+			}, nil
+		},
+	})
+
+	originalContext := map[string]interface{}{
+		"phase": "initial",
+	}
+
+	result, tx := registry.ExecuteFullTransitionWithTx(ctx, "created", "running", fsm.HookInput{
+		TaskID:      "task-1",
+		TaskContext: originalContext,
+	})
+
+	if !result.Success {
+		t.Fatalf("expected success, got error: %v", result.Error)
+	}
+	if !tx.Completed {
+		t.Fatal("expected transaction to be completed")
+	}
+
+	// Verify ContextBefore captures the original context
+	if tx.ContextBefore["phase"] != "initial" {
+		t.Fatalf("expected ContextBefore phase=initial, got %v", tx.ContextBefore["phase"])
+	}
+
+	// Verify ContextAfter captures the final context
+	if tx.ContextAfter["phase"] != "entered" {
+		t.Fatalf("expected ContextAfter phase=entered, got %v", tx.ContextAfter["phase"])
+	}
+	if tx.ContextAfter["enter_ts"] != "2024-01-01T00:02:00Z" {
+		t.Fatalf("expected ContextAfter enter_ts, got %v", tx.ContextAfter["enter_ts"])
+	}
+
+	// Verify that the original context map was not mutated
+	if originalContext["phase"] != "initial" {
+		t.Fatal("expected original context to remain unchanged")
+	}
+}

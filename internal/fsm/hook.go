@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 )
 
@@ -51,6 +52,7 @@ type HookOutput struct {
 	NewPluginContext map[string]interface{}
 	KnowledgeWrites []KnowledgeWrite
 	Error           error
+	RollbackFn      func(ctx context.Context) error // Optional rollback for this hook
 }
 
 // KnowledgeWrite represents a write to the knowledge layer
@@ -69,6 +71,19 @@ type HookResult struct {
 	FinalTaskContext map[string]interface{}
 	FinalPluginContext map[string]interface{}
 	KnowledgeWrites  []KnowledgeWrite
+}
+
+// HookTransaction tracks hook execution for rollback support
+type HookTransaction struct {
+	ExecutedHooks []string
+	Writes        []KnowledgeWrite
+	ContextBefore map[string]interface{}
+	ContextAfter  map[string]interface{}
+	Completed     bool
+	RollbackFns   []struct {
+		Name string
+		Fn   func(ctx context.Context) error
+	}
 }
 
 // HookRegistry manages hooks
@@ -276,6 +291,25 @@ func (r *HookRegistry) ExecuteTransitionHooks(ctx context.Context, fromState, to
 
 // ExecuteFullTransition executes all hooks for a transition: exit -> transition -> enter
 func (r *HookRegistry) ExecuteFullTransition(ctx context.Context, fromState, toState string, input HookInput) HookResult {
+	result, _ := r.ExecuteFullTransitionWithTx(ctx, fromState, toState, input)
+	return result
+}
+
+// ExecuteFullTransitionWithTx executes all hooks for a transition with transaction support.
+// It tracks executed hooks and their rollback functions, allowing rollback on failure.
+func (r *HookRegistry) ExecuteFullTransitionWithTx(ctx context.Context, fromState, toState string, input HookInput) (HookResult, *HookTransaction) {
+	tx := &HookTransaction{
+		ExecutedHooks: []string{},
+		Writes:        []KnowledgeWrite{},
+		ContextBefore: copyMap(input.TaskContext),
+		ContextAfter:  nil,
+		Completed:     false,
+		RollbackFns:   []struct {
+			Name string
+			Fn   func(ctx context.Context) error
+		}{},
+	}
+
 	result := HookResult{
 		Success:            true,
 		ExecutedHooks:      []string{},
@@ -284,18 +318,53 @@ func (r *HookRegistry) ExecuteFullTransition(ctx context.Context, fromState, toS
 		KnowledgeWrites:    []KnowledgeWrite{},
 	}
 
+	// Helper to execute a single hook and track it in the transaction
+	executeAndTrack := func(hook Hook, hookInput HookInput) (HookOutput, error) {
+		output, err := hook.Execute(ctx, hookInput)
+		if err != nil {
+			return output, err
+		}
+		if !output.Success {
+			return output, nil
+		}
+		// Track successful execution
+		tx.ExecutedHooks = append(tx.ExecutedHooks, hook.Name)
+		tx.Writes = append(tx.Writes, output.KnowledgeWrites...)
+		if output.RollbackFn != nil {
+			tx.RollbackFns = append(tx.RollbackFns, struct {
+				Name string
+				Fn   func(ctx context.Context) error
+			}{Name: hook.Name, Fn: output.RollbackFn})
+		}
+		return output, nil
+	}
+
 	// 1. Execute exit hook for fromState
 	exitInput := input
 	exitInput.FromState = fromState
 	exitInput.ToState = toState
-	exitResult := r.ExecuteExitHooks(ctx, fromState, exitInput)
-	if !exitResult.Success {
-		return exitResult
+	if hook, ok := r.GetExitHook(fromState); ok {
+		output, err := executeAndTrack(hook, exitInput)
+		if err != nil {
+			result.Success = false
+			result.FailedHook = hook.Name
+			result.Error = fmt.Errorf("exit hook %q failed: %w", hook.Name, err)
+			return result, tx
+		}
+		if !output.Success {
+			result.Success = false
+			result.FailedHook = hook.Name
+			result.Error = fmt.Errorf("exit hook %q returned failure", hook.Name)
+			return result, tx
+		}
+		if output.NewTaskContext != nil {
+			result.FinalTaskContext = output.NewTaskContext
+		}
+		if output.NewPluginContext != nil {
+			result.FinalPluginContext = output.NewPluginContext
+		}
+		result.KnowledgeWrites = append(result.KnowledgeWrites, output.KnowledgeWrites...)
 	}
-	result.ExecutedHooks = append(result.ExecutedHooks, exitResult.ExecutedHooks...)
-	result.FinalTaskContext = exitResult.FinalTaskContext
-	result.FinalPluginContext = exitResult.FinalPluginContext
-	result.KnowledgeWrites = append(result.KnowledgeWrites, exitResult.KnowledgeWrites...)
 
 	// 2. Execute transition hook
 	transitionInput := input
@@ -303,14 +372,28 @@ func (r *HookRegistry) ExecuteFullTransition(ctx context.Context, fromState, toS
 	transitionInput.ToState = toState
 	transitionInput.TaskContext = result.FinalTaskContext
 	transitionInput.PluginContext = result.FinalPluginContext
-	transitionResult := r.ExecuteTransitionHooks(ctx, fromState, toState, transitionInput)
-	if !transitionResult.Success {
-		return transitionResult
+	if hook, ok := r.GetTransitionHook(fromState, toState); ok {
+		output, err := executeAndTrack(hook, transitionInput)
+		if err != nil {
+			result.Success = false
+			result.FailedHook = hook.Name
+			result.Error = fmt.Errorf("transition hook %q failed: %w", hook.Name, err)
+			return result, tx
+		}
+		if !output.Success {
+			result.Success = false
+			result.FailedHook = hook.Name
+			result.Error = fmt.Errorf("transition hook %q returned failure", hook.Name)
+			return result, tx
+		}
+		if output.NewTaskContext != nil {
+			result.FinalTaskContext = output.NewTaskContext
+		}
+		if output.NewPluginContext != nil {
+			result.FinalPluginContext = output.NewPluginContext
+		}
+		result.KnowledgeWrites = append(result.KnowledgeWrites, output.KnowledgeWrites...)
 	}
-	result.ExecutedHooks = append(result.ExecutedHooks, transitionResult.ExecutedHooks...)
-	result.FinalTaskContext = transitionResult.FinalTaskContext
-	result.FinalPluginContext = transitionResult.FinalPluginContext
-	result.KnowledgeWrites = append(result.KnowledgeWrites, transitionResult.KnowledgeWrites...)
 
 	// 3. Execute enter hook for toState
 	enterInput := input
@@ -318,15 +401,71 @@ func (r *HookRegistry) ExecuteFullTransition(ctx context.Context, fromState, toS
 	enterInput.ToState = toState
 	enterInput.TaskContext = result.FinalTaskContext
 	enterInput.PluginContext = result.FinalPluginContext
-	enterResult := r.ExecuteEnterHooks(ctx, toState, enterInput)
-	if !enterResult.Success {
-		return enterResult
+	if hook, ok := r.GetEnterHook(toState); ok {
+		output, err := executeAndTrack(hook, enterInput)
+		if err != nil {
+			result.Success = false
+			result.FailedHook = hook.Name
+			result.Error = fmt.Errorf("enter hook %q failed: %w", hook.Name, err)
+			return result, tx
+		}
+		if !output.Success {
+			result.Success = false
+			result.FailedHook = hook.Name
+			result.Error = fmt.Errorf("enter hook %q returned failure", hook.Name)
+			return result, tx
+		}
+		if output.NewTaskContext != nil {
+			result.FinalTaskContext = output.NewTaskContext
+		}
+		if output.NewPluginContext != nil {
+			result.FinalPluginContext = output.NewPluginContext
+		}
+		result.KnowledgeWrites = append(result.KnowledgeWrites, output.KnowledgeWrites...)
 	}
-	result.ExecutedHooks = append(result.ExecutedHooks, enterResult.ExecutedHooks...)
-	result.FinalTaskContext = enterResult.FinalTaskContext
-	result.FinalPluginContext = enterResult.FinalPluginContext
-	result.KnowledgeWrites = append(result.KnowledgeWrites, enterResult.KnowledgeWrites...)
 
+	// All hooks executed successfully
+	result.ExecutedHooks = tx.ExecutedHooks
+	tx.Completed = true
+	tx.ContextAfter = copyMap(result.FinalTaskContext)
+
+	return result, tx
+}
+
+// Rollback rolls back all executed hooks in reverse order
+func (tx *HookTransaction) Rollback(ctx context.Context) error {
+	if tx.Completed {
+		return nil
+	}
+
+	var errs []error
+	// Iterate in reverse order
+	for i := len(tx.RollbackFns) - 1; i >= 0; i-- {
+		rb := tx.RollbackFns[i]
+		if rb.Fn == nil {
+			fmt.Fprintf(os.Stderr, "WARNING: no rollback function for hook %q\n", rb.Name)
+			continue
+		}
+		if err := rb.Fn(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("rollback of hook %q failed: %w", rb.Name, err))
+		}
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("rollback encountered %d error(s): %v", len(errs), errors.Join(errs...))
+	}
+	return nil
+}
+
+// copyMap creates a shallow copy of a map
+func copyMap(m map[string]interface{}) map[string]interface{} {
+	if m == nil {
+		return nil
+	}
+	result := make(map[string]interface{}, len(m))
+	for k, v := range m {
+		result[k] = v
+	}
 	return result
 }
 
