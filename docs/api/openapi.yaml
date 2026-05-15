@@ -1,0 +1,886 @@
+openapi: 3.0.3
+info:
+  title: Odyssey API
+  description: |
+    Odyssey 是一个分布式任务编排引擎，支持状态机驱动的任务执行、
+    检查点管理和事件溯源。本 API 提供任务管理、检查点操作和事件查询功能。
+  version: 0.1.0
+  contact:
+    name: Odyssey Team
+    url: https://github.com/odyssey-ai/odyssey
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development server
+
+paths:
+  # Task Management
+  /tasks:
+    get:
+      summary: 列出所有任务
+      description: 获取所有任务的列表，支持分页和状态过滤
+      operationId: listTasks
+      tags:
+        - Tasks
+      parameters:
+        - name: status
+          in: query
+          description: 按任务状态过滤
+          schema:
+            type: string
+            enum:
+              - pending
+              - running
+              - paused
+              - failed
+              - done
+        - name: limit
+          in: query
+          description: 返回的最大任务数
+          schema:
+            type: integer
+            default: 100
+            maximum: 1000
+        - name: offset
+          in: query
+          description: 分页偏移量
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: 任务列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tasks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Task'
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      summary: 创建新任务
+      description: 使用指定的插件创建一个新任务
+      operationId: createTask
+      tags:
+        - Tasks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskRequest'
+      responses:
+        '201':
+          description: 任务创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{taskId}:
+    get:
+      summary: 获取任务详情
+      description: 获取指定任务的详细信息
+      operationId: getTask
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 任务详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{taskId}/run:
+    post:
+      summary: 执行任务
+      description: 启动或继续执行指定任务
+      operationId: runTask
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 任务执行结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{taskId}/pause:
+    post:
+      summary: 暂停任务
+      description: 暂停正在执行的任务
+      operationId: pauseTask
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 任务已暂停
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{taskId}/resume:
+    post:
+      summary: 恢复任务
+      description: 恢复已暂停的任务
+      operationId: resumeTask
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  description: 恢复原因
+      responses:
+        '200':
+          description: 任务已恢复
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{taskId}/cancel:
+    post:
+      summary: 取消任务
+      description: 取消正在执行或暂停的任务
+      operationId: cancelTask
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 任务已取消
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # Checkpoint Management
+  /tasks/{taskId}/checkpoints:
+    get:
+      summary: 列出任务检查点
+      description: 获取指定任务的所有检查点
+      operationId: listCheckpoints
+      tags:
+        - Checkpoints
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+        - name: type
+          in: query
+          description: 按检查点类型过滤
+          schema:
+            type: string
+            enum:
+              - before_transition
+              - after_transition
+      responses:
+        '200':
+          description: 检查点列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  checkpoints:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Checkpoint'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{taskId}/checkpoints/{checkpointId}:
+    get:
+      summary: 获取检查点详情
+      description: 获取指定检查点的详细信息
+      operationId: getCheckpoint
+      tags:
+        - Checkpoints
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+        - name: checkpointId
+          in: path
+          required: true
+          description: 检查点 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 检查点详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checkpoint'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{taskId}/restore:
+    post:
+      summary: 从检查点恢复任务
+      description: 将任务恢复到指定检查点的状态
+      operationId: restoreTask
+      tags:
+        - Checkpoints
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - checkpointId
+              properties:
+                checkpointId:
+                  type: string
+                  description: 检查点 ID
+                reason:
+                  type: string
+                  description: 恢复原因
+      responses:
+        '200':
+          description: 任务已恢复
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # Event Query
+  /tasks/{taskId}/events:
+    get:
+      summary: 列出任务事件
+      description: 获取指定任务的所有事件，按时间顺序排列
+      operationId: listEvents
+      tags:
+        - Events
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+        - name: type
+          in: query
+          description: 按事件类型过滤
+          schema:
+            type: string
+            enum:
+              - task.created
+              - task.started
+              - task.completed
+              - task.failed
+              - task.restored
+              - task.resumed
+              - state.transitioned
+              - invocation.started
+              - invocation.completed
+              - invocation.failed
+              - lease.acquired
+              - lease.released
+        - name: limit
+          in: query
+          description: 返回的最大事件数
+          schema:
+            type: integer
+            default: 100
+            maximum: 1000
+        - name: after
+          in: query
+          description: 返回指定事件之后的事件（用于分页）
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 事件列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+                  hasMore:
+                    type: boolean
+                  nextCursor:
+                    type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /events:
+    get:
+      summary: 查询全局事件
+      description: 查询所有任务的事件，支持时间范围过滤
+      operationId: queryEvents
+      tags:
+        - Events
+      parameters:
+        - name: startTime
+          in: query
+          description: 开始时间（ISO 8601 格式）
+          schema:
+            type: string
+            format: date-time
+        - name: endTime
+          in: query
+          description: 结束时间（ISO 8601 格式）
+          schema:
+            type: string
+            format: date-time
+        - name: type
+          in: query
+          description: 按事件类型过滤
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: 返回的最大事件数
+          schema:
+            type: integer
+            default: 100
+            maximum: 1000
+      responses:
+        '200':
+          description: 事件列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+                  total:
+                    type: integer
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # DLQ (Dead Letter Queue)
+  /tasks/{taskId}/dlq:
+    get:
+      summary: 列出 DLQ 项目
+      description: 获取指定任务的死信队列项目
+      operationId: listDLQ
+      tags:
+        - DLQ
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: DLQ 项目列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DLQItem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{taskId}/dlq/{itemId}/retry:
+    post:
+      summary: 重试 DLQ 项目
+      description: 重试指定的死信队列项目
+      operationId: retryDLQItem
+      tags:
+        - DLQ
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: 任务 ID
+          schema:
+            type: string
+        - name: itemId
+          in: path
+          required: true
+          description: DLQ 项目 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 重试成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # Plugins
+  /plugins:
+    get:
+      summary: 列出所有插件
+      description: 获取所有已注册插件的列表
+      operationId: listPlugins
+      tags:
+        - Plugins
+      responses:
+        '200':
+          description: 插件列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plugins:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PluginManifest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /plugins/{pluginId}:
+    get:
+      summary: 获取插件详情
+      description: 获取指定插件的详细信息和状态机定义
+      operationId: getPlugin
+      tags:
+        - Plugins
+      parameters:
+        - name: pluginId
+          in: path
+          required: true
+          description: 插件 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 插件详情
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  manifest:
+                    $ref: '#/components/schemas/PluginManifest'
+                  definition:
+                    $ref: '#/components/schemas/FSMDefinition'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  schemas:
+    Task:
+      type: object
+      required:
+        - id
+        - pluginId
+        - pluginVersion
+        - status
+        - currentState
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          description: 任务唯一标识
+        pluginId:
+          type: string
+          description: 使用的插件 ID
+        pluginVersion:
+          type: string
+          description: 插件版本
+        status:
+          type: string
+          enum:
+            - pending
+            - running
+            - paused
+            - failed
+            - done
+          description: 任务状态
+        currentState:
+          type: string
+          description: 当前状态机状态
+        currentAttempt:
+          type: integer
+          description: 当前尝试次数
+        input:
+          type: object
+          additionalProperties:
+            type: string
+          description: 任务输入参数
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+        updatedAt:
+          type: string
+          format: date-time
+          description: 更新时间
+
+    CreateTaskRequest:
+      type: object
+      required:
+        - pluginId
+      properties:
+        pluginId:
+          type: string
+          description: 要使用的插件 ID
+        input:
+          type: object
+          additionalProperties:
+            type: string
+          description: 任务输入参数
+
+    RunResult:
+      type: object
+      required:
+        - task
+        - events
+        - checkpoints
+        - dlqItems
+      properties:
+        task:
+          $ref: '#/components/schemas/Task'
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        checkpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/Checkpoint'
+        dlqItems:
+          type: array
+          items:
+            $ref: '#/components/schemas/DLQItem'
+
+    Checkpoint:
+      type: object
+      required:
+        - id
+        - taskId
+        - type
+        - state
+        - createdAt
+      properties:
+        id:
+          type: string
+          description: 检查点唯一标识
+        taskId:
+          type: string
+          description: 所属任务 ID
+        type:
+          type: string
+          enum:
+            - before_transition
+            - after_transition
+          description: 检查点类型
+        state:
+          type: string
+          description: 状态机状态
+        lastEventId:
+          type: string
+          description: 关联的最后事件 ID
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+
+    Event:
+      type: object
+      required:
+        - id
+        - taskId
+        - type
+        - createdAt
+      properties:
+        id:
+          type: string
+          description: 事件唯一标识
+        taskId:
+          type: string
+          description: 所属任务 ID
+        type:
+          type: string
+          description: 事件类型
+        payload:
+          type: object
+          additionalProperties:
+            type: string
+          description: 事件负载数据
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+
+    DLQItem:
+      type: object
+      required:
+        - id
+        - taskId
+        - state
+        - error
+        - createdAt
+      properties:
+        id:
+          type: string
+          description: DLQ 项目唯一标识
+        taskId:
+          type: string
+          description: 所属任务 ID
+        state:
+          type: string
+          description: 失败时的状态机状态
+        error:
+          type: string
+          description: 错误信息
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+
+    PluginManifest:
+      type: object
+      required:
+        - id
+        - name
+        - version
+      properties:
+        id:
+          type: string
+          description: 插件唯一标识
+        name:
+          type: string
+          description: 插件名称
+        version:
+          type: string
+          description: 插件版本
+        description:
+          type: string
+          description: 插件描述
+
+    FSMDefinition:
+      type: object
+      required:
+        - initialState
+        - states
+        - transitions
+      properties:
+        initialState:
+          type: string
+          description: 初始状态
+        states:
+          type: array
+          items:
+            type: string
+          description: 所有状态列表
+        transitions:
+          type: array
+          items:
+            $ref: '#/components/schemas/FSMTransition'
+
+    FSMTransition:
+      type: object
+      required:
+        - from
+        - to
+        - trigger
+      properties:
+        from:
+          type: string
+          description: 源状态
+        to:
+          type: string
+          description: 目标状态
+        trigger:
+          type: string
+          description: 触发器名称
+
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: 错误代码
+        message:
+          type: string
+          description: 错误消息
+        details:
+          type: object
+          description: 额外错误详情
+
+  responses:
+    BadRequest:
+      description: 请求参数错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    Conflict:
+      description: 资源冲突（如任务状态不允许此操作）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    InternalError:
+      description: 服务器内部错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - ApiKeyAuth: []
+  - BearerAuth: []
