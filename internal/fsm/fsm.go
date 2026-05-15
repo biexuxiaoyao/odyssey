@@ -2,16 +2,21 @@ package fsm
 
 import "fmt"
 
+// Definition defines the structure of a finite state machine
 type Definition struct {
 	InitialState string
 	States       []string
 	Transitions  []Transition
+	Version      string // State schema version for compatibility
 }
 
+// Transition defines a state transition with optional guards
 type Transition struct {
-	From    string
-	To      string
-	Trigger string
+	From        string
+	To          string
+	Trigger     string
+	GuardNames  []string // Names of guard conditions that must pass
+	Description string
 }
 
 type Engine struct {
@@ -32,6 +37,15 @@ func (e *Engine) Next(state string) (Transition, bool) {
 		}
 	}
 	return Transition{}, false
+}
+
+func HasState(def Definition, state string) bool {
+	for _, declared := range def.States {
+		if declared == state {
+			return true
+		}
+	}
+	return false
 }
 
 func ValidateDefinition(def Definition) error {
