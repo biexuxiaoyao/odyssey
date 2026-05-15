@@ -139,6 +139,131 @@ func TestRuntimeRestoresTaskFromCheckpoint(t *testing.T) {
 	}
 }
 
+func TestRuntimeResumesPausedTask(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := rt.RunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var targetCheckpointID string
+	for _, cp := range result.Checkpoints {
+		if cp.State == "running" {
+			targetCheckpointID = cp.ID
+			break
+		}
+	}
+	if targetCheckpointID == "" {
+		t.Fatal("expected checkpoint at running state")
+	}
+
+	if _, err := rt.RestoreTask(ctx, runtime.RestoreTaskRequest{
+		TaskID:       task.ID,
+		CheckpointID: targetCheckpointID,
+		Reason:       "test restore",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resumed, err := rt.ResumeTask(ctx, runtime.ResumeTaskRequest{
+		TaskID: task.ID,
+		Reason: "operator approved",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Status != runtime.TaskStatusPending {
+		t.Fatalf("expected pending, got %s", resumed.Status)
+	}
+	if resumed.CurrentState != "running" {
+		t.Fatalf("expected running, got %s", resumed.CurrentState)
+	}
+
+	taskEvents, err := mem.ListEvents(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taskEvents[len(taskEvents)-1].Type != events.TaskResumed {
+		t.Fatalf("expected resume event, got %s", taskEvents[len(taskEvents)-1].Type)
+	}
+
+	finalResult, err := rt.RunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if finalResult.Task.Status != runtime.TaskStatusDone {
+		t.Fatalf("expected done after resume, got %s", finalResult.Task.Status)
+	}
+}
+
+func TestRuntimeResumeRejectsNonPausedTask(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := rt.ResumeTask(ctx, runtime.ResumeTaskRequest{TaskID: task.ID}); err == nil {
+		t.Fatal("expected resume to reject non-paused task")
+	}
+}
+
+func TestRuntimeRunRejectsPausedTask(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := rt.RunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var targetCheckpointID string
+	for _, cp := range result.Checkpoints {
+		if cp.State == "running" {
+			targetCheckpointID = cp.ID
+			break
+		}
+	}
+	if targetCheckpointID == "" {
+		t.Fatal("expected checkpoint at running state")
+	}
+
+	if _, err := rt.RestoreTask(ctx, runtime.RestoreTaskRequest{
+		TaskID:       task.ID,
+		CheckpointID: targetCheckpointID,
+		Reason:       "test restore",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.RunTask(ctx, task.ID); err == nil {
+		t.Fatal("expected paused task to require resume before execution")
+	}
+}
+
 func TestRuntimeRestoreFailsClosedWhenCheckpointHasNoEventReference(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore()

@@ -10,12 +10,14 @@ const (
 )
 
 type Checkpoint struct {
-	ID          string
-	TaskID      string
-	Type        Type
-	State       string
-	LastEventID string
-	CreatedAt   time.Time
+	ID               string
+	TaskID           string
+	Type             Type
+	State            string
+	LastEventID      string
+	KnowledgeVersion string // Knowledge version at checkpoint time (L1 feature)
+	ContextSnapshot  map[string]string // Task context at checkpoint time (L1 feature)
+	CreatedAt        time.Time
 }
 
 func New(id string, taskID string, checkpointType Type, state string) Checkpoint {

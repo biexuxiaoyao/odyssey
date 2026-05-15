@@ -8,6 +8,8 @@ import (
 	"os"
 	"text/tabwriter"
 
+	hello "github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
+	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
 )
 
@@ -19,6 +21,8 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	registerBuiltinPlugins()
+
 	flags := flag.NewFlagSet("odysseyctl", flag.ContinueOnError)
 	storeDir := flags.String("store", ".odyssey-data", "path to Odyssey file store directory")
 	format := flags.String("format", "table", "output format: table or json")
@@ -100,9 +104,42 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return writeJSON(items)
+	case "restore":
+		taskID, checkpointID, err := requireTaskIDAndCheckpointID(remaining)
+		if err != nil {
+			return err
+		}
+		rt := runtime.New(fileStore)
+		task, err := rt.RestoreTask(ctx, runtime.RestoreTaskRequest{
+			TaskID:       taskID,
+			CheckpointID: checkpointID,
+			Reason:       "odysseyctl restore",
+		})
+		if err != nil {
+			return err
+		}
+		return writeJSON(task)
+	case "resume":
+		taskID, err := requireTaskID(remaining)
+		if err != nil {
+			return err
+		}
+		rt := runtime.New(fileStore)
+		task, err := rt.ResumeTask(ctx, runtime.ResumeTaskRequest{
+			TaskID: taskID,
+			Reason: "odysseyctl resume",
+		})
+		if err != nil {
+			return err
+		}
+		return writeJSON(task)
 	default:
 		return usage(flags)
 	}
+}
+
+func registerBuiltinPlugins() {
+	hello.NewPlugin()
 }
 
 func requireTaskID(args []string) (string, error) {
@@ -110,6 +147,13 @@ func requireTaskID(args []string) (string, error) {
 		return "", fmt.Errorf("task ID is required")
 	}
 	return args[1], nil
+}
+
+func requireTaskIDAndCheckpointID(args []string) (string, string, error) {
+	if len(args) < 3 || args[1] == "" || args[2] == "" {
+		return "", "", fmt.Errorf("task ID and checkpoint ID are required")
+	}
+	return args[1], args[2], nil
 }
 
 func writeJSON(value any) error {
@@ -132,5 +176,7 @@ func usage(flags *flag.FlagSet) error {
 	fmt.Fprintln(flags.Output(), "  checkpoints <task_id>")
 	fmt.Fprintln(flags.Output(), "  dlq <task_id>")
 	fmt.Fprintln(flags.Output(), "  invocations <task_id>")
+	fmt.Fprintln(flags.Output(), "  restore <task_id> <checkpoint_id>")
+	fmt.Fprintln(flags.Output(), "  resume <task_id>")
 	return flag.ErrHelp
 }

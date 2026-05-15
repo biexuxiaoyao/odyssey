@@ -57,6 +57,8 @@ Go is required to build and test the project.
 go test ./...
 go run ./cmd/odyssey-worker
 go run ./cmd/odysseyctl --store .odyssey-data tasks
+go run ./cmd/odysseyctl --store .odyssey-data restore <task_id> <checkpoint_id>
+go run ./cmd/odysseyctl --store .odyssey-data resume <task_id>
 ```
 
 ## Design Commitments

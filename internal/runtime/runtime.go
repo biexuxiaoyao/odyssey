@@ -99,6 +99,11 @@ type RestoreTaskRequest struct {
 	Reason       string
 }
 
+type ResumeTaskRequest struct {
+	TaskID string
+	Reason string
+}
+
 func New(store Store) *Runtime {
 	return &Runtime{
 		tasks:       store,
@@ -149,6 +154,12 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	task, err := r.tasks.GetTask(ctx, taskID)
 	if err != nil {
 		return RunResult{}, err
+	}
+	if task.Status == TaskStatusPaused {
+		return RunResult{}, fmt.Errorf("task %q is paused and requires resume before execution", task.ID)
+	}
+	if task.Status == TaskStatusDone {
+		return RunResult{}, fmt.Errorf("task %q is already done", task.ID)
 	}
 	lease := scheduler.NewLease(task.ID, r.ids.NewID("lease"), "odyssey-worker", r.clock.Now(), r.leaseTTL)
 	if err := r.leases.AcquireLease(ctx, lease, r.clock.Now()); err != nil {
@@ -338,6 +349,55 @@ func (r *Runtime) RestoreTask(ctx context.Context, req RestoreTaskRequest) (Task
 		payload["reason"] = req.Reason
 	}
 	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskRestored, payload)); err != nil {
+		return Task{}, err
+	}
+	return task, nil
+}
+
+func (r *Runtime) ResumeTask(ctx context.Context, req ResumeTaskRequest) (Task, error) {
+	if req.TaskID == "" {
+		return Task{}, errors.New("task ID is required")
+	}
+	task, err := r.tasks.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return Task{}, err
+	}
+	if task.Status != TaskStatusPaused {
+		return Task{}, fmt.Errorf("task %q is %s, only paused tasks can be resumed", task.ID, task.Status)
+	}
+	plugin := plugins.Lookup(task.PluginID)
+	if plugin == nil {
+		return Task{}, fmt.Errorf("plugin %q is not registered", task.PluginID)
+	}
+	manifest := plugin.Manifest()
+	if task.PluginVersion != "" && manifest.Version != task.PluginVersion {
+		return Task{}, fmt.Errorf("task %q requires plugin %s@%s, registered version is %s", task.ID, task.PluginID, task.PluginVersion, manifest.Version)
+	}
+	def := plugin.Definition()
+	if err := fsm.ValidateDefinition(def); err != nil {
+		return Task{}, fmt.Errorf("invalid plugin FSM: %w", err)
+	}
+	if !fsm.HasState(def, task.CurrentState) {
+		return Task{}, fmt.Errorf("task %q cannot resume from undeclared state %q", task.ID, task.CurrentState)
+	}
+
+	previousStatus := task.Status
+	task.Status = TaskStatusPending
+	task.UpdatedAt = r.clock.Now()
+	if err := r.tasks.UpdateTask(ctx, task); err != nil {
+		return Task{}, err
+	}
+
+	payload := map[string]string{
+		"state":       task.CurrentState,
+		"from_status": string(previousStatus),
+		"to_status":   string(task.Status),
+		"plugin":      task.PluginID,
+	}
+	if req.Reason != "" {
+		payload["reason"] = req.Reason
+	}
+	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskResumed, payload)); err != nil {
 		return Task{}, err
 	}
 	return task, nil

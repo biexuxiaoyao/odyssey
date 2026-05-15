@@ -10,6 +10,7 @@ const (
 	TaskCompleted     Type = "task.completed"
 	TaskFailed        Type = "task.failed"
 	TaskRestored      Type = "task.restored"
+	TaskResumed       Type = "task.resumed"
 	StateTransitioned Type = "state.transitioned"
 	InvocationStarted Type = "invocation.started"
 	InvocationDeduped Type = "invocation.deduped"

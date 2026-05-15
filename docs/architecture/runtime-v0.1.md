@@ -32,6 +32,20 @@ The v0.1 restore path is intentionally conservative:
 
 Restore fails closed if the checkpoint does not reference a valid event.
 
+## Resume After Restore
+
+Resume is a separate operator action:
+
+1. Operator inspects the restored paused task.
+2. Operator calls `ResumeTask` with task ID and reason.
+3. Runtime verifies the task is paused.
+4. Runtime verifies the task plugin is registered and the current state still exists in the plugin FSM.
+5. Runtime moves the task back to `pending`.
+6. Runtime appends a `task.resumed` event.
+7. A worker can then acquire a lease and continue from the current state.
+
+Workers refuse to run paused tasks. This keeps restore and resume as two explicit audit points instead of allowing a restored task to continue before inspection.
+
 ## Invocation Idempotency
 
 Plugin execution is wrapped in an invocation envelope:
