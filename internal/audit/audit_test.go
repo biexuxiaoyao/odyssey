@@ -1,13 +1,36 @@
 package audit_test
 
 import (
+	"bytes"
 	"context"
+	"runtime"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/odyssey-ai/odyssey/internal/audit"
 )
+
+func curGID() int64 {
+	b := make([]byte, 64)
+	n := runtime.Stack(b, false)
+	prefix := []byte("goroutine ")
+	b = b[:n]
+	if !bytes.HasPrefix(b, prefix) {
+		return -1
+	}
+	b = b[len(prefix):]
+	for i, c := range b {
+		if c < '0' || c > '9' {
+			b = b[:i]
+			break
+		}
+	}
+	id, _ := strconv.ParseInt(string(b), 10, 64)
+	return id
+}
 
 // TestAudit_LogAction verifies basic audit logging
 func TestAudit_LogAction(t *testing.T) {
@@ -299,7 +322,7 @@ type blockingAuditStore struct {
 	released    chan struct{}
 	workerID    int64
 	workerReady chan struct{}
-	once        sync.Once
+	firstDone   atomic.Bool
 }
 
 func newBlockingAuditStore() *blockingAuditStore {
@@ -311,15 +334,12 @@ func newBlockingAuditStore() *blockingAuditStore {
 }
 
 func (s *blockingAuditStore) Append(_ context.Context, entry audit.Entry) error {
-	s.once.Do(func() {
+	if !s.firstDone.Load() {
+		s.firstDone.Store(true)
 		s.workerID = curGID()
 		close(s.workerReady)
 		close(s.started)
 		<-s.released
-	})
-	select {
-	case <-s.workerReady:
-	default:
 	}
 	if curGID() == s.workerID {
 		select {
@@ -335,10 +355,11 @@ func (s *blockingAuditStore) Append(_ context.Context, entry audit.Entry) error 
 }
 
 func (s *blockingAuditStore) AppendOld(_ context.Context, entry audit.Entry) error {
-	s.once.Do(func() {
+	if !s.firstDone.Load() {
+		s.firstDone.Store(true)
 		close(s.started)
 		<-s.released
-	})
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.entries = append(s.entries, entry)

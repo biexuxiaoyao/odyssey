@@ -299,6 +299,9 @@ func TestIntegratedRuntime_AuditLogCreated(t *testing.T) {
 	}
 
 	auditor := irt.GetAuditor()
+	if err := auditor.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
 	entries, err := auditor.QueryByTask(ctx, "task-1", 10)
 	if err != nil {
 		t.Fatal(err)
