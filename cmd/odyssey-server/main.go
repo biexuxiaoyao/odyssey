@@ -38,6 +38,10 @@ type invocationLister interface {
 	ListInvocations(context.Context, string) ([]idempotency.Invocation, error)
 }
 
+type sideEffectLister interface {
+	ListSideEffectsByTask(context.Context, string) ([]idempotency.SideEffect, error)
+}
+
 type apiServer struct {
 	store     runtime.Store
 	tasks     taskLister
@@ -94,6 +98,7 @@ type taskDetail struct {
 	Checkpoints   []checkpoint.Checkpoint  `json:"checkpoints"`
 	DLQ           []dlq.Item               `json:"dlq"`
 	Invocations   []idempotency.Invocation `json:"invocations"`
+	SideEffects   []idempotency.SideEffect `json:"sideEffects"`
 	EventCounts   map[string]int           `json:"eventCounts"`
 	StageStats    map[string]stageStats    `json:"stageStats"`
 	DesignPackage designDispatchPackage    `json:"designPackage"`
@@ -410,6 +415,27 @@ func (s *apiServer) handleTaskPath(w http.ResponseWriter, r *http.Request) {
 		s.handleDLQItem(w, r, taskID, parts[2])
 		return
 	}
+	if len(parts) == 2 && parts[1] == "invocations" && r.Method == http.MethodGet {
+		invocations, err := s.invokes.ListInvocations(r.Context(), taskID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"invocations": nonNilInvocations(invocations)})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "sideeffects" && r.Method == http.MethodGet {
+		sideEffects, err := s.rt.ListSideEffectsForTask(r.Context(), taskID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if sideEffects == nil {
+			sideEffects = []idempotency.SideEffect{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"sideEffects": sideEffects})
+		return
+	}
 	writeError(w, http.StatusNotFound, errors.New("endpoint not found"))
 }
 
@@ -621,6 +647,10 @@ func (s *apiServer) loadTaskDetail(ctx context.Context, taskID string) (taskDeta
 	checkpoints = nonNilCheckpoints(checkpoints)
 	dlqItems = nonNilDLQ(dlqItems)
 	invocations = nonNilInvocations(invocations)
+	sideEffects, _ := s.rt.ListSideEffectsForTask(ctx, taskID)
+	if sideEffects == nil {
+		sideEffects = []idempotency.SideEffect{}
+	}
 	nodes, edges, stats := s.buildFlow(task, plugin.Definition(), eventsList, checkpoints, dlqItems, invocations)
 	run := s.runSnapshot(taskID)
 	return taskDetail{
@@ -633,6 +663,7 @@ func (s *apiServer) loadTaskDetail(ctx context.Context, taskID string) (taskDeta
 		Checkpoints:   checkpoints,
 		DLQ:           dlqItems,
 		Invocations:   invocations,
+		SideEffects:   sideEffects,
 		EventCounts:   countEvents(eventsList),
 		StageStats:    stats,
 		DesignPackage: buildDesignPackage(task, nodes),

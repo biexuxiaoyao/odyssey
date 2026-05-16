@@ -11,9 +11,15 @@ func (r *IntegratedRuntime) initSideEffects() {
 	r.sideEffects = idempotency.NewSideEffectManager(store)
 }
 
-// GetSideEffectManager returns the side effect manager.
 func (r *IntegratedRuntime) GetSideEffectManager() *idempotency.SideEffectManager {
 	return r.sideEffects
+}
+
+func (r *IntegratedRuntime) ListSideEffectsForTask(ctx context.Context, taskID string) ([]idempotency.SideEffect, error) {
+	if !r.config.EnableSideEffects {
+		return nil, nil
+	}
+	return r.sideEffects.GetSideEffectsForRecovery(ctx, taskID)
 }
 
 // RecordSideEffect records an external side effect.
