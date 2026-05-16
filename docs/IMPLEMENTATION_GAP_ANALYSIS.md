@@ -57,7 +57,7 @@
 7. ✅ DLQ 记录 reason, retry history, context snapshot, available action
 8. ✅ 基本可观测性：metrics, logs, health checks
 9. ✅ 基本 API Key 认证和 RBAC
-10. ⚠️ 至少一个真实插件端到端运行（仅示例插件）
+10. ⚠️ 至少一个真实插件端到端运行（novel 插件已有，需深度验证）
 
 ---
 
@@ -139,9 +139,9 @@
 2. ✅ LLM/tool 重试可能重复提交外部副作用 — **P1-5 SideEffectManager 已实现**
 3. ✅ 插件能绕过 Runtime 直接改核心状态 — 已通过 SDK 约束
 4. ✅ DLQ 只有失败记录，没有上下文和可执行动作 — 已实现 dlq.Item
-5. ⚠️ 没有自动化 checkpoint restore 测试 — **需添加集成测试**
-6. ⚠️ 没有状态污染风险测试 — **需添加集成测试**
-7. ✅ 没有基础 metrics/logs/traces — **P2-1 Metrics 已实现**
+5. ✅ 进程重启恢复测试 — **RecoveryManager + RecoveryPlanner 集成测试已实现**
+6. ✅ 状态污染风险测试 — **并发操作测试已实现**
+7. ✅ 没有基础 metrics/logs/traces — **P2-1 Metrics + Prometheus 已实现**
 8. ✅ 人工干预没有审计记录 — **P3-1 Audit 已实现**
 
 ---
@@ -150,13 +150,13 @@
 
 ### 5.1 集成测试（L1 阻塞）
 
-| 测试 | 优先级 | 说明 |
+| 测试 | 优先级 | 状态 |
 |------|--------|------|
-| 进程重启恢复测试 | P0 | 验证 RecoveryManager 在重启后正确恢复 |
-| 状态污染风险测试 | P0 | 验证并发操作不会导致状态不一致 |
-| Checkpoint Restore 端到端测试 | P0 | 验证从检查点恢复的完整流程 |
-| Guard + Hook 集成测试 | P1 | 验证 Guard 和 Hook 在状态转换中正确执行 |
-| Quality Gate 端到端测试 | P1 | 验证质量门禁的评分和阈值逻辑 |
+| 进程重启恢复测试 | P0 | ✅ 完成 |
+| 状态污染风险测试 | P0 | ✅ 完成 |
+| Checkpoint Restore 端到端测试 | P0 | ✅ 完成 |
+| Guard + Hook 集成测试 | P1 | ✅ 完成 |
+| Quality Gate 端到端测试 | P1 | ✅ 完成 |
 
 ### 5.2 未来规划（L2+）
 

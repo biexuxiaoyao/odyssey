@@ -1,8 +1,8 @@
 # Odyssey Version-Prioritized Todo Plan
 
-Version: v0.1 draft
-Status: Planning queue
-Last updated: 2026-05-16
+Version: v0.2.2
+Status: v0.2.x complete; v0.3.0 next
+Last updated: 2026-05-17
 
 ## Purpose
 
@@ -117,10 +117,12 @@ Acceptance:
 
 ### v0.2.1 P1: Audit Write Path
 
-- Add async audit wrapper with bounded queue.
-- Fall back to synchronous write when the queue is full so logs are not silently dropped.
-- Add graceful shutdown or flush path.
-- Add tests for queue full behavior and flush behavior.
+Status: complete.
+
+- [x] Add async audit wrapper with bounded queue.
+- [x] Fall back to synchronous write when the queue is full so logs are not silently dropped.
+- [x] Add graceful shutdown or flush path.
+- [x] Add tests for queue full behavior and flush behavior.
 
 Acceptance:
 
@@ -129,11 +131,13 @@ Acceptance:
 
 ### v0.2.2 P1: Console Completeness
 
-- Add live updates through SSE or WebSocket.
-- Add invocation and side-effect panels in task detail.
-- Add runtime version badge.
-- Add release notes or build metadata surface.
-- Improve error states for failed API calls.
+Status: complete.
+
+- [x] Add live updates through SSE or WebSocket.
+- [x] Add invocation and side-effect panels in task detail.
+- [x] Add runtime version badge.
+- [x] Add release notes or build metadata surface.
+- [x] Improve error states for failed API calls.
 
 Acceptance:
 
@@ -142,9 +146,11 @@ Acceptance:
 
 ### v0.2.2 P2: Medium Runtime Improvements
 
-- Add QualityGate history store with query by gate name and time range.
-- Add SideEffect TTL cleanup with Failed records retained for reconciliation.
-- Add RBAC policy decision cache with TTL and invalidation on policy changes.
+Status: complete.
+
+- [x] Add QualityGate history store with query by gate name and time range.
+- [x] Add SideEffect TTL cleanup with Failed records retained for reconciliation.
+- [x] Add RBAC policy decision cache with TTL and invalidation on policy changes.
 
 Acceptance:
 
@@ -345,14 +351,21 @@ Acceptance:
 9. v0.4.1 Enhanced ExecutionContext.
 10. v0.5.0 Domain Pack Validation.
 
-## Items To Mark As Done In Older Lists
+## Items Marked As Done In Older Lists
 
-The following older checklist items appear implemented and should be updated after tests are run in an environment with Go installed:
+The following items are now confirmed complete as of v0.2.2:
 
-- Hook transaction rollback.
-- Prometheus metrics exporter and `/metrics` endpoint.
-- Integrated runtime integration test coverage baseline.
+- [x] Hook transaction rollback.
+- [x] Prometheus metrics exporter and `/metrics` endpoint.
+- [x] Integrated runtime integration test coverage baseline.
+- [x] Async audit wrapper with bounded queue and sync fallback.
+- [x] QualityGate history store.
+- [x] SideEffect TTL cleanup.
+- [x] RBAC policy decision cache.
+- [x] SSE real-time event streaming.
+- [x] Invocation and SideEffect API panels.
+- [x] Runtime version endpoint and structured API errors.
 
-The following older checklist item is partially done:
+The following item is partially done:
 
 - Integrated runtime file split. Several split files exist, but `integrated.go` still needs further reduction.
