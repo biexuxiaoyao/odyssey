@@ -373,3 +373,204 @@ func TestEngine_ResolveReviewBlocks(t *testing.T) {
 		t.Fatalf("expected task-1 in free tasks, got %v", result.FreeTasks)
 	}
 }
+
+func TestFileStore_WorkflowPersistenceAfterReopen(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	store1, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wf := Workflow{
+		ID:          "wf-persist-1",
+		TemplateID:  "content-studio",
+		Status:      StatusRunning,
+		RootTaskIDs: []string{"task-1", "task-2"},
+		CreatedBy:   "operator",
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
+		Context:     map[string]interface{}{"domain": "content"},
+	}
+	if err := store1.CreateWorkflow(ctx, wf); err != nil {
+		t.Fatal(err)
+	}
+
+	edge1 := Edge{
+		ID:         "edge-p1",
+		WorkflowID: "wf-persist-1",
+		FromTaskID: "task-1",
+		ToTaskID:   "task-2",
+		Type:       EdgeDependsOn,
+		CreatedAt:  time.Now(),
+	}
+	if err := store1.AddEdge(ctx, edge1); err != nil {
+		t.Fatal(err)
+	}
+
+	edge2 := Edge{
+		ID:         "edge-p2",
+		WorkflowID: "wf-persist-1",
+		FromTaskID: "task-1",
+		ToTaskID:   "task-fallback",
+		Type:       EdgeFallbackTo,
+		CreatedAt:  time.Now(),
+	}
+	if err := store1.AddEdge(ctx, edge2); err != nil {
+		t.Fatal(err)
+	}
+
+	store2, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := store2.GetWorkflow(ctx, "wf-persist-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.TemplateID != "content-studio" {
+		t.Fatalf("expected content-studio, got %s", recovered.TemplateID)
+	}
+	if recovered.Status != StatusRunning {
+		t.Fatalf("expected running, got %s", recovered.Status)
+	}
+	if len(recovered.RootTaskIDs) != 2 {
+		t.Fatalf("expected 2 root tasks, got %d", len(recovered.RootTaskIDs))
+	}
+
+	graph, err := store2.GetGraph(ctx, "wf-persist-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(graph.Edges) != 2 {
+		t.Fatalf("expected 2 edges, got %d", len(graph.Edges))
+	}
+
+	deps := graph.Dependencies("task-2")
+	if len(deps) != 1 || deps[0] != "task-1" {
+		t.Fatalf("expected [task-1] as dependency, got %v", deps)
+	}
+
+	fallbacks := graph.FallbackTargets("task-1")
+	if len(fallbacks) != 1 || fallbacks[0] != "task-fallback" {
+		t.Fatalf("expected [task-fallback] as fallback, got %v", fallbacks)
+	}
+}
+
+func TestFileStore_UpdateWorkflowAfterReopen(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	store1, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wf := Workflow{
+		ID:          "wf-update-1",
+		TemplateID:  "test",
+		Status:      StatusPending,
+		RootTaskIDs: []string{"task-1"},
+		CreatedBy:   "tester",
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
+	}
+	if err := store1.CreateWorkflow(ctx, wf); err != nil {
+		t.Fatal(err)
+	}
+
+	wf.Status = StatusRunning
+	wf.UpdatedAt = time.Now()
+	if err := store1.UpdateWorkflow(ctx, wf); err != nil {
+		t.Fatal(err)
+	}
+
+	store2, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := store2.GetWorkflow(ctx, "wf-update-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Status != StatusRunning {
+		t.Fatalf("expected running after update and reopen, got %s", recovered.Status)
+	}
+}
+
+func TestEngine_FullWorkflowIntegration(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	reader := &mockTaskReader{statuses: map[string]runtime.TaskStatus{
+		"ingest":    runtime.TaskStatusDone,
+		"script":    runtime.TaskStatusPending,
+		"storyboard": runtime.TaskStatusPending,
+		"render":    runtime.TaskStatusPending,
+	}}
+	engine := NewEngine(store, reader)
+
+	wf, err := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "content-studio",
+		RootTaskIDs: []string{"ingest"},
+		CreatedBy:   "producer",
+		Context:     map[string]interface{}{"project": "demo-video"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "ingest", ToTaskID: "script", Type: EdgeDependsOn})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "script", ToTaskID: "storyboard", Type: EdgeDependsOn})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "storyboard", ToTaskID: "render", Type: EdgeDependsOn})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "script", ToTaskID: "script-fallback", Type: EdgeFallbackTo})
+
+	progress, err := engine.ComputeProgress(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.TotalTasks != 5 {
+		t.Fatalf("expected 5 tasks (including fallback), got %d", progress.TotalTasks)
+	}
+	if progress.CompletedTasks != 1 {
+		t.Fatalf("expected 1 completed, got %d", progress.CompletedTasks)
+	}
+
+	unblocked, err := engine.ResolveUnblockedTasks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unblocked.NewlyUnblocked) != 1 || unblocked.NewlyUnblocked[0] != "script" {
+		t.Fatalf("expected [script] newly unblocked, got %v", unblocked.NewlyUnblocked)
+	}
+
+	isUnblocked, err := engine.IsUnblocked(ctx, wf.ID, "script")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isUnblocked {
+		t.Error("script should be unblocked since ingest is done")
+	}
+
+	isUnblocked, err = engine.IsUnblocked(ctx, wf.ID, "storyboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isUnblocked {
+		t.Error("storyboard should be blocked since script is pending")
+	}
+
+	fallbacks, err := engine.FallbackTargets(ctx, wf.ID, "script")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fallbacks) != 1 || fallbacks[0] != "script-fallback" {
+		t.Fatalf("expected [script-fallback], got %v", fallbacks)
+	}
+
+	if err := engine.ValidateGraph(ctx, wf.ID); err != nil {
+		t.Fatalf("expected no cycle, got %v", err)
+	}
+}
