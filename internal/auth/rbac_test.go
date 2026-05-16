@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/odyssey-ai/odyssey/internal/auth"
 )
@@ -237,5 +238,96 @@ func TestRBAC_ParsePermission(t *testing.T) {
 	_, err = auth.ParsePermission("invalid")
 	if err == nil {
 		t.Error("expected error for invalid format")
+	}
+}
+
+func TestCachingEnforcer_CachesDecisions(t *testing.T) {
+	manager := auth.NewMemoryRoleManager()
+	inner := auth.NewMemoryEnforcer(manager)
+	cached := auth.NewCachingEnforcer(inner, 5*time.Minute)
+
+	result := cached.Enforce("admin", "tasks", "read")
+	if !result.Allowed {
+		t.Error("admin should read tasks")
+	}
+	if cached.CacheSize() != 1 {
+		t.Fatalf("expected cache size 1, got %d", cached.CacheSize())
+	}
+
+	result2 := cached.Enforce("admin", "tasks", "read")
+	if !result2.Allowed {
+		t.Error("admin should read tasks (cached)")
+	}
+}
+
+func TestCachingEnforcer_InvalidatesOnPolicyChange(t *testing.T) {
+	manager := auth.NewMemoryRoleManager()
+	inner := auth.NewMemoryEnforcer(manager)
+	cached := auth.NewCachingEnforcer(inner, 5*time.Minute)
+
+	result := cached.Enforce("viewer", "tasks", "write")
+	if result.Allowed {
+		t.Error("viewer should not write tasks")
+	}
+
+	cached.AddPolicy(auth.Policy{
+		Effect:    auth.Allow,
+		Principal: "viewer",
+		Resource:  "tasks",
+		Action:    "write",
+	})
+
+	if cached.CacheSize() != 0 {
+		t.Fatalf("expected cache cleared after policy change, got %d", cached.CacheSize())
+	}
+
+	result = cached.Enforce("viewer", "tasks", "write")
+	if !result.Allowed {
+		t.Error("viewer should write tasks after policy add")
+	}
+}
+
+func TestCachingEnforcer_TTLExpiry(t *testing.T) {
+	manager := auth.NewMemoryRoleManager()
+	inner := auth.NewMemoryEnforcer(manager)
+	cached := auth.NewCachingEnforcer(inner, 50*time.Millisecond)
+
+	result := cached.Enforce("admin", "tasks", "read")
+	if !result.Allowed {
+		t.Error("admin should read tasks")
+	}
+	if cached.CacheSize() != 1 {
+		t.Fatalf("expected cache size 1, got %d", cached.CacheSize())
+	}
+
+	time.Sleep(100 * time.Millisecond)
+
+	inner.AddPolicy(auth.Policy{
+		Effect:    auth.Deny,
+		Principal: "admin",
+		Resource:  "tasks",
+		Action:    "read",
+	})
+
+	result = cached.Enforce("admin", "tasks", "read")
+	if result.Allowed {
+		t.Error("expired cache should not serve stale result")
+	}
+}
+
+func TestCachingEnforcer_InvalidateSpecific(t *testing.T) {
+	manager := auth.NewMemoryRoleManager()
+	inner := auth.NewMemoryEnforcer(manager)
+	cached := auth.NewCachingEnforcer(inner, 5*time.Minute)
+
+	cached.Enforce("admin", "tasks", "read")
+	cached.Enforce("admin", "events", "read")
+	if cached.CacheSize() != 2 {
+		t.Fatalf("expected cache size 2, got %d", cached.CacheSize())
+	}
+
+	cached.Invalidate("admin", "tasks", "read")
+	if cached.CacheSize() != 1 {
+		t.Fatalf("expected cache size 1 after invalidation, got %d", cached.CacheSize())
 	}
 }

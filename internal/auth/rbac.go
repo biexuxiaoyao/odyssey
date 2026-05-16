@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Permission represents a resource-action pair (e.g. "tasks:read").
@@ -288,4 +289,84 @@ func matchResourceAction(policyResource, policyAction, resource, action string) 
 		return false
 	}
 	return true
+}
+
+type cacheEntry struct {
+	result    AccessResult
+	expiresAt time.Time
+}
+
+type CachingEnforcer struct {
+	inner  Enforcer
+	mu     sync.RWMutex
+	cache  map[string]cacheEntry
+	ttl    time.Duration
+}
+
+func NewCachingEnforcer(inner Enforcer, ttl time.Duration) *CachingEnforcer {
+	return &CachingEnforcer{
+		inner: inner,
+		cache: make(map[string]cacheEntry),
+		ttl:   ttl,
+	}
+}
+
+func cacheKey(principal, resource, action string) string {
+	return principal + "\x00" + resource + "\x00" + action
+}
+
+func (c *CachingEnforcer) Enforce(principal, resource, action string) AccessResult {
+	key := cacheKey(principal, resource, action)
+
+	c.mu.RLock()
+	entry, ok := c.cache[key]
+	c.mu.RUnlock()
+
+	if ok && time.Now().Before(entry.expiresAt) {
+		return entry.result
+	}
+
+	result := c.inner.Enforce(principal, resource, action)
+
+	c.mu.Lock()
+	c.cache[key] = cacheEntry{
+		result:    result,
+		expiresAt: time.Now().Add(c.ttl),
+	}
+	c.mu.Unlock()
+
+	return result
+}
+
+func (c *CachingEnforcer) AddPolicy(policy Policy) {
+	c.inner.AddPolicy(policy)
+	c.InvalidateAll()
+}
+
+func (c *CachingEnforcer) RemovePolicy(id string) {
+	c.inner.RemovePolicy(id)
+	c.InvalidateAll()
+}
+
+func (c *CachingEnforcer) ListPolicies() []Policy {
+	return c.inner.ListPolicies()
+}
+
+func (c *CachingEnforcer) Invalidate(principal, resource, action string) {
+	key := cacheKey(principal, resource, action)
+	c.mu.Lock()
+	delete(c.cache, key)
+	c.mu.Unlock()
+}
+
+func (c *CachingEnforcer) InvalidateAll() {
+	c.mu.Lock()
+	c.cache = make(map[string]cacheEntry)
+	c.mu.Unlock()
+}
+
+func (c *CachingEnforcer) CacheSize() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return len(c.cache)
 }
