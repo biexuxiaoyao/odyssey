@@ -7,10 +7,12 @@ type Type string
 const (
 	TaskCreated       Type = "task.created"
 	TaskStarted       Type = "task.started"
+	TaskCanceled      Type = "task.canceled"
 	TaskCompleted     Type = "task.completed"
 	TaskFailed        Type = "task.failed"
 	TaskRestored      Type = "task.restored"
 	TaskResumed       Type = "task.resumed"
+	TaskRetried       Type = "task.retried"
 	StateTransitioned Type = "state.transitioned"
 	InvocationStarted Type = "invocation.started"
 	InvocationDeduped Type = "invocation.deduped"

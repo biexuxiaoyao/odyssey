@@ -3,7 +3,9 @@ package runtime_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
@@ -224,6 +226,181 @@ func TestRuntimeResumeRejectsNonPausedTask(t *testing.T) {
 	}
 }
 
+func TestRuntimeRetriesFailedTask(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"fail_at": "running"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := rt.RunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Task.Status != runtime.TaskStatusFailed {
+		t.Fatalf("expected failed, got %s", result.Task.Status)
+	}
+
+	retried, err := rt.RetryTask(ctx, runtime.RetryTaskRequest{
+		TaskID: task.ID,
+		Reason: "operator retry",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retried.Status != runtime.TaskStatusPending {
+		t.Fatalf("expected pending, got %s", retried.Status)
+	}
+	if retried.CurrentState != "running" {
+		t.Fatalf("expected retry from running, got %s", retried.CurrentState)
+	}
+
+	taskEvents, err := mem.ListEvents(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taskEvents[len(taskEvents)-1].Type != events.TaskRetried {
+		t.Fatalf("expected retry event, got %s", taskEvents[len(taskEvents)-1].Type)
+	}
+}
+
+func TestRuntimeRetryRejectsNonFailedTask(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := rt.RetryTask(ctx, runtime.RetryTaskRequest{TaskID: task.ID}); err == nil {
+		t.Fatal("expected retry to reject non-failed task")
+	}
+}
+
+func TestRuntimeCancelsPendingPausedAndFailedTasks(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+
+	pending, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "pending"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, err := rt.CancelTask(ctx, runtime.CancelTaskRequest{
+		TaskID: pending.ID,
+		Reason: "operator cancel pending",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canceled.Status != runtime.TaskStatusCanceled {
+		t.Fatalf("expected canceled pending task, got %s", canceled.Status)
+	}
+
+	paused, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "paused"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := rt.RunTask(ctx, paused.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checkpointID string
+	for _, cp := range result.Checkpoints {
+		if cp.State == "running" {
+			checkpointID = cp.ID
+			break
+		}
+	}
+	if checkpointID == "" {
+		t.Fatal("expected running checkpoint")
+	}
+	if _, err := rt.RestoreTask(ctx, runtime.RestoreTaskRequest{
+		TaskID:       paused.ID,
+		CheckpointID: checkpointID,
+		Reason:       "pause for cancel",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	canceled, err = rt.CancelTask(ctx, runtime.CancelTaskRequest{TaskID: paused.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canceled.Status != runtime.TaskStatusCanceled {
+		t.Fatalf("expected canceled paused task, got %s", canceled.Status)
+	}
+
+	failed, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"fail_at": "running"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedResult, err := rt.RunTask(ctx, failed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failedResult.Task.Status != runtime.TaskStatusFailed {
+		t.Fatalf("expected failed task, got %s", failedResult.Task.Status)
+	}
+	canceled, err = rt.CancelTask(ctx, runtime.CancelTaskRequest{TaskID: failed.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canceled.Status != runtime.TaskStatusCanceled {
+		t.Fatalf("expected canceled failed task, got %s", canceled.Status)
+	}
+
+	taskEvents, err := mem.ListEvents(ctx, failed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taskEvents[len(taskEvents)-1].Type != events.TaskCanceled {
+		t.Fatalf("expected cancel event, got %s", taskEvents[len(taskEvents)-1].Type)
+	}
+}
+
+func TestRuntimeCancelRejectsDoneTask(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := rt.RunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Task.Status != runtime.TaskStatusDone {
+		t.Fatalf("expected done, got %s", result.Task.Status)
+	}
+	if _, err := rt.CancelTask(ctx, runtime.CancelTaskRequest{TaskID: task.ID}); err == nil {
+		t.Fatal("expected cancel to reject done task")
+	}
+}
+
 func TestRuntimeRunRejectsPausedTask(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore()
@@ -262,6 +439,198 @@ func TestRuntimeRunRejectsPausedTask(t *testing.T) {
 	if _, err := rt.RunTask(ctx, task.ID); err == nil {
 		t.Fatal("expected paused task to require resume before execution")
 	}
+}
+
+func TestRuntimeRestoreResumeSurvivesFileStoreReopen(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	firstStore, err := store.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRuntime := runtime.New(firstStore)
+	task, err := firstRuntime.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstResult, err := firstRuntime.RunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstResult.Task.Status != runtime.TaskStatusDone {
+		t.Fatalf("expected done before reopen, got %s", firstResult.Task.Status)
+	}
+
+	var checkpointID string
+	for _, cp := range firstResult.Checkpoints {
+		if cp.State == "running" {
+			checkpointID = cp.ID
+			break
+		}
+	}
+	if checkpointID == "" {
+		t.Fatal("expected running checkpoint")
+	}
+
+	reopenedStore, err := store.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopenedRuntime := runtime.New(reopenedStore)
+	restored, err := reopenedRuntime.RestoreTask(ctx, runtime.RestoreTaskRequest{
+		TaskID:       task.ID,
+		CheckpointID: checkpointID,
+		Reason:       "restart recovery test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Status != runtime.TaskStatusPaused {
+		t.Fatalf("expected paused after restore, got %s", restored.Status)
+	}
+	if restored.CurrentState != "running" {
+		t.Fatalf("expected running after restore, got %s", restored.CurrentState)
+	}
+
+	reopenedAgain, err := store.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopenedAgainRuntime := runtime.New(reopenedAgain)
+	if _, err := reopenedAgainRuntime.ResumeTask(ctx, runtime.ResumeTaskRequest{
+		TaskID: task.ID,
+		Reason: "restart recovery resume",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finalResult, err := reopenedAgainRuntime.RunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if finalResult.Task.Status != runtime.TaskStatusDone {
+		t.Fatalf("expected done after reopened resume, got %s", finalResult.Task.Status)
+	}
+
+	finalStore, err := store.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery := runtime.NewRecoveryManager(finalStore, finalStore, finalStore)
+	if err := recovery.ValidateConsistency(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	eventsList, err := finalStore.ListEvents(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countEvents(eventsList, events.TaskRestored) != 1 {
+		t.Fatalf("expected one restore event, got %#v", eventsList)
+	}
+	if countEvents(eventsList, events.TaskResumed) != 1 {
+		t.Fatalf("expected one resume event, got %#v", eventsList)
+	}
+	checkpoints, err := finalStore.ListCheckpoints(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cp := range checkpoints {
+		if cp.LastEventID == "" {
+			t.Fatalf("checkpoint %s missing event reference", cp.ID)
+		}
+	}
+}
+
+func TestRuntimeConcurrentRunAllowsSingleActiveWorker(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+	plugin := &blockingPlugin{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	plugins.Register(plugin)
+
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: plugin,
+		Input:  map[string]string{"message": "hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	var firstErr error
+	go func() {
+		defer wg.Done()
+		_, firstErr = rt.RunTask(ctx, task.ID)
+	}()
+
+	select {
+	case <-plugin.started:
+	case <-time.After(time.Second):
+		t.Fatal("first run did not start")
+	}
+
+	if _, err := rt.RunTask(ctx, task.ID); err == nil {
+		close(plugin.release)
+		wg.Wait()
+		t.Fatal("expected concurrent run to be rejected by active lease")
+	}
+	close(plugin.release)
+	wg.Wait()
+	if firstErr != nil {
+		t.Fatal(firstErr)
+	}
+}
+
+func TestRuntimeRejectsRestoreWhileTaskRunning(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	rt := runtime.New(mem)
+	plugin := &blockingPlugin{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	plugins.Register(plugin)
+	running, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: plugin,
+		Input:  map[string]string{"message": "running"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = rt.RunTask(ctx, running.ID)
+	}()
+	select {
+	case <-plugin.started:
+	case <-time.After(time.Second):
+		t.Fatal("running task did not start")
+	}
+
+	checkpoints, err := mem.ListCheckpoints(ctx, running.ID)
+	if err != nil {
+		close(plugin.release)
+		t.Fatal(err)
+	}
+	if len(checkpoints) == 0 {
+		close(plugin.release)
+		t.Fatal("expected checkpoint before blocked plugin")
+	}
+	if _, err := rt.RestoreTask(ctx, runtime.RestoreTaskRequest{
+		TaskID:       running.ID,
+		CheckpointID: checkpoints[0].ID,
+		Reason:       "should reject while running",
+	}); err == nil {
+		close(plugin.release)
+		t.Fatal("expected restore to reject running task")
+	}
+	close(plugin.release)
 }
 
 func TestRuntimeRestoreFailsClosedWhenCheckpointHasNoEventReference(t *testing.T) {
@@ -386,6 +755,30 @@ func (p *countingPlugin) Definition() fsm.Definition {
 		States:       []string{"created", "done"},
 		Transitions:  []fsm.Transition{{From: "created", To: "done", Trigger: "complete"}},
 	}
+}
+
+type blockingPlugin struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *blockingPlugin) Manifest() plugins.Manifest {
+	return plugins.Manifest{ID: "test.blocking", Name: "Blocking", Version: "0.1.0"}
+}
+
+func (p *blockingPlugin) Definition() fsm.Definition {
+	return fsm.Definition{
+		InitialState: "created",
+		States:       []string{"created", "done"},
+		Transitions:  []fsm.Transition{{From: "created", To: "done", Trigger: "complete"}},
+	}
+}
+
+func (p *blockingPlugin) Execute(context.Context, plugins.ExecutionContext) error {
+	p.once.Do(func() { close(p.started) })
+	<-p.release
+	return nil
 }
 
 func (p *countingPlugin) Execute(context.Context, plugins.ExecutionContext) error {

@@ -11,7 +11,8 @@
 
 ## Local Engineering Docs
 
+- `planning/version-prioritized-todo.md`
 - `architecture/runtime-v0.1.md`
 - `requirements/epics-v0.1.md`
+- `operations/local-recovery-runbook.md`
 - `testing/local-validation.md`
-

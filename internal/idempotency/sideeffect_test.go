@@ -17,8 +17,8 @@ func TestSideEffect_Deduplication(t *testing.T) {
 	taskID := "task-abc"
 
 	req := idempotency.SideEffectRequest{
-		Provider:                "openai",
-		OperationType:           "chat.completion",
+		Provider:               "openai",
+		OperationType:          "chat.completion",
 		OperationName:          "gpt-4",
 		RequestPayload:         []byte(`{"model":"gpt-4","messages":[{"role":"user","content":"hello"}]}`),
 		ReconciliationStrategy: "idempotent",

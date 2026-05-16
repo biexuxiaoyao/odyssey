@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-YunyangNeural">
+        <prosody rate="-5%" pitch="0%">
+            每个插件都自带一个 FSM 定义。<break strength="medium" />这是奥德赛最独特的设计。<break strength="medium" />比如我们的写小说插件，定义了整整 102 个状态<break strength="weak" />从大纲开始，经过 100 个写作批次，每个批次一万字，最终到达完成状态。<break strength="medium" />FSM 引擎的职责非常简单，也非常严格：给定当前状态，返回下一个合法转换。<break strength="medium" />非法转换在定义时就会被拒绝，状态图必须是完整的、可验证的。<break strength="medium" />这个设计保证了一个基本的正确性：任务永远不会进入一个未定义的状态。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

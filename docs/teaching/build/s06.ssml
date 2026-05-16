@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-YunjianNeural">
+        <prosody rate="+5%" pitch="+3%">
+            状态转换不是简单的 A 到 B，而是要经过三道关卡。<break strength="medium" />第一关，Guard 前置条件。<break strength="medium" />比如检查知识版本是否最新，或者令牌余额是否充足。<break strength="medium" />条件不满足？<break strength="medium" />转换直接拒绝。<break strength="medium" />第二关，Hook 动作链。<break strength="medium" />退出当前状态，执行转换逻辑，进入新状态。<break strength="medium" />关键设计：如果 Hook 链的第三步失败了，前两步会按逆序回滚，保证原子性。<break strength="medium" />第三关，Quality 质量门禁。<break strength="medium" />多个校验器并行评分，不通过时可以选择重试、降级、暂停或人工审核。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

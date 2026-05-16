@@ -15,7 +15,7 @@ type Checkpoint struct {
 	Type             Type
 	State            string
 	LastEventID      string
-	KnowledgeVersion string // Knowledge version at checkpoint time (L1 feature)
+	KnowledgeVersion string            // Knowledge version at checkpoint time (L1 feature)
 	ContextSnapshot  map[string]string // Task context at checkpoint time (L1 feature)
 	CreatedAt        time.Time
 }

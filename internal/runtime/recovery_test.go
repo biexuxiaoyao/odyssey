@@ -6,6 +6,7 @@ import (
 
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/fsm"
+	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
 )
@@ -203,7 +204,9 @@ func TestRecovery_FindSafeCheckpoint(t *testing.T) {
 
 // counterPlugin implements a simple counting plugin for testing
 func createCounterPlugin() *counterPlugin {
-	return &counterPlugin{count: 0, target: 0}
+	plugin := &counterPlugin{count: 0, target: 0}
+	plugins.Register(plugin)
+	return plugin
 }
 
 type counterPlugin struct {

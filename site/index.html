@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Odyssey 奥德赛是面向 AI Agent 与长程智能任务的持久化编排运行时，提供显式状态、检查点恢复、事件审计、幂等调用、质量门禁和插件化领域扩展。">
+  <title>Odyssey 奥德赛 | 长程智能任务的持久化编排运行时</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header" data-animate>
+    <a class="brand-link" href="#top" aria-label="Odyssey 首页">
+      <span class="brand-mark">O</span>
+      <span class="brand-text">
+        <span>Odyssey</span>
+        <small>Durable Agent Runtime</small>
+      </span>
+    </a>
+    <nav class="top-nav" aria-label="主导航">
+      <a href="#runtime">运行时</a>
+      <a href="#proof">验证</a>
+      <a href="#packs">场景</a>
+      <a href="#start">开始</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero-section">
+      <div class="hero-copy" data-animate>
+        <p class="eyebrow">v0.1 engineering skeleton · 已具备核心运行时能力</p>
+        <h1>奥德赛，让长程 AI 任务不会在半路失忆。</h1>
+        <p class="hero-lede">
+          Odyssey 是面向 AI Agent 和长程智能任务的持久化编排运行时。它把每一次状态转换、外部调用、恢复动作和人工介入都落成可追溯的事件链，让复杂任务可以暂停、恢复、审计和扩展。
+        </p>
+        <div class="hero-actions" aria-label="主要操作">
+          <a class="button primary" href="#start">查看 Quick Start</a>
+          <a class="button ghost" href="../README.md">阅读项目 README</a>
+        </div>
+        <dl class="hero-metrics" aria-label="当前验证快照">
+          <div>
+            <dt>101</dt>
+            <dd>小说模拟状态转换</dd>
+          </div>
+          <div>
+            <dt>203</dt>
+            <dd>检查点样本</dd>
+          </div>
+          <div>
+            <dt>50</dt>
+            <dd>并发任务压力样本</dd>
+          </div>
+        </dl>
+      </div>
+
+      <div class="runtime-visual" data-animate aria-label="Odyssey 运行时状态轨迹示意">
+        <div class="visual-topline">
+          <span class="live-dot"></span>
+          <span>runtime trace</span>
+          <strong id="traceStatus">lease.acquired</strong>
+        </div>
+        <div class="orbit-map">
+          <div class="state-node active" data-step="0">
+            <span>01</span>
+            <strong>FSM</strong>
+            <small>合法状态图</small>
+          </div>
+          <div class="state-node" data-step="1">
+            <span>02</span>
+            <strong>Lease</strong>
+            <small>Worker fencing</small>
+          </div>
+          <div class="state-node" data-step="2">
+            <span>03</span>
+            <strong>Checkpoint</strong>
+            <small>恢复锚点</small>
+          </div>
+          <div class="state-node" data-step="3">
+            <span>04</span>
+            <strong>Idempotency</strong>
+            <small>副作用去重</small>
+          </div>
+          <div class="state-node" data-step="4">
+            <span>05</span>
+            <strong>Quality</strong>
+            <small>门禁校验</small>
+          </div>
+          <div class="state-node" data-step="5">
+            <span>06</span>
+            <strong>Audit</strong>
+            <small>事件事实</small>
+          </div>
+          <div class="trace-line" aria-hidden="true"></div>
+        </div>
+        <div class="event-stream" aria-label="事件流">
+          <div><span>event</span><strong>task.created</strong></div>
+          <div><span>event</span><strong>checkpoint.before</strong></div>
+          <div><span>event</span><strong>invocation.done</strong></div>
+          <div><span>event</span><strong>state.transitioned</strong></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="problem-section" id="runtime">
+      <div class="section-heading" data-animate>
+        <p class="eyebrow">Why Odyssey</p>
+        <h2>普通任务队列能跑一步，奥德赛负责让一整段智能旅程有记忆、有边界、有证据。</h2>
+      </div>
+      <div class="principle-grid">
+        <article class="principle-card" data-animate>
+          <span>State</span>
+          <h3>状态转换显式化</h3>
+          <p>插件自带 FSM 定义，非法转换在定义和执行时失败关闭。任务永远不应该滑入一个未定义状态。</p>
+        </article>
+        <article class="principle-card" data-animate>
+          <span>Recovery</span>
+          <h3>检查点恢复可审计</h3>
+          <p>恢复前校验检查点引用的事件历史，恢复后进入 paused，由操作者确认后再 resume。</p>
+        </article>
+        <article class="principle-card" data-animate>
+          <span>Side Effect</span>
+          <h3>外部调用幂等封装</h3>
+          <p>运行时基于任务、插件、状态和输入哈希生成 invocation key，重复执行时复用已完成结果。</p>
+        </article>
+        <article class="principle-card" data-animate>
+          <span>Operator</span>
+          <h3>失败进入 DLQ</h3>
+          <p>失败任务带着上下文进入死信队列，后续可以检查、重试、降级、暂停或人工介入。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="architecture-section">
+      <div class="architecture-copy" data-animate>
+        <p class="eyebrow">Four-plane architecture</p>
+        <h2>一个小而硬的核心运行时，再通过插件适配不同业务域。</h2>
+        <p>
+          奥德赛不把小说、视频、量化、代码开发写死进核心。核心只坚持几件事情：状态、租约、事件、检查点、幂等、质量门禁和可观测性。业务语义留给插件与未来的 Domain Pack。
+        </p>
+        <ul class="check-list">
+          <li>API 与控制平面管理任务生命周期和操作者动作。</li>
+          <li>运行时平面执行 FSM、租约、Hook、Quality Gate 和幂等封装。</li>
+          <li>数据平面沉淀事件、任务、检查点、知识版本和 DLQ。</li>
+          <li>可观测性与安全平面覆盖指标、日志、审计与权限。</li>
+        </ul>
+      </div>
+      <figure class="architecture-figure" data-animate>
+        <img src="../docs/teaching/architecture.png" alt="Odyssey 四层架构图">
+        <figcaption>来自项目教学材料的四层架构图。</figcaption>
+      </figure>
+    </section>
+
+    <section class="proof-section" id="proof">
+      <div class="section-heading" data-animate>
+        <p class="eyebrow">Proof, not promise</p>
+        <h2>当前版本已经用本地运行时验证了一组关键故障模式。</h2>
+      </div>
+      <div class="proof-layout">
+        <div class="terminal-proof" data-animate aria-label="验证输出摘要">
+          <div class="terminal-top">
+            <span></span>
+            <span></span>
+            <span></span>
+            <strong>odyssey-novel-sim</strong>
+          </div>
+          <pre><code>Million-Word Novel Simulation
+Status:        done
+Final state:   completed
+Events:        612
+Checkpoints:   203
+Words written: 1000000 / 1000000
+
+Crash Recovery Test
+Restore from safe checkpoint
+Resume after operator action
+
+Idempotency & Dedup Test
+Re-run rejected after completion</code></pre>
+        </div>
+        <div class="evidence-list">
+          <article data-animate>
+            <span class="evidence-index">01</span>
+            <h3>百万字长篇模拟</h3>
+            <p>用 Novel Writer 插件模拟 102 个状态、100 个写作批次，验证长链路状态推进和检查点密度。</p>
+          </article>
+          <article data-animate>
+            <span class="evidence-index">02</span>
+            <h3>崩溃恢复路径</h3>
+            <p>强制在中间状态失败，选择安全检查点恢复，任务进入 paused 后再显式 resume。</p>
+          </article>
+          <article data-animate>
+            <span class="evidence-index">03</span>
+            <h3>边界压力测试</h3>
+            <p>覆盖 50 个并发任务、大输入、快速状态转换、多次 restore/resume 循环等场景。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="flow-section">
+      <div class="section-heading compact" data-animate>
+        <p class="eyebrow">Execution loop</p>
+        <h2>每一步都有围栏，才配得上交给 AI 长时间执行。</h2>
+      </div>
+      <div class="flow-strip" data-animate>
+        <img src="../docs/teaching/execution-flow.png" alt="Odyssey 状态转换执行流程图">
+      </div>
+    </section>
+
+    <section class="packs-section" id="packs">
+      <div class="section-heading" data-animate>
+        <p class="eyebrow">Domain-neutral core</p>
+        <h2>从内容生产到代码交付，奥德赛验证的是同一组平台原语。</h2>
+      </div>
+      <div class="pack-grid">
+        <article class="pack-card" data-animate>
+          <div class="pack-label">Content Studio</div>
+          <h3>源材料到发布草稿</h3>
+          <p>脚本改编、分镜、角色资产、场景渲染、视频合成、质量审核和发布草稿。</p>
+          <ul>
+            <li>ArtifactStore</li>
+            <li>HumanReview</li>
+            <li>QualityGate</li>
+          </ul>
+        </article>
+        <article class="pack-card accent" data-animate>
+          <div class="pack-label">Quant Ops</div>
+          <h3>研究、风控、审批、执行</h3>
+          <p>市场数据快照、因子计算、信号生成、回测、风险门禁、人工审批和对账。</p>
+          <ul>
+            <li>ScheduleTrigger</li>
+            <li>SideEffect governance</li>
+            <li>Audit trail</li>
+          </ul>
+        </article>
+        <article class="pack-card" data-animate>
+          <div class="pack-label">CodeDev</div>
+          <h3>AI 辅助研发交付链</h3>
+          <p>需求分析、架构设计、实现、测试、静态分析、人工 code review 和 PR 摘要。</p>
+          <ul>
+            <li>Workspace isolation</li>
+            <li>Patch artifacts</li>
+            <li>CI adapter</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="media-section">
+      <div class="media-copy" data-animate>
+        <p class="eyebrow">Teaching asset</p>
+        <h2>把运行时讲清楚，也是一种产品能力。</h2>
+        <p>项目已经包含一套奥德赛技术架构教学视频素材，用来解释状态机、检查点、幂等性和恢复时间线。官网直接把这些真实材料转成产品信任资产。</p>
+      </div>
+      <div class="media-frame" data-animate>
+        <video controls poster="../docs/teaching/slide-00-title.png">
+          <source src="../docs/teaching/final/odyssey-teaching.mp4" type="video/mp4">
+        </video>
+      </div>
+    </section>
+
+    <section class="start-section" id="start">
+      <div class="start-copy" data-animate>
+        <p class="eyebrow">Start locally</p>
+        <h2>先在本机跑通，再把更长的智能任务交给它。</h2>
+        <p>当前官网按 v0.1 工程骨架包装：适合展示、教学、早期试用和继续推进 L1 生产就绪，不把它伪装成成熟 SaaS。</p>
+      </div>
+      <div class="command-panel" data-animate>
+        <div class="command-tabs" role="tablist" aria-label="启动命令">
+          <button class="command-tab active" type="button" data-command="test">Test</button>
+          <button class="command-tab" type="button" data-command="server">Server</button>
+          <button class="command-tab" type="button" data-command="demo">Demo</button>
+        </div>
+        <pre><code id="commandText">go test ./...</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>Odyssey · Durable orchestration for long-running intelligent tasks</span>
+    <a href="../docs/materials/README.md">Project materials</a>
+  </footer>
+
+  <script src="./script.js"></script>
+</body>
+</html>

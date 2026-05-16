@@ -20,19 +20,19 @@ type GuardEvaluator func(ctx context.Context, input GuardInput) (bool, error)
 
 // GuardInput provides context for guard evaluation
 type GuardInput struct {
-	TaskID       string
-	FromState    string
-	ToState      string
-	Trigger      string
-	TaskContext  map[string]interface{}
+	TaskID        string
+	FromState     string
+	ToState       string
+	Trigger       string
+	TaskContext   map[string]interface{}
 	PluginContext map[string]interface{}
 }
 
 // GuardResult is the result of evaluating guard conditions
 type GuardResult struct {
-	Allowed    bool
-	Failed     []string // Names of failed guard conditions
-	Errors     []error  // Any errors during evaluation
+	Allowed bool
+	Failed  []string // Names of failed guard conditions
+	Errors  []error  // Any errors during evaluation
 }
 
 // GuardRegistry manages guard conditions

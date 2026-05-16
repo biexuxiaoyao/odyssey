@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-YunyangNeural">
+        <prosody rate="-5%" pitch="0%">
+            奥德赛的解决方案从架构开始。<break strength="medium" />它采用四层平面设计。<break strength="medium" />最上层是 API 平面，提供 REST 和 gRPC 接口，Handle 认证和权限控制。<break strength="medium" />控制平面负责管理任务生命周期、插件注册和操作者动作。<break strength="medium" />运行时平面是真正的核心<break strength="weak" />FSM 状态机驱动状态转换，调度器分配工作，租约管理确保同一时刻只有一个 Worker 执行任务，幂等性封装保护外部调用，质量门禁把关每一步。<break strength="medium" />数据平面存储事件、任务状态、检查点、知识版本和死信队列。<break strength="medium" />横跨这四层的是可观测性与安全平面，提供指标、日志、审计和密钥管理。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

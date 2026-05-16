@@ -1,15 +1,21 @@
 package runtime
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+var ErrYield = errors.New("yield")
 
 type TaskStatus string
 
 const (
-	TaskStatusPending TaskStatus = "pending"
-	TaskStatusRunning TaskStatus = "running"
-	TaskStatusPaused  TaskStatus = "paused"
-	TaskStatusFailed  TaskStatus = "failed"
-	TaskStatusDone    TaskStatus = "done"
+	TaskStatusPending  TaskStatus = "pending"
+	TaskStatusRunning  TaskStatus = "running"
+	TaskStatusPaused   TaskStatus = "paused"
+	TaskStatusFailed   TaskStatus = "failed"
+	TaskStatusCanceled TaskStatus = "canceled"
+	TaskStatusDone     TaskStatus = "done"
 )
 
 type Task struct {

@@ -17,6 +17,8 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/scheduler"
 )
 
+type Checkpoint = checkpoint.Checkpoint
+
 type TaskStore interface {
 	CreateTask(context.Context, Task) error
 	GetTask(context.Context, string) (Task, error)
@@ -56,15 +58,18 @@ type Store interface {
 	LeaseStore
 }
 
+const DefaultMaxTransitions = 10000
+
 type Runtime struct {
-	tasks       TaskStore
-	events      EventStore
-	checkpoints CheckpointStore
-	invocations InvocationStore
-	leases      LeaseStore
-	ids         IDGenerator
-	clock       Clock
-	leaseTTL    time.Duration
+	tasks          TaskStore
+	events         EventStore
+	checkpoints    CheckpointStore
+	invocations    InvocationStore
+	leases         LeaseStore
+	ids            IDGenerator
+	clock          Clock
+	leaseTTL       time.Duration
+	maxTransitions int
 }
 
 type IDGenerator interface {
@@ -104,16 +109,27 @@ type ResumeTaskRequest struct {
 	Reason string
 }
 
+type RetryTaskRequest struct {
+	TaskID string
+	Reason string
+}
+
+type CancelTaskRequest struct {
+	TaskID string
+	Reason string
+}
+
 func New(store Store) *Runtime {
 	return &Runtime{
-		tasks:       store,
-		events:      store,
-		checkpoints: store,
-		invocations: store,
-		leases:      store,
-		ids:         RandomIDGenerator{},
-		clock:       SystemClock{},
-		leaseTTL:    30 * time.Second,
+		tasks:          store,
+		events:         store,
+		checkpoints:    store,
+		invocations:    store,
+		leases:         store,
+		ids:            RandomIDGenerator{},
+		clock:          SystemClock{},
+		leaseTTL:       30 * time.Second,
+		maxTransitions: DefaultMaxTransitions,
 	}
 }
 
@@ -158,6 +174,9 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	if task.Status == TaskStatusPaused {
 		return RunResult{}, fmt.Errorf("task %q is paused and requires resume before execution", task.ID)
 	}
+	if task.Status == TaskStatusCanceled {
+		return RunResult{}, fmt.Errorf("task %q is canceled", task.ID)
+	}
 	if task.Status == TaskStatusDone {
 		return RunResult{}, fmt.Errorf("task %q is already done", task.ID)
 	}
@@ -201,6 +220,20 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	}
 
 	for task.Status == TaskStatusRunning {
+		if task.CurrentAttempt >= r.maxTransitions {
+			task.Status = TaskStatusFailed
+			task.UpdatedAt = r.clock.Now()
+			if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
+				return RunResult{}, err
+			}
+			if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskFailed, map[string]string{
+				"state": task.CurrentState,
+				"error": fmt.Sprintf("max transitions (%d) exceeded", r.maxTransitions),
+			})); err != nil {
+				return RunResult{}, err
+			}
+			break
+		}
 		if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {
 			return RunResult{}, err
 		}
@@ -231,7 +264,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			TaskID: task.ID,
 			State:  task.CurrentState,
 			Input:  cloneInput(task.Input),
-		}); err != nil {
+		}); err != nil && !errors.Is(err, ErrYield) {
 			item := dlq.New(r.ids.NewID("dlq"), task.ID, task.CurrentState, err)
 			if dlqErr := r.checkpoints.EnqueueDLQ(ctx, item); dlqErr != nil {
 				return RunResult{}, dlqErr
@@ -316,6 +349,9 @@ func (r *Runtime) RestoreTask(ctx context.Context, req RestoreTaskRequest) (Task
 	if err != nil {
 		return Task{}, err
 	}
+	if task.Status == TaskStatusRunning {
+		return Task{}, fmt.Errorf("task %q is running and cannot be restored until the active worker stops", task.ID)
+	}
 	cp, err := r.checkpoints.GetCheckpoint(ctx, req.TaskID, req.CheckpointID)
 	if err != nil {
 		return Task{}, err
@@ -398,6 +434,97 @@ func (r *Runtime) ResumeTask(ctx context.Context, req ResumeTaskRequest) (Task, 
 		payload["reason"] = req.Reason
 	}
 	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskResumed, payload)); err != nil {
+		return Task{}, err
+	}
+	return task, nil
+}
+
+func (r *Runtime) RetryTask(ctx context.Context, req RetryTaskRequest) (Task, error) {
+	if req.TaskID == "" {
+		return Task{}, errors.New("task ID is required")
+	}
+	task, err := r.tasks.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return Task{}, err
+	}
+	if task.Status != TaskStatusFailed {
+		return Task{}, fmt.Errorf("task %q is %s, only failed tasks can be retried", task.ID, task.Status)
+	}
+	plugin := plugins.Lookup(task.PluginID)
+	if plugin == nil {
+		return Task{}, fmt.Errorf("plugin %q is not registered", task.PluginID)
+	}
+	manifest := plugin.Manifest()
+	if task.PluginVersion != "" && manifest.Version != task.PluginVersion {
+		return Task{}, fmt.Errorf("task %q requires plugin %s@%s, registered version is %s", task.ID, task.PluginID, task.PluginVersion, manifest.Version)
+	}
+	def := plugin.Definition()
+	if err := fsm.ValidateDefinition(def); err != nil {
+		return Task{}, fmt.Errorf("invalid plugin FSM: %w", err)
+	}
+	if !fsm.HasState(def, task.CurrentState) {
+		return Task{}, fmt.Errorf("task %q cannot retry from undeclared state %q", task.ID, task.CurrentState)
+	}
+
+	previousStatus := task.Status
+	task.Status = TaskStatusPending
+	task.UpdatedAt = r.clock.Now()
+	if err := r.tasks.UpdateTask(ctx, task); err != nil {
+		return Task{}, err
+	}
+
+	payload := map[string]string{
+		"state":       task.CurrentState,
+		"from_status": string(previousStatus),
+		"to_status":   string(task.Status),
+		"plugin":      task.PluginID,
+	}
+	if req.Reason != "" {
+		payload["reason"] = req.Reason
+	}
+	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskRetried, payload)); err != nil {
+		return Task{}, err
+	}
+	return task, nil
+}
+
+func (r *Runtime) CancelTask(ctx context.Context, req CancelTaskRequest) (Task, error) {
+	if req.TaskID == "" {
+		return Task{}, errors.New("task ID is required")
+	}
+	task, err := r.tasks.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return Task{}, err
+	}
+	switch task.Status {
+	case TaskStatusPending, TaskStatusPaused, TaskStatusFailed:
+	case TaskStatusCanceled:
+		return Task{}, fmt.Errorf("task %q is already canceled", task.ID)
+	case TaskStatusRunning:
+		return Task{}, fmt.Errorf("task %q is running and cannot be canceled without worker cancellation support", task.ID)
+	case TaskStatusDone:
+		return Task{}, fmt.Errorf("task %q is already done", task.ID)
+	default:
+		return Task{}, fmt.Errorf("task %q has unsupported status %s", task.ID, task.Status)
+	}
+
+	previousStatus := task.Status
+	task.Status = TaskStatusCanceled
+	task.UpdatedAt = r.clock.Now()
+	if err := r.tasks.UpdateTask(ctx, task); err != nil {
+		return Task{}, err
+	}
+
+	payload := map[string]string{
+		"state":       task.CurrentState,
+		"from_status": string(previousStatus),
+		"to_status":   string(task.Status),
+		"plugin":      task.PluginID,
+	}
+	if req.Reason != "" {
+		payload["reason"] = req.Reason
+	}
+	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskCanceled, payload)); err != nil {
 		return Task{}, err
 	}
 	return task, nil

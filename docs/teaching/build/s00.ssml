@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-XiaoxiaoNeural">
+        <prosody rate="-8%" pitch="-2%">
+            欢迎来到奥德赛技术架构教学视频。<break strength="medium" />奥德赛是一个面向 AI Agent 和长程智能任务的可持久化编排运行时。<break strength="medium" />在接下来的几分钟里，我们将深入了解它的核心架构和设计理念。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

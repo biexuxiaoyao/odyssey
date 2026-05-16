@@ -342,14 +342,14 @@ func TestFieldHelpers(t *testing.T) {
 
 func TestErrorField(t *testing.T) {
 	// 测试 nil 错误
-	field := Error(nil)
+	field := Err(nil)
 	if field.Value != "" {
 		t.Errorf("expected empty value for nil error, got %q", field.Value)
 	}
 
 	// 测试非 nil 错误
 	testErr := fmt.Errorf("test error")
-	field = Error(testErr)
+	field = Err(testErr)
 	if field.Value != "test error" {
 		t.Errorf("expected error message, got %q", field.Value)
 	}

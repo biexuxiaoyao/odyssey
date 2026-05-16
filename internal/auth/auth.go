@@ -25,6 +25,7 @@ type AuthResult struct {
 	Authenticated bool
 	APIKeyID      string
 	Error         string
+	RateLimited   bool
 }
 
 // Authenticator verifies API keys.
@@ -131,7 +132,8 @@ func (s *MemoryAPIKeyStore) ListAPIKeys(_ context.Context) ([]APIKey, error) {
 
 // MemoryAuthenticator is an in-memory implementation of Authenticator backed by an APIKeyStore.
 type MemoryAuthenticator struct {
-	store APIKeyStore
+	store       APIKeyStore
+	rateLimiter RateLimiter
 }
 
 // NewMemoryAuthenticator creates a new MemoryAuthenticator.
@@ -139,7 +141,19 @@ func NewMemoryAuthenticator(store APIKeyStore) *MemoryAuthenticator {
 	return &MemoryAuthenticator{store: store}
 }
 
+// NewMemoryAuthenticatorWithRateLimiter creates an authenticator with request limiting.
+func NewMemoryAuthenticatorWithRateLimiter(store APIKeyStore, limiter RateLimiter) *MemoryAuthenticator {
+	return &MemoryAuthenticator{store: store, rateLimiter: limiter}
+}
+
 func (a *MemoryAuthenticator) Authenticate(ctx context.Context, key string) AuthResult {
+	if a.rateLimiter != nil && !a.rateLimiter.Allow(key) {
+		return AuthResult{
+			Authenticated: false,
+			Error:         "rate limit exceeded",
+			RateLimited:   true,
+		}
+	}
 	hash := HashAPIKey(key)
 	apiKey, err := a.store.GetAPIKeyByHash(ctx, hash)
 	if err != nil {

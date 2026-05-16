@@ -1,0 +1,84 @@
+^D=== Odyssey 百万字小说演示 ===
+
+$ go run ./cmd/odyssey-novel-sim/
+
+╔══════════════════════════════════════════════════╗
+║   Odyssey — Million-Word Novel Simulation       ║
+╚══════════════════════════════════════════════════╝
+
+━━━ Phase 1: Full Million-Word Novel Run ━━━
+Task created: task_0707a7d4d1028180
+
+  Duration:      1.461s
+  Status:        done
+  Final state:   completed
+  Attempts:      101
+  Events:        612
+  Checkpoints:   203
+  DLQ items:     0
+  Hook results:  0
+  Words written: 1000000 / 1000000
+  Chapters:      100
+  Event breakdown:
+    task.created: 1
+    lease.acquired: 1
+    task.started: 1
+    state.transitioned: 101
+    invocation.started: 101
+    task.completed: 1
+    lease.released: 1
+  ✓ Phase 1 PASSED
+
+━━━ Phase 2: Crash Recovery Test ━━━
+Task created: task_9546101093c2efad (will fail at batch_0050)
+  After forced failure:
+  Status:        failed
+  State:         batch_0050
+  Words so far:  500000
+  Restoring from checkpoint: chk_f6ce6db2345ac75e (state: batch_0050)
+  Restored task state: batch_0050, status: paused
+  Resumed task, status: pending
+  After recovery & completion:
+  Status:        done
+  Final state:   completed
+  Words written: 1010000
+  Total events:  621
+  Checkpoints:   204
+  ✓ Phase 2 PASSED — recovery and resume successful
+
+━━━ Phase 3: Idempotency & Dedup Test ━━━
+  Status:      done
+  Events:      612
+  Dedup hits:  0
+  Re-run rejected (expected): task "task_4920e45cc967b67b" is already done
+  ✓ Phase 3 PASSED — idempotency and completion guard working
+
+═══ All phases complete ═══
+
+=== 测试套件 ===
+$ go test ./...
+?   	github.com/odyssey-ai/odyssey/cmd/odyssey-novel-sim	[no test files]
+?   	github.com/odyssey-ai/odyssey/cmd/odyssey-server	[no test files]
+?   	github.com/odyssey-ai/odyssey/cmd/odyssey-stress-test	[no test files]
+?   	github.com/odyssey-ai/odyssey/cmd/odyssey-worker	[no test files]
+ok  	github.com/odyssey-ai/odyssey/cmd/odysseyctl	(cached)
+?   	github.com/odyssey-ai/odyssey/examples/plugins/hello-world	[no test files]
+?   	github.com/odyssey-ai/odyssey/examples/plugins/novel	[no test files]
+?   	github.com/odyssey-ai/odyssey/examples/plugins/retry-plugin	[no test files]
+?   	github.com/odyssey-ai/odyssey/examples/plugins/webhook-plugin	[no test files]
+ok  	github.com/odyssey-ai/odyssey/internal/audit	(cached)
+ok  	github.com/odyssey-ai/odyssey/internal/auth	(cached)
+?   	github.com/odyssey-ai/odyssey/internal/checkpoint	[no test files]
+?   	github.com/odyssey-ai/odyssey/internal/dlq	[no test files]
+?   	github.com/odyssey-ai/odyssey/internal/events	[no test files]
+ok  	github.com/odyssey-ai/odyssey/internal/fsm	(cached)
+?   	github.com/odyssey-ai/odyssey/internal/health	[no test files]
+ok  	github.com/odyssey-ai/odyssey/internal/idempotency	(cached)
+ok  	github.com/odyssey-ai/odyssey/internal/knowledge	(cached)
+ok  	github.com/odyssey-ai/odyssey/internal/logging	(cached)
+?   	github.com/odyssey-ai/odyssey/internal/metrics	[no test files]
+?   	github.com/odyssey-ai/odyssey/internal/plugins	[no test files]
+ok  	github.com/odyssey-ai/odyssey/internal/quality	(cached)
+ok  	github.com/odyssey-ai/odyssey/internal/runtime	(cached)
+?   	github.com/odyssey-ai/odyssey/internal/scheduler	[no test files]
+ok  	github.com/odyssey-ai/odyssey/internal/store	(cached)

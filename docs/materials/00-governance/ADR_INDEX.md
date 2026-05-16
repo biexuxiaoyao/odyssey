@@ -16,7 +16,7 @@ Every decision that changes a public contract, persistence model, recovery model
 | ADR-0001 | Runtime core is state-machine-first, not DAG-first | Proposed |
 | ADR-0002 | Event store and checkpoint are mandatory for all stateful tasks | Proposed |
 | ADR-0003 | Plugins cannot bypass the idempotency envelope | Proposed |
-| ADR-0004 | Core must remain domain-neutral | Proposed |
+| ADR-0004 | Core must remain domain-neutral and extend through packs | Proposed |
 | ADR-0005 | OpenTelemetry is the standard observability interface | Proposed |
 
 ## ADR Template
@@ -47,4 +47,3 @@ What else was considered?
 
 If this affects an existing contract, how do users migrate?
 ```
-

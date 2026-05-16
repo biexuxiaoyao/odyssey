@@ -34,6 +34,9 @@ var registry = struct {
 }
 
 func Register(plugin Plugin) {
+	if plugin == nil {
+		return
+	}
 	registry.Lock()
 	defer registry.Unlock()
 	registry.plugins[plugin.Manifest().ID] = plugin

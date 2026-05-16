@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-YunjianNeural">
+        <prosody rate="+5%" pitch="+3%">
+            首先，让我们直面一个真实的问题。<break strength="medium" />当你构建的 AI Agent 需要运行数小时、甚至数天时，它会面临三个致命挑战。<break strength="medium" />第一，状态一致性<break strength="weak" />任务崩溃后，恢复时必须精确回到中断点，不多一步，不少一步。<break strength="medium" />第二，幂等安全<break strength="weak" />同一个操作不能因为重试而执行两次，比如给用户发两条相同的消息。<break strength="medium" />第三，知识污染<break strength="weak" />知识更新必须原子化，要么全部写入，要么全部回滚，绝不能出现半写状态。<break strength="medium" />这些不是理论问题，而是生产环境中每天都在发生的真实事故。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

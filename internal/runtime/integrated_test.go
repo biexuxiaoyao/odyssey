@@ -10,7 +10,6 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/fsm"
 	"github.com/odyssey-ai/odyssey/internal/health"
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
-	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/quality"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
@@ -69,7 +68,7 @@ func TestIntegratedRuntime_Creation(t *testing.T) {
 func TestIntegratedRuntime_DisableAllFeatures(t *testing.T) {
 	mem := store.NewMemoryStore()
 	config := &runtime.Config{
-		EnableKnowledge:    false,
+		EnableKnowledge:   false,
 		EnableGuard:       false,
 		EnableHook:        false,
 		EnableQualityGate: false,
@@ -134,7 +133,7 @@ func TestIntegratedRuntime_GuardAllowsTransition(t *testing.T) {
 	}
 
 	err = irt.RegisterGuard(fsm.GuardCondition{
-		Name: "allow-all",
+		Name:     "allow-all",
 		Evaluate: fsm.AlwaysAllow,
 	})
 	if err != nil {
@@ -241,7 +240,7 @@ func TestIntegratedRuntime_HookContextMutation(t *testing.T) {
 			return fsm.HookOutput{
 				Success: true,
 				NewTaskContext: map[string]interface{}{
-					"worker_id": "worker-1",
+					"worker_id":  "worker-1",
 					"started_at": time.Now().UTC().String(),
 				},
 			}, nil
@@ -480,7 +479,7 @@ func TestIntegratedRuntime_FullGuardedTransition(t *testing.T) {
 func TestIntegratedRuntime_FeaturesDisabled(t *testing.T) {
 	mem := store.NewMemoryStore()
 	config := &runtime.Config{
-		EnableKnowledge:    false,
+		EnableKnowledge:   false,
 		EnableGuard:       false,
 		EnableHook:        false,
 		EnableQualityGate: false,

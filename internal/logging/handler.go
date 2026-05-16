@@ -7,14 +7,21 @@ import (
 
 // SlogHandler 将 Logger 适配为 slog.Handler
 type SlogHandler struct {
-	logger Logger
+	logger coreLogger
 	attrs  []slog.Attr
 	groups []string
 }
 
 // NewSlogHandler 创建新的 slog.Handler 适配器
 func NewSlogHandler(logger Logger) slog.Handler {
-	return &SlogHandler{logger: logger}
+	if logger == nil {
+		return &SlogHandler{logger: defaultCore}
+	}
+	core, ok := logger.(coreLogger)
+	if !ok {
+		core = logger.With().(coreLogger)
+	}
+	return &SlogHandler{logger: core}
 }
 
 func (h *SlogHandler) Enabled(ctx context.Context, level slog.Level) bool {
@@ -121,7 +128,7 @@ func (r *RuntimeLogger) LogTaskFailed(taskID, state string, err error) {
 	r.logger.Error("task failed",
 		TaskID(taskID),
 		String("state", state),
-		Error(err),
+		Err(err),
 	)
 }
 

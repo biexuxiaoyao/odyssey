@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-YunyangNeural">
+        <prosody rate="-5%" pitch="0%">
+            检查点是奥德赛实现持久化的关键机制。<break strength="medium" />每次都状态转换的前后，系统都会创建一个检查点，这个检查点引用最后一条事件记录的唯一 ID。<break strength="medium" />这样就形成了一条不可篡改的事件链。<break strength="medium" />恢复的时候，系统会回放事件历史，验证事件链的一致性，定位到最近的安全检查点，然后从那个位置继续执行。<break strength="medium" />这个机制防止了一个很隐蔽的 Bug，叫做「检查点漂移」<break strength="weak" />就是检查点说任务在某状态，但实际事件记录根本不是那么回事。<break strength="medium" />在奥德赛里，事件说了算，检查点只是事件的索引。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

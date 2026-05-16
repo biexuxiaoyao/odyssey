@@ -2,6 +2,7 @@ package audit_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,7 +93,6 @@ func TestAudit_QueryByResource(t *testing.T) {
 func TestAudit_QueryByTimeRange(t *testing.T) {
 	ctx := context.Background()
 	store := audit.NewMemoryStore()
-	auditor := audit.NewAuditor(store)
 
 	// Create entries with different times
 	now := time.Now()
@@ -229,6 +229,56 @@ func TestAudit_EntryJSON(t *testing.T) {
 	}
 }
 
+func TestAudit_AsyncFlush(t *testing.T) {
+	ctx := context.Background()
+	store := audit.NewMemoryStore()
+	auditor := audit.NewAsyncAuditor(store, 10)
+	defer auditor.Close()
+
+	if err := auditor.LogAction(ctx, audit.ActionTaskCreate, "user-1", "task:t1", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if store.Len() != 0 {
+		t.Fatal("expected async write not to require immediate append")
+	}
+	if err := auditor.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if store.Len() != 1 {
+		t.Fatalf("expected 1 flushed entry, got %d", store.Len())
+	}
+}
+
+func TestAudit_AsyncQueueFullFallsBackToSync(t *testing.T) {
+	ctx := context.Background()
+	store := newBlockingAuditStore()
+	auditor := audit.NewAsyncAuditor(store, 1)
+
+	if err := auditor.LogAction(ctx, audit.ActionTaskCreate, "user-1", "task:async", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	store.waitStarted(t)
+
+	if err := auditor.LogAction(ctx, audit.ActionTaskCreate, "user-1", "task:queued", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := auditor.LogAction(ctx, audit.ActionTaskCreate, "user-1", "task:sync", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if store.len() != 1 {
+		t.Fatalf("expected synchronous fallback to write one entry while worker is blocked, got %d", store.len())
+	}
+
+	store.release()
+	if err := auditor.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if store.len() != 3 {
+		t.Fatalf("expected all audit entries to be retained, got %d", store.len())
+	}
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsHelper(s, substr))
 }
@@ -240,4 +290,95 @@ func containsHelper(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+type blockingAuditStore struct {
+	mu          sync.Mutex
+	entries     []audit.Entry
+	started     chan struct{}
+	released    chan struct{}
+	workerID    int64
+	workerReady chan struct{}
+	once        sync.Once
+}
+
+func newBlockingAuditStore() *blockingAuditStore {
+	return &blockingAuditStore{
+		started:     make(chan struct{}),
+		released:    make(chan struct{}),
+		workerReady: make(chan struct{}),
+	}
+}
+
+func (s *blockingAuditStore) Append(_ context.Context, entry audit.Entry) error {
+	s.once.Do(func() {
+		s.workerID = curGID()
+		close(s.workerReady)
+		close(s.started)
+		<-s.released
+	})
+	select {
+	case <-s.workerReady:
+	default:
+	}
+	if curGID() == s.workerID {
+		select {
+		case <-s.released:
+		default:
+			<-s.released
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = append(s.entries, entry)
+	return nil
+}
+
+func (s *blockingAuditStore) AppendOld(_ context.Context, entry audit.Entry) error {
+	s.once.Do(func() {
+		close(s.started)
+		<-s.released
+	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = append(s.entries, entry)
+	return nil
+}
+
+func (s *blockingAuditStore) Query(context.Context, audit.QueryFilter) ([]audit.Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items := make([]audit.Entry, len(s.entries))
+	copy(items, s.entries)
+	return items, nil
+}
+
+func (s *blockingAuditStore) GetEntry(_ context.Context, id string) (audit.Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.entries {
+		if entry.ID == id {
+			return entry, nil
+		}
+	}
+	return audit.Entry{}, nil
+}
+
+func (s *blockingAuditStore) waitStarted(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.started:
+	case <-time.After(time.Second):
+		t.Fatal("async audit worker did not start")
+	}
+}
+
+func (s *blockingAuditStore) release() {
+	close(s.released)
+}
+
+func (s *blockingAuditStore) len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.entries)
 }

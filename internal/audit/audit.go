@@ -13,60 +13,60 @@ type Action string
 
 const (
 	// Task lifecycle actions
-	ActionTaskCreate       Action = "task.create"
-	ActionTaskStart        Action = "task.start"
-	ActionTaskPause        Action = "task.pause"
-	ActionTaskResume       Action = "task.resume"
-	ActionTaskCancel       Action = "task.cancel"
-	ActionTaskFail         Action = "task.fail"
-	ActionTaskArchive      Action = "task.archive"
-	ActionTaskRestore      Action = "task.restore"
+	ActionTaskCreate  Action = "task.create"
+	ActionTaskStart   Action = "task.start"
+	ActionTaskPause   Action = "task.pause"
+	ActionTaskResume  Action = "task.resume"
+	ActionTaskCancel  Action = "task.cancel"
+	ActionTaskFail    Action = "task.fail"
+	ActionTaskArchive Action = "task.archive"
+	ActionTaskRestore Action = "task.restore"
 
 	// State actions
-	ActionStateTransition  Action = "state.transition"
+	ActionStateTransition Action = "state.transition"
 
 	// Checkpoint actions
-	ActionCheckpointCreate Action = "checkpoint.create"
+	ActionCheckpointCreate  Action = "checkpoint.create"
 	ActionCheckpointRestore Action = "checkpoint.restore"
 
 	// DLQ actions
-	ActionDLQEnqueue       Action = "dlq.enqueue"
-	ActionDLQReplay        Action = "dlq.replay"
-	ActionDLQDiscard       Action = "dlq.discard"
+	ActionDLQEnqueue Action = "dlq.enqueue"
+	ActionDLQReplay  Action = "dlq.replay"
+	ActionDLQDiscard Action = "dlq.discard"
 
 	// Plugin actions
-	ActionPluginRegister   Action = "plugin.register"
-	ActionPluginExecute    Action = "plugin.execute"
-	ActionPluginRevoke     Action = "plugin.revoke"
+	ActionPluginRegister Action = "plugin.register"
+	ActionPluginExecute  Action = "plugin.execute"
+	ActionPluginRevoke   Action = "plugin.revoke"
 
 	// Auth actions
-	ActionAuthLogin        Action = "auth.login"
-	ActionAuthLogout       Action = "auth.logout"
-	ActionAPIKeyCreate     Action = "apikey.create"
-	ActionAPIKeyRevoke     Action = "apikey.revoke"
+	ActionAuthLogin    Action = "auth.login"
+	ActionAuthLogout   Action = "auth.logout"
+	ActionAPIKeyCreate Action = "apikey.create"
+	ActionAPIKeyRevoke Action = "apikey.revoke"
 
 	// Knowledge actions
-	ActionKnowledgeWrite   Action = "knowledge.write"
-	ActionKnowledgeFreeze  Action = "knowledge.freeze"
+	ActionKnowledgeWrite    Action = "knowledge.write"
+	ActionKnowledgeFreeze   Action = "knowledge.freeze"
 	ActionKnowledgeRollback Action = "knowledge.rollback"
 
 	// Admin actions
-	ActionConfigChange     Action = "config.change"
-	ActionRoleAssign       Action = "role.assign"
-	ActionRoleRevoke       Action = "role.revoke"
+	ActionConfigChange Action = "config.change"
+	ActionRoleAssign   Action = "role.assign"
+	ActionRoleRevoke   Action = "role.revoke"
 )
 
 // Entry represents a single audit log entry
 type Entry struct {
 	ID        string                 `json:"id"`
 	Action    Action                 `json:"action"`
-	Actor     string                 `json:"actor"`     // user_id, api_key_id, or "system"
-	Resource  string                 `json:"resource"`  // e.g. "task:abc123"
+	Actor     string                 `json:"actor"`    // user_id, api_key_id, or "system"
+	Resource  string                 `json:"resource"` // e.g. "task:abc123"
 	TaskID    string                 `json:"task_id,omitempty"`
 	Before    map[string]interface{} `json:"before,omitempty"`
 	After     map[string]interface{} `json:"after,omitempty"`
 	Metadata  map[string]string      `json:"metadata,omitempty"`
-	Status    string                 `json:"status"`    // "success", "failure"
+	Status    string                 `json:"status"` // "success", "failure"
 	Error     string                 `json:"error,omitempty"`
 	CreatedAt time.Time              `json:"created_at"`
 }
@@ -80,25 +80,37 @@ type Store interface {
 
 // QueryFilter defines filter criteria for audit log queries
 type QueryFilter struct {
-	Actions   []Action
-	Actor     string
-	Resource  string
-	TaskID    string
-	Status    string
-	FromTime  *time.Time
-	ToTime    *time.Time
-	Limit     int
-	Offset    int
+	Actions  []Action
+	Actor    string
+	Resource string
+	TaskID   string
+	Status   string
+	FromTime *time.Time
+	ToTime   *time.Time
+	Limit    int
+	Offset   int
 }
 
 // Auditor provides audit logging capabilities
 type Auditor struct {
 	store Store
+	async *asyncAuditWriter
 }
 
 // NewAuditor creates a new auditor
 func NewAuditor(store Store) *Auditor {
 	return &Auditor{store: store}
+}
+
+// NewAsyncAuditor creates an auditor that writes through a bounded queue.
+func NewAsyncAuditor(store Store, queueSize int) *Auditor {
+	if queueSize <= 0 {
+		queueSize = 100
+	}
+	return &Auditor{
+		store: store,
+		async: newAsyncAuditWriter(store, queueSize),
+	}
 }
 
 // Log records an audit entry
@@ -108,6 +120,9 @@ func (a *Auditor) Log(ctx context.Context, entry Entry) error {
 	}
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = time.Now().UTC()
+	}
+	if a.async != nil && a.async.enqueue(entry) {
+		return nil
 	}
 	return a.store.Append(ctx, entry)
 }
@@ -168,7 +183,7 @@ func (a *Auditor) QueryByTask(ctx context.Context, taskID string, limit int) ([]
 func (a *Auditor) QueryByActor(ctx context.Context, actor string, limit int) ([]Entry, error) {
 	return a.store.Query(ctx, QueryFilter{
 		Actor: actor,
-		Limit:  limit,
+		Limit: limit,
 	})
 }
 
@@ -178,6 +193,22 @@ func (a *Auditor) QueryByResource(ctx context.Context, resource string, limit in
 		Resource: resource,
 		Limit:    limit,
 	})
+}
+
+// Flush waits until all queued async audit entries have been written.
+func (a *Auditor) Flush(ctx context.Context) error {
+	if a.async == nil {
+		return nil
+	}
+	return a.async.flush(ctx)
+}
+
+// Close drains queued audit entries and stops the async writer.
+func (a *Auditor) Close() error {
+	if a.async == nil {
+		return nil
+	}
+	return a.async.close()
 }
 
 // Diff computes a before/after diff for state changes
@@ -225,9 +256,9 @@ func EntryJSON(entry Entry) string {
 
 // MemoryStore is an in-memory implementation of the audit Store
 type MemoryStore struct {
-	mu     sync.RWMutex
+	mu      sync.RWMutex
 	entries []Entry
-	index  map[string]int // id -> index
+	index   map[string]int // id -> index
 }
 
 // NewMemoryStore creates a new in-memory audit store
@@ -337,4 +368,107 @@ func matchFilter(entry Entry, filter QueryFilter) bool {
 
 func generateID() string {
 	return fmt.Sprintf("aud_%d", time.Now().UnixNano())
+}
+
+type asyncAuditJob struct {
+	entry Entry
+	flush chan struct{}
+}
+
+type asyncAuditWriter struct {
+	store Store
+	queue chan asyncAuditJob
+	done  chan struct{}
+	wg    sync.WaitGroup
+
+	mu     sync.Mutex
+	closed bool
+	err    error
+}
+
+func newAsyncAuditWriter(store Store, queueSize int) *asyncAuditWriter {
+	w := &asyncAuditWriter{
+		store: store,
+		queue: make(chan asyncAuditJob, queueSize),
+		done:  make(chan struct{}),
+	}
+	w.wg.Add(1)
+	go w.run()
+	return w
+}
+
+func (w *asyncAuditWriter) run() {
+	defer w.wg.Done()
+	defer close(w.done)
+	for job := range w.queue {
+		if job.flush != nil {
+			close(job.flush)
+			continue
+		}
+		if err := w.store.Append(context.Background(), job.entry); err != nil {
+			w.recordError(err)
+		}
+	}
+}
+
+func (w *asyncAuditWriter) enqueue(entry Entry) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return false
+	}
+	select {
+	case w.queue <- asyncAuditJob{entry: entry}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (w *asyncAuditWriter) flush(ctx context.Context) error {
+	ack := make(chan struct{})
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		return w.lastError()
+	}
+	select {
+	case w.queue <- asyncAuditJob{flush: ack}:
+		w.mu.Unlock()
+	case <-ctx.Done():
+		w.mu.Unlock()
+		return ctx.Err()
+	}
+
+	select {
+	case <-ack:
+		return w.lastError()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (w *asyncAuditWriter) close() error {
+	w.mu.Lock()
+	if !w.closed {
+		w.closed = true
+		close(w.queue)
+	}
+	w.mu.Unlock()
+	w.wg.Wait()
+	return w.lastError()
+}
+
+func (w *asyncAuditWriter) recordError(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err == nil {
+		w.err = err
+	}
+}
+
+func (w *asyncAuditWriter) lastError() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.err
 }

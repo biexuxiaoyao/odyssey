@@ -71,6 +71,11 @@ type Logger interface {
 	GetLevel() Level
 }
 
+type coreLogger interface {
+	Logger
+	log(level Level, msg string, fields []Field)
+}
+
 // Field 表示日志字段
 type Field struct {
 	Key   string
@@ -92,8 +97,8 @@ func Duration(key string, value time.Duration) Field {
 	return Field{Key: key, Value: value.String()}
 }
 
-// Error 创建错误字段
-func Error(err error) Field {
+// Err 创建错误字段
+func Err(err error) Field {
 	if err == nil {
 		return Field{Key: "error", Value: ""}
 	}
@@ -117,11 +122,11 @@ func TraceID(id string) Field {
 
 // stdLogger 是标准 Logger 实现
 type stdLogger struct {
-	level      Level
-	output     io.Writer
-	formatter  Formatter
-	fields     map[string]string
-	mu         sync.RWMutex
+	level     Level
+	output    io.Writer
+	formatter Formatter
+	fields    map[string]string
+	mu        sync.RWMutex
 }
 
 // Formatter 定义日志格式化接口
@@ -360,25 +365,26 @@ func (l *stdLogger) GetLevel() Level {
 
 // Default 是默认 Logger 实例
 var Default Logger = New()
+var defaultCore = Default.(coreLogger)
 
 // 包级别的便捷函数
 
 func Debug(msg string, fields ...Field) {
-	Default.Debug(msg, fields...)
+	defaultCore.Debug(msg, fields...)
 }
 
 func Info(msg string, fields ...Field) {
-	Default.Info(msg, fields...)
+	defaultCore.Info(msg, fields...)
 }
 
 func Warn(msg string, fields ...Field) {
-	Default.Warn(msg, fields...)
+	defaultCore.Warn(msg, fields...)
 }
 
 func Error(msg string, fields ...Field) {
-	Default.Error(msg, fields...)
+	defaultCore.Error(msg, fields...)
 }
 
 func Fatal(msg string, fields ...Field) {
-	Default.Fatal(msg, fields...)
+	defaultCore.Fatal(msg, fields...)
 }

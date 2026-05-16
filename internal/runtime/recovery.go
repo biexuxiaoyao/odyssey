@@ -167,13 +167,19 @@ func (rm *RecoveryManager) replayEvents(ctx context.Context, task Task, cp check
 func (rm *RecoveryManager) applyEvent(state *string, status *TaskStatus, event events.Event) error {
 	switch event.Type {
 	case events.TaskCreated:
-		// Initial state is set during creation
+		*status = TaskStatusPending
 		if newState, ok := event.Payload["state"]; ok {
 			*state = newState
 		}
 
 	case events.TaskStarted:
 		*status = TaskStatusRunning
+		if newState, ok := event.Payload["state"]; ok {
+			*state = newState
+		}
+
+	case events.TaskCanceled:
+		*status = TaskStatusCanceled
 		if newState, ok := event.Payload["state"]; ok {
 			*state = newState
 		}
@@ -199,6 +205,9 @@ func (rm *RecoveryManager) applyEvent(state *string, status *TaskStatus, event e
 		}
 
 	case events.TaskResumed:
+		*status = TaskStatusPending
+
+	case events.TaskRetried:
 		*status = TaskStatusPending
 
 	case events.InvocationStarted, events.InvocationDone, events.InvocationFailed, events.InvocationDeduped:
@@ -309,12 +318,12 @@ const (
 
 // RecoveryPlan is a plan for recovering a task
 type RecoveryPlan struct {
-	TaskID          string
-	CurrentState    string
+	TaskID            string
+	CurrentState      string
 	RecommendedAction RecoveryAction
-	SafeCheckpoint  *checkpoint.Checkpoint
-	Reason          string
-	Risks           []string
+	SafeCheckpoint    *checkpoint.Checkpoint
+	Reason            string
+	Risks             []string
 }
 
 // PlanRecovery creates a recovery plan for a task
@@ -366,6 +375,10 @@ func (rp *RecoveryPlanner) PlanRecovery(ctx context.Context, taskID string) (Rec
 	case TaskStatusDone:
 		plan.RecommendedAction = RecoveryActionManual
 		plan.Reason = "Task is already completed"
+
+	case TaskStatusCanceled:
+		plan.RecommendedAction = RecoveryActionManual
+		plan.Reason = "Task is canceled"
 
 	case TaskStatusPending:
 		plan.RecommendedAction = RecoveryActionResume

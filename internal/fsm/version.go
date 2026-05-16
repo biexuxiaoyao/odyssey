@@ -16,11 +16,11 @@ type StateSchemaVersion struct {
 
 // VersionCompatResult is the result of a version compatibility check
 type VersionCompatResult struct {
-	Compatible  bool
-	Current     string
-	Required    string
-	Reason      string
-	Migration   *StateSchemaVersion
+	Compatible bool
+	Current    string
+	Required   string
+	Reason     string
+	Migration  *StateSchemaVersion
 }
 
 // VersionRegistry manages state schema versions and migrations
@@ -71,14 +71,12 @@ func (r *VersionRegistry) CheckCompatibility(currentVersion, requiredVersion str
 		return result
 	}
 
-	current, ok := r.versions[currentVersion]
-	if !ok {
+	if _, ok := r.versions[currentVersion]; !ok {
 		result.Reason = fmt.Sprintf("unknown version %q", currentVersion)
 		return result
 	}
 
-	required, ok := r.versions[requiredVersion]
-	if !ok {
+	if _, ok := r.versions[requiredVersion]; !ok {
 		result.Reason = fmt.Sprintf("unknown required version %q", requiredVersion)
 		return result
 	}

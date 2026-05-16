@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-YunjianNeural">
+        <prosody rate="+5%" pitch="+3%">
+            来看一次状态转换的完整流程，这是奥德赛最核心的循环。<break strength="medium" />获取分布式租约，确保只有一个 Worker 执行这个任务。<break strength="medium" />创建转换前检查点，记录当前状态和最后一条事件 ID。<break strength="medium" />Guard 条件评估<break strength="weak" />检查前置条件是否满足。<break strength="medium" />然后执行 Hook 链，退出原状态，触发转换动作，进入新状态。<break strength="medium" />接着插件执行真正的业务逻辑。<break strength="medium" />状态发生转换。<break strength="medium" />创建转换后检查点。<break strength="medium" />释放租约。<break strength="medium" />任何一个环节失败，任务都会进入死信队列，等待操作者介入。<break strength="medium" />这个流程确保了每一步都是可追溯、可恢复的。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

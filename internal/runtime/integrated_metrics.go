@@ -30,35 +30,35 @@ func (r *IntegratedRuntime) GetRegistry() *metrics.MemoryRegistry {
 // RecordStateTransition records a state transition metric
 func (r *IntegratedRuntime) RecordStateTransition(fromState, toState string) {
 	if r.metrics != nil {
-		metrics.StateTransitionsTotal.WithLabels(fromState, toState).Inc()
+		r.metrics.GetOrCreateCounter(metrics.StateTransitionsTotal).WithLabels(fromState, toState).Inc()
 	}
 }
 
 // RecordStateTransitionError records a state transition error
 func (r *IntegratedRuntime) RecordStateTransitionError(fromState, toState, errorType string) {
 	if r.metrics != nil {
-		metrics.StateTransitionErrors.WithLabels(fromState, toState, errorType).Inc()
+		r.metrics.GetOrCreateCounter(metrics.StateTransitionErrors).WithLabels(fromState, toState, errorType).Inc()
 	}
 }
 
 // RecordCheckpointCreated records checkpoint creation
 func (r *IntegratedRuntime) RecordCheckpointCreated() {
 	if r.metrics != nil {
-		metrics.CheckpointCreations.Inc()
+		r.metrics.GetOrCreateCounter(metrics.CheckpointCreations).Inc(nil)
 	}
 }
 
 // RecordInvocationDedup records an invocation deduplication hit
 func (r *IntegratedRuntime) RecordInvocationDedup() {
 	if r.metrics != nil {
-		metrics.InvocationDedupHits.Inc()
+		r.metrics.GetOrCreateCounter(metrics.InvocationDedupHits).Inc(nil)
 	}
 }
 
 // UpdateActiveTasks updates the active tasks gauge
 func (r *IntegratedRuntime) UpdateActiveTasks(count float64) {
 	if r.metrics != nil {
-		metrics.ActiveTasks.Set(count)
+		r.metrics.GetOrCreateGauge(metrics.ActiveTasks).Set(count)
 	}
 }
 

@@ -14,7 +14,19 @@ func (r *IntegratedRuntime) initQualityGates() {
 
 // RegisterValidator registers a quality validator
 func (r *IntegratedRuntime) RegisterValidator(v quality.Validator) error {
-	return r.quality.RegisterValidator(v)
+	if err := r.quality.RegisterValidator(v); err != nil {
+		return err
+	}
+	for _, gateName := range []string{r.config.PreTransitionGate, r.config.PostTransitionGate} {
+		if gateName == "" {
+			continue
+		}
+		if gate, ok := r.quality.GetGate(gateName); ok {
+			gate.Validators = append(gate.Validators, v.Name())
+			_ = r.quality.UpsertGate(gate)
+		}
+	}
+	return nil
 }
 
 // EvaluatePreTransition evaluates the pre-transition quality gate

@@ -400,10 +400,10 @@ func (r *SecretRedactor) RedactString(s string) string {
 
 // RedactingHandler 是 slog.Handler 的脱敏包装器
 type RedactingHandler struct {
-	next    slog.Handler
+	next     slog.Handler
 	redactor *SecretRedactor
-	attrs   []slog.Attr
-	groups  []string
+	attrs    []slog.Attr
+	groups   []string
 }
 
 // NewRedactingHandler 创建新的脱敏 slog.Handler

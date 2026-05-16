@@ -47,14 +47,14 @@ func (r *IntegratedRuntime) CreateKnowledgeSnapshot(ctx context.Context, taskID 
 	// Record audit
 	if r.auditor != nil {
 		_ = r.auditor.LogActionWithTask(ctx, audit.ActionKnowledgeWrite, "system", fmt.Sprintf("knowledge:%s", version.ID), taskID, nil, map[string]interface{}{
-			"version_id": version.ID,
+			"version_id":  version.ID,
 			"write_count": len(writes),
 		})
 	}
 
 	// Record metric
 	if r.metrics != nil {
-		r.metrics.GetOrCreateCounter("knowledge_snapshots_created").Inc()
+		r.metrics.GetOrCreateCounter("knowledge_snapshots_created").Inc(nil)
 	}
 
 	return version, nil

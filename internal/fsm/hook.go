@@ -35,24 +35,24 @@ type HookExecutor func(ctx context.Context, input HookInput) (HookOutput, error)
 
 // HookInput provides context for hook execution
 type HookInput struct {
-	TaskID          string
-	FromState       string
-	ToState         string
-	Trigger         string
-	TaskContext     map[string]interface{}
-	PluginContext   map[string]interface{}
-	KnowledgeVersion string
+	TaskID            string
+	FromState         string
+	ToState           string
+	Trigger           string
+	TaskContext       map[string]interface{}
+	PluginContext     map[string]interface{}
+	KnowledgeVersion  string
 	TransitionAttempt int
 }
 
 // HookOutput is the result of executing a hook
 type HookOutput struct {
-	Success         bool
-	NewTaskContext  map[string]interface{}
+	Success          bool
+	NewTaskContext   map[string]interface{}
 	NewPluginContext map[string]interface{}
-	KnowledgeWrites []KnowledgeWrite
-	Error           error
-	RollbackFn      func(ctx context.Context) error // Optional rollback for this hook
+	KnowledgeWrites  []KnowledgeWrite
+	Error            error
+	RollbackFn       func(ctx context.Context) error // Optional rollback for this hook
 }
 
 // KnowledgeWrite represents a write to the knowledge layer
@@ -64,13 +64,13 @@ type KnowledgeWrite struct {
 
 // HookResult is the result of executing hooks
 type HookResult struct {
-	Success          bool
-	ExecutedHooks    []string
-	FailedHook       string
-	Error            error
-	FinalTaskContext map[string]interface{}
+	Success            bool
+	ExecutedHooks      []string
+	FailedHook         string
+	Error              error
+	FinalTaskContext   map[string]interface{}
 	FinalPluginContext map[string]interface{}
-	KnowledgeWrites  []KnowledgeWrite
+	KnowledgeWrites    []KnowledgeWrite
 }
 
 // HookTransaction tracks hook execution for rollback support
@@ -304,7 +304,7 @@ func (r *HookRegistry) ExecuteFullTransitionWithTx(ctx context.Context, fromStat
 		ContextBefore: copyMap(input.TaskContext),
 		ContextAfter:  nil,
 		Completed:     false,
-		RollbackFns:   []struct {
+		RollbackFns: []struct {
 			Name string
 			Fn   func(ctx context.Context) error
 		}{},

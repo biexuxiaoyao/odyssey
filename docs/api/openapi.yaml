@@ -223,7 +223,7 @@ paths:
   /tasks/{taskId}/cancel:
     post:
       summary: 取消任务
-      description: 取消正在执行或暂停的任务
+      description: 取消 pending、paused 或 failed 任务；running 任务在 worker cancellation 支持落地前会返回冲突
       operationId: cancelTask
       tags:
         - Tasks
@@ -245,6 +245,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -859,6 +861,18 @@ components:
 
     Conflict:
       description: 资源冲突（如任务状态不允许此操作）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    TooManyRequests:
+      description: 请求速率超过限制
+      headers:
+        Retry-After:
+          description: 建议重试等待秒数
+          schema:
+            type: string
       content:
         application/json:
           schema:

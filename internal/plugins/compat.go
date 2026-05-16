@@ -30,7 +30,7 @@ func (v SemVer) String() string {
 
 // Compatible checks if this version is compatible with another
 // - Major must match exactly
-	// - Minor must be <= (backward compatible)
+// - Minor must be <= (backward compatible)
 // - Patch is always compatible
 func (v SemVer) Compatible(with SemVer) bool {
 	if v.Major != with.Major {
@@ -70,12 +70,12 @@ type CompatibilityInfo struct {
 
 // CompatibilityResult is the result of a compatibility check
 type CompatibilityResult struct {
-	Compatible  bool
-	PluginID    string
-	PluginVer   SemVer
-	HostVer     SemVer
-	Reason      string
-	Migration   *MigrationStep // Suggested migration if incompatible
+	Compatible bool
+	PluginID   string
+	PluginVer  SemVer
+	HostVer    SemVer
+	Reason     string
+	Migration  *MigrationStep // Suggested migration if incompatible
 }
 
 // CompatibilityChecker checks plugin compatibility with the runtime

@@ -15,7 +15,7 @@ func (r *IntegratedRuntime) initGuards() {
 	r.guards.Register(fsm.GuardCondition{
 		Name:        "always-allow",
 		Description: "Always allows the transition",
-		Evaluate:   fsm.AlwaysAllow,
+		Evaluate:    fsm.AlwaysAllow,
 	})
 
 	r.guards.Register(fsm.GuardCondition{

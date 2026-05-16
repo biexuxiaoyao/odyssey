@@ -10,12 +10,12 @@ import (
 
 // testValidator implements Validator for testing
 type testValidator struct {
-	name    string
-	passed  bool
-	score   float64
-	weight  float64
+	name     string
+	passed   bool
+	score    float64
+	weight   float64
 	severity quality.ValidationSeverity
-	err     error
+	err      error
 }
 
 func (v *testValidator) Name() string {
@@ -41,26 +41,26 @@ func TestQualityGate_AllPass(t *testing.T) {
 	runtime := quality.NewMemoryQualityRuntime()
 
 	runtime.RegisterValidator(&testValidator{
-		name:    "validator-1",
-		passed:  true,
-		score:   100,
-		weight:  1.0,
+		name:     "validator-1",
+		passed:   true,
+		score:    100,
+		weight:   1.0,
 		severity: quality.Info,
 	})
 	runtime.RegisterValidator(&testValidator{
-		name:    "validator-2",
-		passed:  true,
-		score:   90,
-		weight:  1.0,
+		name:     "validator-2",
+		passed:   true,
+		score:    90,
+		weight:   1.0,
 		severity: quality.Info,
 	})
 
 	runtime.RegisterGate(quality.QualityGate{
-		Name:        "test-gate",
-		Validators:  []string{"validator-1", "validator-2"},
+		Name:          "test-gate",
+		Validators:    []string{"validator-1", "validator-2"},
 		ExecutionMode: quality.Sequential,
 		Thresholds: quality.GateThresholds{
-			MinScore: 60,
+			MinScore:    60,
 			MinPassRate: 1.0,
 		},
 	})
@@ -86,19 +86,19 @@ func TestQualityGate_BelowThreshold(t *testing.T) {
 	runtime := quality.NewMemoryQualityRuntime()
 
 	runtime.RegisterValidator(&testValidator{
-		name:    "low-score",
-		passed:  true,
-		score:   50,
-		weight:  1.0,
+		name:     "low-score",
+		passed:   true,
+		score:    50,
+		weight:   1.0,
 		severity: quality.Info,
 	})
 
 	runtime.RegisterGate(quality.QualityGate{
-		Name:        "strict-gate",
-		Validators:  []string{"low-score"},
+		Name:          "strict-gate",
+		Validators:    []string{"low-score"},
 		ExecutionMode: quality.Sequential,
 		Thresholds: quality.GateThresholds{
-			MinScore: 60,
+			MinScore:    60,
 			MinPassRate: 1.0,
 		},
 	})
@@ -120,23 +120,23 @@ func TestQualityGate_PartialPass(t *testing.T) {
 	runtime := quality.NewMemoryQualityRuntime()
 
 	runtime.RegisterValidator(&testValidator{
-		name:    "pass-validator",
-		passed:  true,
-		score:   100,
-		weight:  1.0,
+		name:     "pass-validator",
+		passed:   true,
+		score:    100,
+		weight:   1.0,
 		severity: quality.Info,
 	})
 	runtime.RegisterValidator(&testValidator{
-		name:    "fail-validator",
-		passed:  false,
-		score:   0,
-		weight:  1.0,
+		name:     "fail-validator",
+		passed:   false,
+		score:    0,
+		weight:   1.0,
 		severity: quality.Warn,
 	})
 
 	runtime.RegisterGate(quality.GateThresholds{
-		Name:        "partial-gate",
-		Validators:  []string{"pass-validator", "fail-validator"},
+		Name:          "partial-gate",
+		Validators:    []string{"pass-validator", "fail-validator"},
 		ExecutionMode: quality.Sequential,
 		Thresholds: quality.GateThresholds{
 			MinScore:    50,
@@ -164,20 +164,20 @@ func TestQualityGate_CriticalFailure(t *testing.T) {
 	runtime := quality.NewMemoryQualityRuntime()
 
 	runtime.RegisterValidator(&testValidator{
-		name:    "critical-check",
-		passed:  false,
-		score:   0,
-		weight:  1.0,
+		name:     "critical-check",
+		passed:   false,
+		score:    0,
+		weight:   1.0,
 		severity: quality.Critical,
 	})
 
 	runtime.RegisterGate(quality.GateThresholds{
-		Name:        "critical-gate",
-		Validators:  []string{"critical-check"},
+		Name:          "critical-gate",
+		Validators:    []string{"critical-check"},
 		ExecutionMode: quality.Sequential,
 		Thresholds: quality.GateThresholds{
-			MinScore:              0,
-			MinPassRate:           0,
+			MinScore:               0,
+			MinPassRate:            0,
 			CriticalFailureAllowed: false,
 		},
 	})
@@ -199,16 +199,16 @@ func TestQualityGate_FailureActionRetry(t *testing.T) {
 	runtime := quality.NewMemoryQualityRuntime()
 
 	runtime.RegisterValidator(&testValidator{
-		name:    "flaky-check",
-		passed:  false,
-		score:   30,
-		weight:  1.0,
+		name:     "flaky-check",
+		passed:   false,
+		score:    30,
+		weight:   1.0,
 		severity: quality.Warn,
 	})
 
 	runtime.RegisterGate(quality.QualityGate{
-		Name:        "retry-gate",
-		Validators:  []string{"flaky-check"},
+		Name:          "retry-gate",
+		Validators:    []string{"flaky-check"},
 		ExecutionMode: quality.Sequential,
 		Thresholds: quality.GateThresholds{
 			MinScore:    60,
@@ -244,23 +244,23 @@ func TestQualityGate_ParallelExecution(t *testing.T) {
 	runtime := quality.NewMemoryQualityRuntime()
 
 	runtime.RegisterValidator(&testValidator{
-		name:    "validator-a",
-		passed:  true,
-		score:   100,
-		weight:  1.0,
+		name:     "validator-a",
+		passed:   true,
+		score:    100,
+		weight:   1.0,
 		severity: quality.Info,
 	})
 	runtime.RegisterValidator(&testValidator{
-		name:    "validator-b",
-		passed:  true,
-		score:   80,
-		weight:  1.0,
+		name:     "validator-b",
+		passed:   true,
+		score:    80,
+		weight:   1.0,
 		severity: quality.Info,
 	})
 
 	runtime.RegisterGate(quality.QualityGate{
-		Name:        "parallel-gate",
-		Validators:  []string{"validator-a", "validator-b"},
+		Name:          "parallel-gate",
+		Validators:    []string{"validator-a", "validator-b"},
 		ExecutionMode: quality.Parallel,
 		Thresholds: quality.GateThresholds{
 			MinScore:    60,
@@ -293,8 +293,8 @@ func TestQualityGate_ValidatorError(t *testing.T) {
 	})
 
 	runtime.RegisterGate(quality.QualityGate{
-		Name:        "error-gate",
-		Validators:  []string{"error-validator"},
+		Name:          "error-gate",
+		Validators:    []string{"error-validator"},
 		ExecutionMode: quality.Sequential,
 		Thresholds: quality.GateThresholds{
 			MinScore:    0,
@@ -335,16 +335,16 @@ func TestQualityGate_UnknownValidator(t *testing.T) {
 	runtime := quality.NewMemoryQualityRuntime()
 
 	runtime.RegisterValidator(&testValidator{
-		name:    "known-validator",
-		passed:  true,
-		score:   100,
-		weight:  1.0,
+		name:     "known-validator",
+		passed:   true,
+		score:    100,
+		weight:   1.0,
 		severity: quality.Info,
 	})
 
 	runtime.RegisterGate(quality.QualityGate{
-		Name:        "mixed-gate",
-		Validators:  []string{"known-validator", "unknown-validator"},
+		Name:          "mixed-gate",
+		Validators:    []string{"known-validator", "unknown-validator"},
 		ExecutionMode: quality.Sequential,
 		Thresholds: quality.GateThresholds{
 			MinScore:    60,

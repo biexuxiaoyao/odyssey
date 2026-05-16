@@ -55,6 +55,10 @@ type Histogram interface {
 	Observe(float64)
 }
 
+type LabeledCounter interface {
+	WithLabels(...string) Counter
+}
+
 // --- Collector ---
 
 // Collector produces MetricDesc and MetricPoint snapshots.
@@ -75,16 +79,16 @@ type Registry interface {
 // --- Predefined metric names ---
 
 const (
-	ActiveTasks              = "odyssey_active_tasks"
-	StateTransitionsTotal    = "odyssey_state_transitions_total"
-	StateTransitionErrors    = "odyssey_state_transition_errors"
-	QueueDepth               = "odyssey_queue_depth"
-	WorkerHeartbeatMisses    = "odyssey_worker_heartbeat_misses"
-	CheckpointCreations      = "odyssey_checkpoint_creations"
-	CheckpointRestores       = "odyssey_checkpoint_restores"
-	DLQDepth                 = "odyssey_dlq_depth"
-	InvocationDedupHits      = "odyssey_invocation_dedup_hits"
-	KnowledgeWriteConflicts  = "odyssey_knowledge_write_conflicts"
+	ActiveTasks             = "odyssey_active_tasks"
+	StateTransitionsTotal   = "odyssey_state_transitions_total"
+	StateTransitionErrors   = "odyssey_state_transition_errors"
+	QueueDepth              = "odyssey_queue_depth"
+	WorkerHeartbeatMisses   = "odyssey_worker_heartbeat_misses"
+	CheckpointCreations     = "odyssey_checkpoint_creations"
+	CheckpointRestores      = "odyssey_checkpoint_restores"
+	DLQDepth                = "odyssey_dlq_depth"
+	InvocationDedupHits     = "odyssey_invocation_dedup_hits"
+	KnowledgeWriteConflicts = "odyssey_knowledge_write_conflicts"
 )
 
 // --- Memory implementations ---
@@ -224,7 +228,7 @@ func NewHistogram(name, help string) Histogram {
 // labeledCounter is a counter that carries label dimensions.
 type labeledCounter struct {
 	desc   MetricDesc
-	labels []string // label key names
+	labels []string           // label key names
 	values map[string]float64 // label values serialized -> counter value
 	mu     sync.RWMutex
 }
@@ -398,45 +402,25 @@ func (r *MemoryRegistry) GetOrCreateGauge(name string) *memoryGauge {
 	return g
 }
 
-// StateTransitionsTotal is a labeled counter for state transitions
-var StateTransitionsTotal *labeledCounter
-
-// StateTransitionErrors is a labeled counter for state transition errors
-var StateTransitionErrors *labeledCounter
-
-// ActiveTasks is a gauge for active tasks
-var ActiveTasks *memoryGauge
-
-// DLQDepth is a gauge for DLQ depth
-var DLQDepth *memoryGauge
-
-// CheckpointCreations is a counter for checkpoint creations
-var CheckpointCreations *memoryCounter
-
-// InvocationDedupHits is a counter for invocation dedup hits
-var InvocationDedupHits *memoryCounter
-
-func init() {
-	StateTransitionsTotal = &labeledCounter{
-		desc:   MetricDesc{Name: "odyssey_state_transitions_total", Help: "Total state transitions", Type: TypeCounter},
-		labels: []string{"from_state", "to_state"},
-		values: make(map[string]float64),
+func (c *labeledCounter) WithLabels(values ...string) Counter {
+	labels := make(map[string]string, len(c.labels))
+	for i, name := range c.labels {
+		if i < len(values) {
+			labels[name] = values[i]
+		}
 	}
-	StateTransitionErrors = &labeledCounter{
-		desc:   MetricDesc{Name: "odyssey_state_transition_errors", Help: "State transition errors", Type: TypeCounter},
-		labels: []string{"from_state", "to_state", "error_type"},
-		values: make(map[string]float64),
-	}
-	ActiveTasks = &memoryGauge{
-		desc: MetricDesc{Name: "odyssey_active_tasks", Help: "Number of active tasks", Type: TypeGauge},
-	}
-	DLQDepth = &memoryGauge{
-		desc: MetricDesc{Name: "odyssey_dlq_depth", Help: "DLQ depth", Type: TypeGauge},
-	}
-	CheckpointCreations = &memoryCounter{
-		desc: MetricDesc{Name: "odyssey_checkpoint_creations", Help: "Checkpoint creations", Type: TypeCounter},
-	}
-	InvocationDedupHits = &memoryCounter{
-		desc: MetricDesc{Name: "odyssey_invocation_dedup_hits", Help: "Invocation dedup hits", Type: TypeCounter},
-	}
+	return &labeledCounterChild{parent: c, labels: labels}
+}
+
+type labeledCounterChild struct {
+	parent *labeledCounter
+	labels map[string]string
+}
+
+func (c *labeledCounterChild) Inc() {
+	c.parent.Inc(c.labels)
+}
+
+func (c *labeledCounterChild) Add(v float64) {
+	c.parent.Add(v, c.labels)
 }

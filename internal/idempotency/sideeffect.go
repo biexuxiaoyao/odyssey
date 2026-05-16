@@ -6,25 +6,27 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/rand"
+	"sync"
 	"time"
 )
 
 // SideEffect represents an external side effect that has been committed
 type SideEffect struct {
-	ID               string
-	InvocationKey    string
-	TaskID           string
-	Provider         string // e.g., "openai", "slack", "github"
-	OperationType    string // e.g., "llm.completion", "slack.post", "github.pr"
-	OperationName    string
-	RequestHash      string
-	ResponseHash     string
-	ExternalRef      string // External reference ID (e.g., message ID, PR number)
-	Status           SideEffectStatus
+	ID                     string
+	InvocationKey          string
+	TaskID                 string
+	Provider               string // e.g., "openai", "slack", "github"
+	OperationType          string // e.g., "llm.completion", "slack.post", "github.pr"
+	OperationName          string
+	RequestHash            string
+	ResponseHash           string
+	ExternalRef            string // External reference ID (e.g., message ID, PR number)
+	Status                 SideEffectStatus
 	ReconciliationStrategy string // e.g., "idempotent", "compensate", "manual"
-	Metadata         map[string]string
-	CreatedAt        time.Time
-	CompletedAt      *time.Time
+	Metadata               map[string]string
+	CreatedAt              time.Time
+	CompletedAt            *time.Time
 }
 
 // SideEffectStatus represents the status of a side effect
@@ -51,6 +53,118 @@ type SideEffectStore interface {
 	ListPendingSideEffects(ctx context.Context) ([]SideEffect, error)
 }
 
+type MemorySideEffectStore struct {
+	mu      sync.RWMutex
+	effects map[string]SideEffect
+	byKey   map[string]string
+}
+
+func NewMemorySideEffectStore() *MemorySideEffectStore {
+	return &MemorySideEffectStore{
+		effects: make(map[string]SideEffect),
+		byKey:   make(map[string]string),
+	}
+}
+
+func (s *MemorySideEffectStore) CreateSideEffect(_ context.Context, sideEffect SideEffect) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.effects[sideEffect.ID]; exists {
+		sideEffect.ID = generateSideEffectID()
+	}
+	if _, exists := s.effects[sideEffect.ID]; exists {
+		return fmt.Errorf("side effect %q already exists", sideEffect.ID)
+	}
+	key := sideEffectKey(sideEffect.InvocationKey, sideEffect.RequestHash)
+	if existingID, exists := s.byKey[key]; exists {
+		return fmt.Errorf("side effect invocation %q already exists as %q", sideEffect.InvocationKey, existingID)
+	}
+	s.effects[sideEffect.ID] = cloneSideEffect(sideEffect)
+	s.byKey[key] = sideEffect.ID
+	return nil
+}
+
+func (s *MemorySideEffectStore) GetSideEffect(_ context.Context, id string) (SideEffect, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sideEffect, ok := s.effects[id]
+	if !ok {
+		return SideEffect{}, fmt.Errorf("side effect %q not found", id)
+	}
+	return cloneSideEffect(sideEffect), nil
+}
+
+func (s *MemorySideEffectStore) GetSideEffectByInvocationKey(_ context.Context, invocationKey string) (SideEffect, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for key, id := range s.byKey {
+		if sideEffectInvocationKey(key) == invocationKey {
+			sideEffect := s.effects[id]
+			if sideEffect.Status == SideEffectCommitted {
+				return cloneSideEffect(sideEffect), nil
+			}
+		}
+	}
+	return SideEffect{}, fmt.Errorf("side effect for invocation %q not found", invocationKey)
+}
+
+func (s *MemorySideEffectStore) UpdateSideEffect(_ context.Context, sideEffect SideEffect) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.effects[sideEffect.ID]; !ok {
+		return fmt.Errorf("side effect %q not found", sideEffect.ID)
+	}
+	s.effects[sideEffect.ID] = cloneSideEffect(sideEffect)
+	s.byKey[sideEffectKey(sideEffect.InvocationKey, sideEffect.RequestHash)] = sideEffect.ID
+	return nil
+}
+
+func (s *MemorySideEffectStore) ListSideEffectsByTask(_ context.Context, taskID string) ([]SideEffect, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var effects []SideEffect
+	for _, sideEffect := range s.effects {
+		if sideEffect.TaskID == taskID {
+			effects = append(effects, cloneSideEffect(sideEffect))
+		}
+	}
+	return effects, nil
+}
+
+func (s *MemorySideEffectStore) ListPendingSideEffects(_ context.Context) ([]SideEffect, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var effects []SideEffect
+	for _, sideEffect := range s.effects {
+		if sideEffect.Status == SideEffectPending {
+			effects = append(effects, cloneSideEffect(sideEffect))
+		}
+	}
+	return effects, nil
+}
+
+func cloneSideEffect(sideEffect SideEffect) SideEffect {
+	next := sideEffect
+	next.Metadata = make(map[string]string, len(sideEffect.Metadata))
+	for key, value := range sideEffect.Metadata {
+		next.Metadata[key] = value
+	}
+	return next
+}
+
+func sideEffectKey(invocationKey, requestHash string) string {
+	return invocationKey + "\x00" + requestHash
+}
+
+func sideEffectInvocationKey(key string) string {
+	for i := 0; i < len(key); i++ {
+		if key[i] == 0 {
+			return key[:i]
+		}
+	}
+	return key
+}
+
 // SideEffectManager manages external side effects
 type SideEffectManager struct {
 	store SideEffectStore
@@ -75,19 +189,19 @@ func (m *SideEffectManager) RecordSideEffect(ctx context.Context, invocationKey 
 	responseHash := computeResponseHash(req.ResponsePayload)
 
 	sideEffect := SideEffect{
-		ID:               generateSideEffectID(),
-		InvocationKey:    invocationKey,
-		TaskID:           taskID,
-		Provider:         req.Provider,
-		OperationType:    req.OperationType,
-		OperationName:    req.OperationName,
-		RequestHash:      requestHash,
-		ResponseHash:     responseHash,
-		ExternalRef:      req.ExternalRef,
-		Status:           SideEffectCommitted,
+		ID:                     generateSideEffectID(),
+		InvocationKey:          invocationKey,
+		TaskID:                 taskID,
+		Provider:               req.Provider,
+		OperationType:          req.OperationType,
+		OperationName:          req.OperationName,
+		RequestHash:            requestHash,
+		ResponseHash:           responseHash,
+		ExternalRef:            req.ExternalRef,
+		Status:                 SideEffectCommitted,
 		ReconciliationStrategy: req.ReconciliationStrategy,
-		Metadata:         req.Metadata,
-		CreatedAt:        time.Now().UTC(),
+		Metadata:               req.Metadata,
+		CreatedAt:              time.Now().UTC(),
 	}
 
 	now := time.Now().UTC()
@@ -105,17 +219,17 @@ func (m *SideEffectManager) RecordPendingSideEffect(ctx context.Context, invocat
 	requestHash := computeRequestHash(req.RequestPayload)
 
 	sideEffect := SideEffect{
-		ID:               generateSideEffectID(),
-		InvocationKey:    invocationKey,
-		TaskID:           taskID,
-		Provider:         req.Provider,
-		OperationType:    req.OperationType,
-		OperationName:    req.OperationName,
-		RequestHash:      requestHash,
-		Status:           SideEffectPending,
+		ID:                     generateSideEffectID(),
+		InvocationKey:          invocationKey,
+		TaskID:                 taskID,
+		Provider:               req.Provider,
+		OperationType:          req.OperationType,
+		OperationName:          req.OperationName,
+		RequestHash:            requestHash,
+		Status:                 SideEffectPending,
 		ReconciliationStrategy: req.ReconciliationStrategy,
-		Metadata:         req.Metadata,
-		CreatedAt:        time.Now().UTC(),
+		Metadata:               req.Metadata,
+		CreatedAt:              time.Now().UTC(),
 	}
 
 	if err := m.store.CreateSideEffect(ctx, sideEffect); err != nil {
@@ -157,6 +271,9 @@ func (m *SideEffectManager) FailSideEffect(ctx context.Context, sideEffectID str
 	}
 
 	sideEffect.Status = SideEffectFailed
+	if sideEffect.Metadata == nil {
+		sideEffect.Metadata = map[string]string{}
+	}
 	sideEffect.Metadata["error"] = errorMsg
 	now := time.Now().UTC()
 	sideEffect.CompletedAt = &now
@@ -203,14 +320,14 @@ func (m *SideEffectManager) ReconcileSideEffect(ctx context.Context, sideEffectI
 
 // SideEffectRequest is a request to record a side effect
 type SideEffectRequest struct {
-	Provider         string
-	OperationType    string
-	OperationName    string
-	RequestPayload   []byte
-	ResponsePayload  []byte
-	ExternalRef      string
+	Provider               string
+	OperationType          string
+	OperationName          string
+	RequestPayload         []byte
+	ResponsePayload        []byte
+	ExternalRef            string
 	ReconciliationStrategy string
-	Metadata         map[string]string
+	Metadata               map[string]string
 }
 
 // SideEffectReconciler reconciles side effects with external systems
@@ -267,7 +384,7 @@ func computeResponseHash(payload []byte) string {
 
 // generateSideEffectID generates a unique side effect ID
 func generateSideEffectID() string {
-	return fmt.Sprintf("se_%d", time.Now().UnixNano())
+	return fmt.Sprintf("se_%d_%d", time.Now().UnixNano(), rand.Int63())
 }
 
 // SideEffectEnvelope wraps an operation with side effect tracking
@@ -316,13 +433,13 @@ func (e *SideEffectEnvelope) Execute(ctx context.Context, invocationKey string, 
 
 // SideEffectReport is a report of side effects for a task
 type SideEffectReport struct {
-	TaskID           string
-	TotalEffects     int
-	CommittedEffects int
-	PendingEffects   int
-	FailedEffects    int
+	TaskID            string
+	TotalEffects      int
+	CommittedEffects  int
+	PendingEffects    int
+	FailedEffects     int
 	ReconciledEffects int
-	Effects          []SideEffect
+	Effects           []SideEffect
 }
 
 // GenerateReport generates a side effect report for a task
@@ -333,8 +450,8 @@ func (m *SideEffectManager) GenerateReport(ctx context.Context, taskID string) (
 	}
 
 	report := &SideEffectReport{
-		TaskID:   taskID,
-		Effects:  effects,
+		TaskID:  taskID,
+		Effects: effects,
 	}
 
 	for _, effect := range effects {

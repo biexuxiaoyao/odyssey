@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"sync"
 	"time"
-
-	"golang.org/x/sync/errgroup"
 )
 
 // ValidationSeverity represents the severity level of a validation result.
@@ -17,6 +15,13 @@ const (
 	SeverityWarn                               // Warn: warning, may affect gate result based on thresholds
 	SeverityError                              // Error: error, typically causes gate failure
 	SeverityCritical                           // Critical: critical failure, always causes gate failure unless explicitly allowed
+)
+
+const (
+	Info     = SeverityInfo
+	Warn     = SeverityWarn
+	Error    = SeverityError
+	Critical = SeverityCritical
 )
 
 func (s ValidationSeverity) String() string {
@@ -42,6 +47,11 @@ const (
 	ExecutionParallel                        // Parallel: validators run concurrently
 )
 
+const (
+	Sequential = ExecutionSequential
+	Parallel   = ExecutionParallel
+)
+
 func (m ExecutionMode) String() string {
 	switch m {
 	case ExecutionSequential:
@@ -63,6 +73,13 @@ const (
 	ActionManualReview                          // ManualReview: flag for manual review
 )
 
+const (
+	Retry        = ActionRetry
+	Degrade      = ActionDegrade
+	Halt         = ActionHalt
+	ManualReview = ActionManualReview
+)
+
 func (a FailureActionType) String() string {
 	switch a {
 	case ActionRetry:
@@ -80,18 +97,18 @@ func (a FailureActionType) String() string {
 
 // ValidationInput is the input provided to a validator.
 type ValidationInput struct {
-	TaskID            string
-	State             string
+	TaskID           string
+	State            string
 	KnowledgeVersion string
-	Context           map[string]interface{}
-	Payload           []byte
+	Context          map[string]interface{}
+	Payload          []byte
 }
 
 // ValidationOutput is the result produced by a validator.
 type ValidationOutput struct {
 	Passed   bool
-	Score    float64              // 0-100
-	Weight   float64              // weight of this validator in weighted scoring
+	Score    float64 // 0-100
+	Weight   float64 // weight of this validator in weighted scoring
 	Message  string
 	Details  map[string]interface{}
 	Severity ValidationSeverity
@@ -107,8 +124,12 @@ type Validator interface {
 
 // GateThresholds defines the threshold criteria for a quality gate.
 type GateThresholds struct {
-	MinScore              float64 // minimum weighted total score (0-100)
-	MinPassRate           float64 // minimum pass rate (0-1)
+	Name                   string
+	Validators             []string
+	ExecutionMode          ExecutionMode
+	Thresholds             interface{}
+	MinScore               float64 // minimum weighted total score (0-100)
+	MinPassRate            float64 // minimum pass rate (0-1)
 	CriticalFailureAllowed bool    // whether Critical severity failures are allowed
 }
 
@@ -163,7 +184,7 @@ type QualityRuntime interface {
 	// RegisterValidator registers a validator plugin.
 	RegisterValidator(v Validator) error
 	// RegisterGate registers a quality gate configuration.
-	RegisterGate(gate QualityGate) error
+	RegisterGate(gate interface{}) error
 	// EvaluateGate evaluates a named quality gate against the given input.
 	EvaluateGate(ctx context.Context, gateName string, input ValidationInput) (GateResult, error)
 	// ListGates returns all registered quality gates.
@@ -193,39 +214,39 @@ func NewMemoryQualityRuntime() *MemoryQualityRuntime {
 // registerPredefinedGates registers the default quality gates.
 func (r *MemoryQualityRuntime) registerPredefinedGates() {
 	r.gates["pre_transition"] = QualityGate{
-		Name:        "pre_transition",
-		Description: "Pre-transition quality check",
-		Validators:  []string{},
+		Name:          "pre_transition",
+		Description:   "Pre-transition quality check",
+		Validators:    []string{},
 		ExecutionMode: ExecutionSequential,
 		Thresholds: GateThresholds{
-			MinScore:              60,
-			MinPassRate:           0.8,
+			MinScore:               60,
+			MinPassRate:            0.8,
 			CriticalFailureAllowed: false,
 		},
 		Timeout: 30 * time.Second,
 	}
 
 	r.gates["post_transition"] = QualityGate{
-		Name:        "post_transition",
-		Description: "Post-transition quality validation",
-		Validators:  []string{},
+		Name:          "post_transition",
+		Description:   "Post-transition quality validation",
+		Validators:    []string{},
 		ExecutionMode: ExecutionParallel,
 		Thresholds: GateThresholds{
-			MinScore:              70,
-			MinPassRate:           0.9,
+			MinScore:               70,
+			MinPassRate:            0.9,
 			CriticalFailureAllowed: false,
 		},
 		Timeout: 30 * time.Second,
 	}
 
 	r.gates["checkpoint_validation"] = QualityGate{
-		Name:        "checkpoint_validation",
-		Description: "Checkpoint quality validation",
-		Validators:  []string{},
+		Name:          "checkpoint_validation",
+		Description:   "Checkpoint quality validation",
+		Validators:    []string{},
 		ExecutionMode: ExecutionSequential,
 		Thresholds: GateThresholds{
-			MinScore:              80,
-			MinPassRate:           1.0,
+			MinScore:               80,
+			MinPassRate:            1.0,
 			CriticalFailureAllowed: false,
 		},
 		Timeout: 30 * time.Second,
@@ -251,7 +272,11 @@ func (r *MemoryQualityRuntime) RegisterValidator(v Validator) error {
 }
 
 // RegisterGate registers a quality gate configuration.
-func (r *MemoryQualityRuntime) RegisterGate(gate QualityGate) error {
+func (r *MemoryQualityRuntime) RegisterGate(value interface{}) error {
+	gate, err := normalizeGate(value)
+	if err != nil {
+		return err
+	}
 	if gate.Name == "" {
 		return fmt.Errorf("gate name must not be empty")
 	}
@@ -262,6 +287,49 @@ func (r *MemoryQualityRuntime) RegisterGate(gate QualityGate) error {
 	}
 	r.gates[gate.Name] = gate
 	return nil
+}
+
+func (r *MemoryQualityRuntime) UpsertGate(gate QualityGate) error {
+	if gate.Name == "" {
+		return fmt.Errorf("gate name must not be empty")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gates[gate.Name] = gate
+	return nil
+}
+
+func (r *MemoryQualityRuntime) GetGate(name string) (QualityGate, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	gate, ok := r.gates[name]
+	return gate, ok
+}
+
+func normalizeGate(value interface{}) (QualityGate, error) {
+	switch gate := value.(type) {
+	case QualityGate:
+		return gate, nil
+	case GateThresholds:
+		normalized := QualityGate{
+			Name:          gate.Name,
+			Validators:    append([]string(nil), gate.Validators...),
+			ExecutionMode: gate.ExecutionMode,
+			Thresholds: GateThresholds{
+				MinScore:               gate.MinScore,
+				MinPassRate:            gate.MinPassRate,
+				CriticalFailureAllowed: gate.CriticalFailureAllowed,
+			},
+		}
+		if nested, ok := gate.Thresholds.(GateThresholds); ok {
+			normalized.Thresholds.MinScore = nested.MinScore
+			normalized.Thresholds.MinPassRate = nested.MinPassRate
+			normalized.Thresholds.CriticalFailureAllowed = nested.CriticalFailureAllowed
+		}
+		return normalized, nil
+	default:
+		return QualityGate{}, fmt.Errorf("unsupported quality gate type %T", value)
+	}
 }
 
 // EvaluateGate evaluates a named quality gate against the given input.
@@ -275,11 +343,17 @@ func (r *MemoryQualityRuntime) EvaluateGate(ctx context.Context, gateName string
 
 	// Resolve validators for this gate.
 	validators := make([]Validator, 0, len(gate.Validators))
+	missing := make([]ValidatorResult, 0)
 	for _, name := range gate.Validators {
 		v, ok := r.validators[name]
 		if !ok {
-			r.mu.RUnlock()
-			return GateResult{}, fmt.Errorf("validator %q is not registered", name)
+			missing = append(missing, ValidatorResult{
+				ValidatorName: name,
+				Passed:        false,
+				Severity:      SeverityError,
+				Error:         fmt.Errorf("validator %q is not registered", name),
+			})
+			continue
 		}
 		validators = append(validators, v)
 	}
@@ -293,7 +367,7 @@ func (r *MemoryQualityRuntime) EvaluateGate(ctx context.Context, gateName string
 	}
 
 	start := time.Now()
-	results := r.executeValidators(ctx, gate.ExecutionMode, validators, input)
+	results := append(missing, r.executeValidators(ctx, gate.ExecutionMode, validators, input)...)
 	duration := time.Since(start)
 
 	return r.aggregateResults(gate, results, duration), nil
@@ -326,23 +400,21 @@ func (r *MemoryQualityRuntime) executeSequential(ctx context.Context, validators
 	return results
 }
 
-// executeParallel runs validators concurrently using errgroup.
+// executeParallel runs validators concurrently.
 func (r *MemoryQualityRuntime) executeParallel(ctx context.Context, validators []Validator, input ValidationInput) []ValidatorResult {
 	results := make([]ValidatorResult, len(validators))
-	var mu sync.Mutex
+	var wg sync.WaitGroup
 
-	g, gCtx := errgroup.WithContext(ctx)
 	for i, v := range validators {
 		i, v := i, v
-		g.Go(func() error {
-			result := r.runValidator(gCtx, v, input)
-			mu.Lock()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result := r.runValidator(ctx, v, input)
 			results[i] = result
-			mu.Unlock()
-			return nil // errors are captured in ValidatorResult, not propagated
-		})
+		}()
 	}
-	_ = g.Wait()
+	wg.Wait()
 	return results
 }
 
@@ -376,6 +448,17 @@ func (r *MemoryQualityRuntime) runValidator(ctx context.Context, v Validator, in
 // aggregateResults computes the weighted score, pass rate, and determines
 // whether the gate passed based on thresholds.
 func (r *MemoryQualityRuntime) aggregateResults(gate QualityGate, results []ValidatorResult, duration time.Duration) GateResult {
+	if len(results) == 0 {
+		return GateResult{
+			GateName:         gate.Name,
+			Passed:           true,
+			WeightedScore:    100,
+			PassRate:         1,
+			ValidatorResults: results,
+			Duration:         duration,
+		}
+	}
+
 	weightedScore := computeWeightedScore(results)
 	passRate := computePassRate(results)
 
@@ -394,6 +477,12 @@ func (r *MemoryQualityRuntime) aggregateResults(gate QualityGate, results []Vali
 
 	if !gate.Thresholds.CriticalFailureAllowed && hasCriticalFailure {
 		passed = false
+	}
+	for _, result := range results {
+		if result.Error != nil {
+			passed = false
+			break
+		}
 	}
 
 	// Find the highest severity among failures for failure action matching.

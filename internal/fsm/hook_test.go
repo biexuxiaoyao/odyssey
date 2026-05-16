@@ -471,7 +471,7 @@ func TestHook_TransactionContextRestore(t *testing.T) {
 			return fsm.HookOutput{
 				Success: true,
 				NewTaskContext: map[string]interface{}{
-					"phase": "exited",
+					"phase":   "exited",
 					"exit_ts": "2024-01-01T00:00:00Z",
 				},
 			}, nil
@@ -484,7 +484,7 @@ func TestHook_TransactionContextRestore(t *testing.T) {
 			return fsm.HookOutput{
 				Success: true,
 				NewTaskContext: map[string]interface{}{
-					"phase": "transitioned",
+					"phase":    "transitioned",
 					"trans_ts": "2024-01-01T00:01:00Z",
 				},
 			}, nil
@@ -497,7 +497,7 @@ func TestHook_TransactionContextRestore(t *testing.T) {
 			return fsm.HookOutput{
 				Success: true,
 				NewTaskContext: map[string]interface{}{
-					"phase": "entered",
+					"phase":    "entered",
 					"enter_ts": "2024-01-01T00:02:00Z",
 				},
 			}, nil

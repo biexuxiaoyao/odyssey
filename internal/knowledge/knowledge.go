@@ -7,32 +7,33 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	"sort"
 	"time"
 )
 
 // Version represents a versioned knowledge snapshot
 type Version struct {
-	ID             string
-	TaskID         string
-	PluginID       string
-	Version        int64
-	ParentVersion  string
-	Frozen         bool
-	SchemaVersion  string
-	RecordHashes   map[string]string // entity_id -> record_hash
-	CreatedAt      time.Time
+	ID            string
+	TaskID        string
+	PluginID      string
+	Version       int64
+	ParentVersion string
+	Frozen        bool
+	SchemaVersion string
+	RecordHashes  map[string]string // entity_id -> record_hash
+	CreatedAt     time.Time
 }
 
 // Record represents a single knowledge entity record
 type Record struct {
-	ID                string
+	ID                 string
 	KnowledgeVersionID string
-	EntityType        string
-	EntityID          string
-	RecordHash        string
-	Payload           []byte
-	CreatedAt         time.Time
+	EntityType         string
+	EntityID           string
+	RecordHash         string
+	Payload            []byte
+	CreatedAt          time.Time
 }
 
 // Snapshot is a read-only view of knowledge at a specific version
@@ -71,10 +72,10 @@ type Reference struct {
 
 // WriteRequest represents a request to write knowledge
 type WriteRequest struct {
-	TaskID       string
-	PluginID     string
+	TaskID         string
+	PluginID       string
 	CurrentVersion string
-	Writes       []Write
+	Writes         []Write
 }
 
 // Write represents a single write operation
@@ -86,8 +87,8 @@ type Write struct {
 
 // ValidationResult is the result of validating writes
 type ValidationResult struct {
-	Valid   bool
-	Errors  []ValidationError
+	Valid  bool
+	Errors []ValidationError
 }
 
 // ValidationError represents a validation failure
@@ -103,8 +104,9 @@ type Store interface {
 	CreateVersion(ctx context.Context, version Version) error
 	GetVersion(ctx context.Context, versionID string) (Version, error)
 	GetLatestVersion(ctx context.Context, taskID string) (Version, error)
+	UpdateVersion(ctx context.Context, version Version) error
 	FreezeVersion(ctx context.Context, versionID string) error
-	
+
 	CreateRecord(ctx context.Context, record Record) error
 	GetRecordsByVersion(ctx context.Context, versionID string) ([]Record, error)
 	GetRecord(ctx context.Context, versionID string, entityType string, entityID string) (Record, error)
@@ -118,6 +120,10 @@ type Manager struct {
 // NewManager creates a new knowledge manager
 func NewManager(store Store) *Manager {
 	return &Manager{store: store}
+}
+
+func (m *Manager) GetLatestVersion(ctx context.Context, taskID string) (Version, error) {
+	return m.store.GetLatestVersion(ctx, taskID)
 }
 
 // CreateSnapshot creates a new knowledge version from writes
@@ -158,6 +164,10 @@ func (m *Manager) CreateSnapshot(ctx context.Context, req WriteRequest, schema S
 		CreatedAt:     now,
 	}
 
+	if err := m.store.CreateVersion(ctx, version); err != nil {
+		return nil, fmt.Errorf("failed to create version: %w", err)
+	}
+
 	// Create records and compute hashes
 	for _, write := range req.Writes {
 		hash := computeHash(write.Payload)
@@ -176,9 +186,8 @@ func (m *Manager) CreateSnapshot(ctx context.Context, req WriteRequest, schema S
 		version.RecordHashes[write.EntityID] = hash
 	}
 
-	// Save version
-	if err := m.store.CreateVersion(ctx, version); err != nil {
-		return nil, fmt.Errorf("failed to create version: %w", err)
+	if err := m.store.UpdateVersion(ctx, version); err != nil {
+		return nil, fmt.Errorf("failed to update version hashes: %w", err)
 	}
 
 	return &version, nil
@@ -199,7 +208,7 @@ func (m *Manager) GetSnapshot(ctx context.Context, versionID string) (*Snapshot,
 	return &Snapshot{
 		Version:  version,
 		Records:  records,
-		ReadOnly: version.Frozen,
+		ReadOnly: true,
 	}, nil
 }
 
@@ -258,6 +267,9 @@ func (m *Manager) ValidateRollback(ctx context.Context, fromVersionID, toVersion
 // validateWrites validates writes against schema
 func (m *Manager) validateWrites(writes []Write, schema Schema) ValidationResult {
 	result := ValidationResult{Valid: true}
+	if len(schema.EntityTypes) == 0 {
+		return result
+	}
 
 	entityTypeMap := make(map[string]EntityType)
 	for _, et := range schema.EntityTypes {
@@ -309,6 +321,10 @@ func (m *Manager) validateWrites(writes []Write, schema Schema) ValidationResult
 
 // validateReferences validates cross-entity references
 func (m *Manager) validateReferences(ctx context.Context, writes []Write, schema Schema) error {
+	if len(schema.EntityTypes) == 0 {
+		return nil
+	}
+
 	// Build entity map from writes
 	entityMap := make(map[string]bool)
 	for _, write := range writes {
@@ -363,17 +379,19 @@ func (m *Manager) getVersionChain(ctx context.Context, versionID string) ([]Vers
 
 // findLostReferences finds references that would be lost in rollback
 func (m *Manager) findLostReferences(from, to *Snapshot) []string {
-	// Build to version entity map
+	fromRefs := m.snapshotReferences(from)
+	if len(fromRefs) == 0 {
+		return nil
+	}
+
 	toEntities := make(map[string]bool)
 	for _, r := range to.Records {
 		key := fmt.Sprintf("%s:%s", r.EntityType, r.EntityID)
 		toEntities[key] = true
 	}
 
-	// Find references in from that don't exist in to
 	var lost []string
-	for _, r := range from.Records {
-		key := fmt.Sprintf("%s:%s", r.EntityType, r.EntityID)
+	for key := range fromRefs {
 		if !toEntities[key] {
 			lost = append(lost, key)
 		}
@@ -381,6 +399,37 @@ func (m *Manager) findLostReferences(from, to *Snapshot) []string {
 
 	sort.Strings(lost)
 	return lost
+}
+
+func (m *Manager) snapshotReferences(snapshot *Snapshot) map[string]bool {
+	refs := make(map[string]bool)
+	for _, record := range snapshot.Records {
+		var payload map[string]interface{}
+		if err := json.Unmarshal(record.Payload, &payload); err != nil {
+			continue
+		}
+		for key, value := range payload {
+			if key == "id" || !isReferenceFieldName(key) {
+				continue
+			}
+			refID, ok := value.(string)
+			if !ok || refID == "" {
+				continue
+			}
+			refs[record.EntityType+":"+refID] = true
+		}
+	}
+	return refs
+}
+
+func isReferenceFieldName(name string) bool {
+	if len(name) >= 3 && name[len(name)-3:] == "_id" {
+		return true
+	}
+	if len(name) >= 4 && name[len(name)-4:] == "_ref" {
+		return true
+	}
+	return false
 }
 
 // computeHash computes a hash of data
@@ -391,12 +440,12 @@ func computeHash(data []byte) string {
 
 // generateVersionID generates a unique version ID
 func generateVersionID() string {
-	return fmt.Sprintf("kv_%d", time.Now().UnixNano())
+	return fmt.Sprintf("kv_%d_%d", time.Now().UnixNano(), rand.Int63())
 }
 
 // generateRecordID generates a unique record ID
 func generateRecordID() string {
-	return fmt.Sprintf("kr_%d", time.Now().UnixNano())
+	return fmt.Sprintf("kr_%d_%d", time.Now().UnixNano(), rand.Int63())
 }
 
 // KnowledgeContext provides knowledge access to plugins

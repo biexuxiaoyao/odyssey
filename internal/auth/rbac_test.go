@@ -1,7 +1,6 @@
 package auth_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/odyssey-ai/odyssey/internal/auth"
@@ -85,10 +84,10 @@ func TestRBAC_ExplicitDenyOverrides(t *testing.T) {
 
 	// Add explicit deny policy for viewer writing tasks
 	enforcer.AddPolicy(auth.Policy{
-		Effect:     auth.Deny,
-		Principal:  "viewer",
-		Resource:   "tasks",
-		Action:     "write",
+		Effect:    auth.Deny,
+		Principal: "viewer",
+		Resource:  "tasks",
+		Action:    "write",
 	})
 
 	// Explicit deny should override role permission

@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-XiaoxiaoNeural">
+        <prosody rate="-8%" pitch="-2%">
+            回顾一下奥德赛的核心优势。<break strength="medium" />持久化<break strength="weak" />通过事件溯源和检查点，崩溃后可精确恢复。<break strength="medium" />可审计<break strength="weak" />每一个状态转换、每一次外部调用，都有完整的事件记录。<break strength="medium" />幂等安全<break strength="weak" />重复执行不会产生重复副作用。<break strength="medium" />可扩展<break strength="weak" />插件化架构，行为由插件定义。<break strength="medium" />零依赖<break strength="weak" />纯 Go 标准库实现，编译成一个二进制文件，部署极其简单。<break strength="medium" />当前版本 v0.1 已经完成了核心运行时的全部功能。<break strength="medium" />我们用一个百万字长篇小说的模拟，验证了 101 次状态转换、612 个事件、203 个检查点，以及崩溃恢复、并发执行、幂等去重等关键能力。<break strength="medium" />感谢观看，项目地址在视频描述中。<break strength="medium" />欢迎 Star 和贡献代码。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

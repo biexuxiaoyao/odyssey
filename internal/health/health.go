@@ -48,7 +48,7 @@ func (f CheckerFunc) Check(ctx context.Context) CheckResult {
 // HealthService manages health checkers and produces reports.
 type HealthService interface {
 	AddChecker(name string, checker Checker)
-	Check() HealthReport
+	Check(ctx ...context.Context) HealthReport
 	CheckComponent(name string) (CheckResult, bool)
 }
 
@@ -73,15 +73,20 @@ func (s *MemoryHealthService) AddChecker(name string, checker Checker) {
 	s.checkers[name] = checker
 }
 
-func (s *MemoryHealthService) Check() HealthReport {
+func (s *MemoryHealthService) Check(ctxs ...context.Context) HealthReport {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+
+	ctx := context.Background()
+	if len(ctxs) > 0 && ctxs[0] != nil {
+		ctx = ctxs[0]
+	}
 
 	now := time.Now()
 	results := make([]CheckResult, 0, len(s.checkers))
 	for name, checker := range s.checkers {
 		start := time.Now()
-		result := checker.Check(context.Background())
+		result := checker.Check(ctx)
 		result.Name = name
 		result.Duration = time.Since(start)
 		if result.Timestamp.IsZero() {

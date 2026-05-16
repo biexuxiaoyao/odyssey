@@ -127,8 +127,8 @@ func TestKnowledge_WriteToFrozenFails(t *testing.T) {
 	payload, _ := json.Marshal(map[string]interface{}{"name": "New"})
 
 	_, err := manager.CreateSnapshot(ctx, knowledge.WriteRequest{
-		TaskID:        "task-4",
-		PluginID:      "plugin-1",
+		TaskID:         "task-4",
+		PluginID:       "plugin-1",
 		CurrentVersion: v1.ID,
 		Writes: []knowledge.Write{
 			{EntityType: "player", EntityID: "new", Payload: payload},
@@ -158,8 +158,8 @@ func TestKnowledge_RollbackValidation(t *testing.T) {
 	}, schema)
 
 	v2, _ := manager.CreateSnapshot(ctx, knowledge.WriteRequest{
-		TaskID:        "task-5",
-		PluginID:      "plugin-1",
+		TaskID:         "task-5",
+		PluginID:       "plugin-1",
 		CurrentVersion: v1.ID,
 		Writes: []knowledge.Write{
 			{EntityType: "player", EntityID: "p2", Payload: p2},
@@ -191,17 +191,17 @@ func TestKnowledge_VersionChain(t *testing.T) {
 	}, schema)
 
 	v2, _ := manager.CreateSnapshot(ctx, knowledge.WriteRequest{
-		TaskID:        "task-6",
-		PluginID:      "plugin-1",
+		TaskID:         "task-6",
+		PluginID:       "plugin-1",
 		CurrentVersion: v1.ID,
-		Writes:        []knowledge.Write{{EntityType: "x", EntityID: "x2", Payload: p2}},
+		Writes:         []knowledge.Write{{EntityType: "x", EntityID: "x2", Payload: p2}},
 	}, schema)
 
 	v3, _ := manager.CreateSnapshot(ctx, knowledge.WriteRequest{
-		TaskID:        "task-6",
-		PluginID:      "plugin-1",
+		TaskID:         "task-6",
+		PluginID:       "plugin-1",
 		CurrentVersion: v2.ID,
-		Writes:        []knowledge.Write{{EntityType: "x", EntityID: "x3", Payload: p3}},
+		Writes:         []knowledge.Write{{EntityType: "x", EntityID: "x3", Payload: p3}},
 	}, schema)
 
 	if v3.ParentVersion != v2.ID {

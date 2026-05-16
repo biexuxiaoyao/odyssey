@@ -61,6 +61,19 @@ Primary near-term target:
 - Validate one production-like domain plugin.
 - Run a 7x24 workload for 30 consecutive days without unrecoverable state drift.
 
+## Platform Evolution Addendum
+
+The v0.2 planning addendum prepares Odyssey for the next development wave: control console, workflow kernel, plugin packs, domain packs, and operator-grade runtime.
+
+Read these documents after the critical v0.1 set:
+
+1. `00-governance/VERSION_EVOLUTION_ROADMAP.md`
+2. `02-design/WORKFLOW_KERNEL_AND_PACK_SYSTEM.md`
+3. `01-requirements/DOMAIN_PACK_SCENARIOS.md`
+4. `03-implementation-testing/PLATFORM_DEVELOPMENT_BACKLOG.md`
+
+These materials define how Odyssey evolves from a single-task runtime into a domain-neutral long-running task platform with Workflow, TaskGraph, ArtifactStore, HumanReview, Watcher rules, and Pack loading.
+
 ## L1 Definition
 
 L1 Production Ready means:
@@ -132,4 +145,3 @@ This material package summarizes and operationalizes the existing Odyssey analys
 - `ODYSSEY_DOCUMENT_INDEX.md`
 
 Those documents remain the background research base. This package is the execution guide.
-

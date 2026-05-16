@@ -1,7 +1,13 @@
 .DS_Store
 .env
 .env.*
+.claude/
 *.log
+odyssey-novel-sim
+odyssey-server
+odyssey-stress-test
+odyssey-worker
+odysseyctl
 bin/
 dist/
 coverage.out

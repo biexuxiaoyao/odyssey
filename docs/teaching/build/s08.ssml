@@ -1,0 +1,7 @@
+<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN">
+    <voice name="zh-CN-YunyangNeural">
+        <prosody rate="-5%" pitch="0%">
+            幂等性是分布式系统中最难做对的事情之一。<break strength="medium" />奥德赛的做法是这样的：每次插件执行前，先用 SHA-256 计算输入参数的哈希值，然后去调用记录里查<break strength="weak" />同样的输入，是不是已经执行过了？<break strength="medium" />如果已经执行成功，直接返回之前的结果，跳过执行。<break strength="medium" />对于外部副作用，比如给用户发消息、创建 PR，每个副作用都有独立的状态跟踪<break strength="weak" />待执行、已确认、已补偿、失败。<break strength="medium" />支持三种对账策略：幂等重试、补偿操作、人工介入。<break strength="medium" />结果是：即使同一个任务被重试一百次，外部服务也只被调用一次。<break strength="medium" />
+        </prosody>
+    </voice>
+</speak>

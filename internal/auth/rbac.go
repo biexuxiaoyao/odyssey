@@ -20,12 +20,12 @@ func (p Permission) String() string {
 }
 
 // ParsePermission parses "resource:action" into a Permission.
-func ParsePermission(s string) Permission {
+func ParsePermission(s string) (Permission, error) {
 	parts := strings.SplitN(s, ":", 2)
-	if len(parts) == 2 {
-		return Permission{Resource: parts[0], Action: parts[1]}
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return Permission{}, fmt.Errorf("invalid permission %q", s)
 	}
-	return Permission{Resource: parts[0], Action: "*"}
+	return Permission{Resource: parts[0], Action: parts[1]}, nil
 }
 
 // Matches returns true if this permission covers the given resource and action.
@@ -33,7 +33,7 @@ func (p Permission) Matches(resource, action string) bool {
 	if p.Resource != "*" && p.Resource != resource {
 		return false
 	}
-	if p.Action != "*" && p.Action != action {
+	if p.Action != "*" && action != "*" && p.Action != action {
 		return false
 	}
 	return true
@@ -47,12 +47,17 @@ type Role struct {
 
 // Policy defines an access control rule.
 type Policy struct {
-	ID       string
-	Effect   string // "allow" or "deny"
+	ID        string
+	Effect    string // "allow" or "deny"
 	Principal string
 	Resource  string
 	Action    string
 }
+
+const (
+	Allow = "allow"
+	Deny  = "deny"
+)
 
 // AccessResult is the outcome of an enforcement check.
 type AccessResult struct {
@@ -70,10 +75,10 @@ type Enforcer interface {
 
 // RoleManager manages roles and principal-role assignments.
 type RoleManager interface {
-	CreateRole(role Role)
+	CreateRole(role Role) error
 	GetRole(name string) (Role, bool)
-	AssignRole(principal, roleName string)
-	GetRoles(principal) []Role
+	AssignRole(principal, roleName string) error
+	GetRoles(principal string) []Role
 }
 
 // --- Predefined roles ---
@@ -118,8 +123,8 @@ var (
 // MemoryRoleManager is an in-memory implementation of RoleManager.
 type MemoryRoleManager struct {
 	mu        sync.RWMutex
-	roles     map[string]Role           // name -> Role
-	principal map[string][]string       // principal -> role names
+	roles     map[string]Role     // name -> Role
+	principal map[string][]string // principal -> role names
 }
 
 // NewMemoryRoleManager creates a new MemoryRoleManager with predefined roles.
@@ -131,13 +136,20 @@ func NewMemoryRoleManager() *MemoryRoleManager {
 	m.roles[AdminRole.Name] = AdminRole
 	m.roles[OperatorRole.Name] = OperatorRole
 	m.roles[ViewerRole.Name] = ViewerRole
+	m.principal["admin"] = []string{AdminRole.Name}
+	m.principal["operator"] = []string{OperatorRole.Name}
+	m.principal["viewer"] = []string{ViewerRole.Name}
 	return m
 }
 
-func (m *MemoryRoleManager) CreateRole(role Role) {
+func (m *MemoryRoleManager) CreateRole(role Role) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if role.Name == "" {
+		return fmt.Errorf("role name is required")
+	}
 	m.roles[role.Name] = role
+	return nil
 }
 
 func (m *MemoryRoleManager) GetRole(name string) (Role, bool) {
@@ -147,15 +159,22 @@ func (m *MemoryRoleManager) GetRole(name string) (Role, bool) {
 	return role, ok
 }
 
-func (m *MemoryRoleManager) AssignRole(principal, roleName string) {
+func (m *MemoryRoleManager) AssignRole(principal, roleName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if principal == "" {
+		return fmt.Errorf("principal is required")
+	}
+	if _, ok := m.roles[roleName]; !ok {
+		return fmt.Errorf("role %q not found", roleName)
+	}
 	for _, existing := range m.principal[principal] {
 		if existing == roleName {
-			return
+			return nil
 		}
 	}
 	m.principal[principal] = append(m.principal[principal], roleName)
+	return nil
 }
 
 func (m *MemoryRoleManager) GetRoles(principal string) []Role {
@@ -175,7 +194,7 @@ func (m *MemoryRoleManager) GetRoles(principal string) []Role {
 
 // MemoryEnforcer is an in-memory implementation of Enforcer.
 type MemoryEnforcer struct {
-	mu      sync.RWMutex
+	mu       sync.RWMutex
 	policies map[string]Policy // id -> Policy
 	roles    RoleManager
 }

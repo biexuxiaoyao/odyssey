@@ -13,7 +13,7 @@ func TestGuard_AlwaysAllow(t *testing.T) {
 	ctx := context.Background()
 	registry := fsm.NewGuardRegistry()
 	registry.Register(fsm.GuardCondition{
-		Name:    "always-allow",
+		Name:     "always-allow",
 		Evaluate: fsm.AlwaysAllow,
 	})
 
@@ -28,7 +28,7 @@ func TestGuard_NeverAllow(t *testing.T) {
 	ctx := context.Background()
 	registry := fsm.NewGuardRegistry()
 	registry.Register(fsm.GuardCondition{
-		Name:    "never-allow",
+		Name:     "never-allow",
 		Evaluate: fsm.NeverAllow,
 	})
 
@@ -46,7 +46,7 @@ func TestGuard_ContextKeyExists(t *testing.T) {
 	ctx := context.Background()
 	registry := fsm.NewGuardRegistry()
 	registry.Register(fsm.GuardCondition{
-		Name:    "has-retry-count",
+		Name:     "has-retry-count",
 		Evaluate: fsm.ContextKeyExists("retry_count"),
 	})
 
@@ -72,7 +72,7 @@ func TestGuard_ContextValueEquals(t *testing.T) {
 	ctx := context.Background()
 	registry := fsm.NewGuardRegistry()
 	registry.Register(fsm.GuardCondition{
-		Name:    "state-equals-running",
+		Name:     "state-equals-running",
 		Evaluate: fsm.ContextValueEquals("current_state", "running"),
 	})
 
@@ -96,11 +96,11 @@ func TestGuard_CompositeAnd(t *testing.T) {
 	ctx := context.Background()
 	registry := fsm.NewGuardRegistry()
 	registry.Register(fsm.GuardCondition{
-		Name:    "has-auth",
+		Name:     "has-auth",
 		Evaluate: fsm.ContextKeyExists("auth_token"),
 	})
 	registry.Register(fsm.GuardCondition{
-		Name:    "has-retry",
+		Name:     "has-retry",
 		Evaluate: fsm.ContextKeyExists("retry_count"),
 	})
 
@@ -177,7 +177,7 @@ func TestGuard_UnknownGuard(t *testing.T) {
 func TestGuard_TransitionWithGuards(t *testing.T) {
 	registry := fsm.NewGuardRegistry()
 	registry.Register(fsm.GuardCondition{
-		Name:    "has-resource",
+		Name:     "has-resource",
 		Evaluate: fsm.ContextKeyExists("resource_id"),
 	})
 
