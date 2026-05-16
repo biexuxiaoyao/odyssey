@@ -179,6 +179,81 @@ type GateResult struct {
 	Error            error
 }
 
+type HistoryEntry struct {
+	ID               string
+	GateName         string
+	TaskID           string
+	State            string
+	Passed           bool
+	WeightedScore    float64
+	PassRate         float64
+	ValidatorResults []ValidatorResult
+	FailureAction    *FailureAction
+	Duration         time.Duration
+	EvaluatedAt      time.Time
+}
+
+type HistoryStore interface {
+	Record(ctx context.Context, entry HistoryEntry) error
+	QueryByTask(ctx context.Context, taskID string, limit int) ([]HistoryEntry, error)
+	QueryByGate(ctx context.Context, gateName string, limit int) ([]HistoryEntry, error)
+	QueryByTimeRange(ctx context.Context, start, end time.Time, limit int) ([]HistoryEntry, error)
+}
+
+type MemoryHistoryStore struct {
+	mu      sync.RWMutex
+	entries []HistoryEntry
+}
+
+func NewMemoryHistoryStore() *MemoryHistoryStore {
+	return &MemoryHistoryStore{
+		entries: make([]HistoryEntry, 0),
+	}
+}
+
+func (s *MemoryHistoryStore) Record(_ context.Context, entry HistoryEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = append(s.entries, entry)
+	return nil
+}
+
+func (s *MemoryHistoryStore) QueryByTask(_ context.Context, taskID string, limit int) ([]HistoryEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var result []HistoryEntry
+	for i := len(s.entries) - 1; i >= 0 && len(result) < limit; i-- {
+		if s.entries[i].TaskID == taskID {
+			result = append(result, s.entries[i])
+		}
+	}
+	return result, nil
+}
+
+func (s *MemoryHistoryStore) QueryByGate(_ context.Context, gateName string, limit int) ([]HistoryEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var result []HistoryEntry
+	for i := len(s.entries) - 1; i >= 0 && len(result) < limit; i-- {
+		if s.entries[i].GateName == gateName {
+			result = append(result, s.entries[i])
+		}
+	}
+	return result, nil
+}
+
+func (s *MemoryHistoryStore) QueryByTimeRange(_ context.Context, start, end time.Time, limit int) ([]HistoryEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var result []HistoryEntry
+	for i := len(s.entries) - 1; i >= 0 && len(result) < limit; i-- {
+		if !s.entries[i].EvaluatedAt.Before(start) && !s.entries[i].EvaluatedAt.After(end) {
+			result = append(result, s.entries[i])
+		}
+	}
+	return result, nil
+}
+
 // QualityRuntime defines the interface for the quality gate runtime.
 type QualityRuntime interface {
 	// RegisterValidator registers a validator plugin.
@@ -198,6 +273,7 @@ type MemoryQualityRuntime struct {
 	mu         sync.RWMutex
 	validators map[string]Validator
 	gates      map[string]QualityGate
+	history    HistoryStore
 }
 
 // NewMemoryQualityRuntime creates a new MemoryQualityRuntime with default
@@ -206,9 +282,22 @@ func NewMemoryQualityRuntime() *MemoryQualityRuntime {
 	r := &MemoryQualityRuntime{
 		validators: make(map[string]Validator),
 		gates:      make(map[string]QualityGate),
+		history:    NewMemoryHistoryStore(),
 	}
 	r.registerPredefinedGates()
 	return r
+}
+
+func (r *MemoryQualityRuntime) SetHistoryStore(store HistoryStore) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.history = store
+}
+
+func (r *MemoryQualityRuntime) GetHistoryStore() HistoryStore {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.history
 }
 
 // registerPredefinedGates registers the default quality gates.
@@ -370,7 +459,28 @@ func (r *MemoryQualityRuntime) EvaluateGate(ctx context.Context, gateName string
 	results := append(missing, r.executeValidators(ctx, gate.ExecutionMode, validators, input)...)
 	duration := time.Since(start)
 
-	return r.aggregateResults(gate, results, duration), nil
+	gateResult := r.aggregateResults(gate, results, duration)
+
+	r.mu.RLock()
+	hist := r.history
+	r.mu.RUnlock()
+	if hist != nil {
+		hist.Record(ctx, HistoryEntry{
+			ID:               fmt.Sprintf("%s-%d", gateName, time.Now().UnixNano()),
+			GateName:         gateName,
+			TaskID:           input.TaskID,
+			State:            input.State,
+			Passed:           gateResult.Passed,
+			WeightedScore:    gateResult.WeightedScore,
+			PassRate:         gateResult.PassRate,
+			ValidatorResults: gateResult.ValidatorResults,
+			FailureAction:    gateResult.FailureAction,
+			Duration:         gateResult.Duration,
+			EvaluatedAt:      time.Now(),
+		})
+	}
+
+	return gateResult, nil
 }
 
 // executeValidators runs the validators in the specified execution mode.

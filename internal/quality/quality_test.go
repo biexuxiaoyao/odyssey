@@ -3,7 +3,9 @@ package quality_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/odyssey-ai/odyssey/internal/quality"
 )
@@ -361,5 +363,113 @@ func TestQualityGate_UnknownValidator(t *testing.T) {
 	// Should still evaluate known validator
 	if len(result.ValidatorResults) < 1 {
 		t.Error("expected at least 1 result")
+	}
+}
+
+func TestHistoryStore_RecordAndQuery(t *testing.T) {
+	ctx := context.Background()
+	store := quality.NewMemoryHistoryStore()
+
+	now := time.Now()
+	store.Record(ctx, quality.HistoryEntry{
+		ID: "h1", GateName: "gate-a", TaskID: "task-1", Passed: true, EvaluatedAt: now,
+	})
+	store.Record(ctx, quality.HistoryEntry{
+		ID: "h2", GateName: "gate-b", TaskID: "task-1", Passed: false, EvaluatedAt: now.Add(time.Second),
+	})
+	store.Record(ctx, quality.HistoryEntry{
+		ID: "h3", GateName: "gate-a", TaskID: "task-2", Passed: true, EvaluatedAt: now.Add(2 * time.Second),
+	})
+
+	byTask, err := store.QueryByTask(ctx, "task-1", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byTask) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(byTask))
+	}
+	if byTask[0].ID != "h2" {
+		t.Errorf("expected newest first, got %s", byTask[0].ID)
+	}
+
+	byGate, err := store.QueryByGate(ctx, "gate-a", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byGate) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(byGate))
+	}
+
+	byRange, err := store.QueryByTimeRange(ctx, now, now.Add(time.Second), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byRange) != 2 {
+		t.Fatalf("expected 2 entries in range, got %d", len(byRange))
+	}
+}
+
+func TestHistoryStore_QueryLimit(t *testing.T) {
+	ctx := context.Background()
+	store := quality.NewMemoryHistoryStore()
+
+	now := time.Now()
+	for i := 0; i < 5; i++ {
+		store.Record(ctx, quality.HistoryEntry{
+			ID: fmt.Sprintf("h%d", i), GateName: "gate-a", TaskID: "task-1", Passed: true, EvaluatedAt: now.Add(time.Duration(i) * time.Second),
+		})
+	}
+
+	results, err := store.QueryByTask(ctx, "task-1", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 {
+		t.Fatalf("expected 3 entries with limit, got %d", len(results))
+	}
+}
+
+func TestQualityRuntime_HistoryIntegration(t *testing.T) {
+	ctx := context.Background()
+	rt := quality.NewMemoryQualityRuntime()
+
+	rt.RegisterValidator(&testValidator{
+		name: "v1", passed: true, score: 100, weight: 1.0, severity: quality.Info,
+	})
+	rt.RegisterGate(quality.QualityGate{
+		Name: "test-gate", Validators: []string{"v1"}, ExecutionMode: quality.Sequential,
+		Thresholds: quality.GateThresholds{MinScore: 60, MinPassRate: 1.0},
+	})
+
+	_, err := rt.EvaluateGate(ctx, "test-gate", quality.ValidationInput{TaskID: "task-1", State: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.EvaluateGate(ctx, "test-gate", quality.ValidationInput{TaskID: "task-2", State: "paused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hist := rt.GetHistoryStore()
+	byTask, err := hist.QueryByTask(ctx, "task-1", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byTask) != 1 {
+		t.Fatalf("expected 1 history entry for task-1, got %d", len(byTask))
+	}
+	if byTask[0].Passed != true {
+		t.Error("expected passed entry")
+	}
+	if byTask[0].TaskID != "task-1" {
+		t.Errorf("expected task-1, got %s", byTask[0].TaskID)
+	}
+
+	byGate, err := hist.QueryByGate(ctx, "test-gate", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byGate) != 2 {
+		t.Fatalf("expected 2 history entries for test-gate, got %d", len(byGate))
 	}
 }
