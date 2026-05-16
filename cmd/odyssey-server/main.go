@@ -51,6 +51,7 @@ type apiServer struct {
 	runsMu    sync.RWMutex
 	startedAt time.Time
 	console   string
+	broadcaster *SSEBroadcaster
 }
 
 type runInfo struct {
@@ -193,17 +194,18 @@ func newAPIServer(storeDir string) (*apiServer, error) {
 	}
 
 	return &apiServer{
-		store:     fileStore,
-		tasks:     fileStore,
-		invokes:   fileStore,
-		rt:        rt,
-		registry:  rt.GetRegistry(),
-		health:    rt.GetHealthService(),
-		plugins:   map[string]plugins.Plugin{hello.PluginID: helloPlugin, novel.PluginID: novelPlugin},
-		limiter:   auth.NewTokenBucketRateLimiter(100, 100),
-		runs:      map[string]*runInfo{},
-		startedAt: time.Now().UTC(),
-		console:   console,
+		store:       fileStore,
+		tasks:       fileStore,
+		invokes:     fileStore,
+		rt:          rt,
+		registry:    rt.GetRegistry(),
+		health:      rt.GetHealthService(),
+		plugins:     map[string]plugins.Plugin{hello.PluginID: helloPlugin, novel.PluginID: novelPlugin},
+		limiter:     auth.NewTokenBucketRateLimiter(100, 100),
+		runs:        map[string]*runInfo{},
+		startedAt:   time.Now().UTC(),
+		console:     console,
+		broadcaster: NewSSEBroadcaster(),
 	}, nil
 }
 
@@ -219,6 +221,7 @@ func (s *apiServer) routes() http.Handler {
 	mux.HandleFunc("/api/plugins", s.handlePlugins)
 	mux.HandleFunc("/api/tasks", s.handleTasks)
 	mux.HandleFunc("/api/tasks/", s.handleTaskPath)
+	mux.HandleFunc("/api/events/stream", s.handleSSE)
 	return requestLogger(cors(rateLimit(s.limiter, mux)))
 }
 
@@ -343,6 +346,7 @@ func (s *apiServer) handleTasks(w http.ResponseWriter, r *http.Request) {
 		if req.Run {
 			s.startTaskRun(task.ID)
 		}
+		s.broadcaster.Broadcast(SSEEvent{Event: "task.created", Data: map[string]string{"taskId": task.ID, "pluginId": req.PluginID}})
 		detail, err := s.loadTaskDetail(r.Context(), task.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -442,6 +446,7 @@ func (s *apiServer) handleResumeTask(w http.ResponseWriter, r *http.Request, tas
 	if req.Run {
 		s.startTaskRun(taskID)
 	}
+	s.broadcaster.Broadcast(SSEEvent{Event: "task.resumed", Data: map[string]string{"taskId": taskID}})
 	s.writeTaskDetail(w, r, taskID, http.StatusOK)
 }
 
@@ -463,6 +468,7 @@ func (s *apiServer) handleRestoreTask(w http.ResponseWriter, r *http.Request, ta
 		writeError(w, http.StatusConflict, err)
 		return
 	}
+	s.broadcaster.Broadcast(SSEEvent{Event: "task.restored", Data: map[string]string{"taskId": taskID, "checkpointId": req.CheckpointID}})
 	s.writeTaskDetail(w, r, taskID, http.StatusOK)
 }
 
@@ -482,6 +488,7 @@ func (s *apiServer) handleRetryTask(w http.ResponseWriter, r *http.Request, task
 	if req.Run {
 		s.startTaskRun(taskID)
 	}
+	s.broadcaster.Broadcast(SSEEvent{Event: "task.retried", Data: map[string]string{"taskId": taskID}})
 	s.writeTaskDetail(w, r, taskID, http.StatusOK)
 }
 
@@ -498,6 +505,7 @@ func (s *apiServer) handleCancelTask(w http.ResponseWriter, r *http.Request, tas
 		writeError(w, http.StatusConflict, err)
 		return
 	}
+	s.broadcaster.Broadcast(SSEEvent{Event: "task.canceled", Data: map[string]string{"taskId": taskID}})
 	s.writeTaskDetail(w, r, taskID, http.StatusOK)
 }
 
@@ -787,9 +795,11 @@ func (s *apiServer) startTaskRun(taskID string) *runInfo {
 		if err != nil {
 			info.Status = "failed"
 			info.Error = err.Error()
+			s.broadcaster.Broadcast(SSEEvent{Event: "task.failed", Data: map[string]string{"taskId": taskID, "error": err.Error()}})
 			return
 		}
 		info.Status = "completed"
+		s.broadcaster.Broadcast(SSEEvent{Event: "task.completed", Data: map[string]string{"taskId": taskID}})
 	}()
 	return info
 }
@@ -1074,4 +1084,94 @@ func displayAddr(addr string) string {
 		return addr
 	}
 	return " (" + addr + ")"
+}
+
+type SSEBroadcaster struct {
+	mu      sync.RWMutex
+	clients map[chan SSEEvent]struct{}
+}
+
+type SSEEvent struct {
+	Event string
+	Data  any
+}
+
+func NewSSEBroadcaster() *SSEBroadcaster {
+	return &SSEBroadcaster{
+		clients: make(map[chan SSEEvent]struct{}),
+	}
+}
+
+func (b *SSEBroadcaster) Subscribe() chan SSEEvent {
+	ch := make(chan SSEEvent, 32)
+	b.mu.Lock()
+	b.clients[ch] = struct{}{}
+	b.mu.Unlock()
+	return ch
+}
+
+func (b *SSEBroadcaster) Unsubscribe(ch chan SSEEvent) {
+	b.mu.Lock()
+	delete(b.clients, ch)
+	b.mu.Unlock()
+	close(ch)
+}
+
+func (b *SSEBroadcaster) Broadcast(event SSEEvent) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for ch := range b.clients {
+		select {
+		case ch <- event:
+		default:
+		}
+	}
+}
+
+func (b *SSEBroadcaster) ClientCount() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return len(b.clients)
+}
+
+func (s *apiServer) handleSSE(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, errors.New("streaming not supported"))
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+
+	ch := s.broadcaster.Subscribe()
+	defer s.broadcaster.Unsubscribe(ch)
+
+	fmt.Fprintf(w, "event: connected\ndata: {\"status\":\"ok\"}\n\n")
+	flusher.Flush()
+
+	for {
+		select {
+		case event, ok := <-ch:
+			if !ok {
+				return
+			}
+			data, err := json.Marshal(event.Data)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Event, data)
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		}
+	}
 }
