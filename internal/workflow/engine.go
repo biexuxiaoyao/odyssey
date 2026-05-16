@@ -163,6 +163,97 @@ func (e *Engine) IsUnblocked(ctx context.Context, workflowID string, taskID stri
 	return true, nil
 }
 
+type UnblockResult struct {
+	NewlyUnblocked []string
+	StillBlocked   []string
+}
+
+func (e *Engine) ResolveUnblockedTasks(ctx context.Context, workflowID string) (*UnblockResult, error) {
+	graph, err := e.store.GetGraph(ctx, workflowID)
+	if err != nil {
+		return nil, err
+	}
+
+	wf, err := e.store.GetWorkflow(ctx, workflowID)
+	if err != nil {
+		return nil, err
+	}
+
+	taskIDs := collectTaskIDs(wf, graph)
+	result := &UnblockResult{}
+
+	for _, taskID := range taskIDs {
+		deps := graph.Dependencies(taskID)
+		if len(deps) == 0 {
+			continue
+		}
+
+		status, err := e.taskSvc.GetTaskStatus(ctx, taskID)
+		if err != nil {
+			result.StillBlocked = append(result.StillBlocked, taskID)
+			continue
+		}
+
+		if status != runtime.TaskStatusPending {
+			continue
+		}
+
+		allDone := true
+		for _, depID := range deps {
+			depStatus, err := e.taskSvc.GetTaskStatus(ctx, depID)
+			if err != nil || depStatus != runtime.TaskStatusDone {
+				allDone = false
+				break
+			}
+		}
+
+		if allDone {
+			result.NewlyUnblocked = append(result.NewlyUnblocked, taskID)
+		} else {
+			result.StillBlocked = append(result.StillBlocked, taskID)
+		}
+	}
+
+	return result, nil
+}
+
+type ReviewBlockResult struct {
+	BlockedTasks []string
+	FreeTasks    []string
+}
+
+func (e *Engine) ResolveReviewBlocks(ctx context.Context, workflowID string) (*ReviewBlockResult, error) {
+	graph, err := e.store.GetGraph(ctx, workflowID)
+	if err != nil {
+		return nil, err
+	}
+
+	wf, err := e.store.GetWorkflow(ctx, workflowID)
+	if err != nil {
+		return nil, err
+	}
+
+	taskIDs := collectTaskIDs(wf, graph)
+	result := &ReviewBlockResult{}
+
+	for _, taskID := range taskIDs {
+		hasReviewBlock := false
+		for _, edge := range graph.UpstreamEdges(taskID) {
+			if edge.Type == EdgeReviewBlocks {
+				hasReviewBlock = true
+				break
+			}
+		}
+		if hasReviewBlock {
+			result.BlockedTasks = append(result.BlockedTasks, taskID)
+		} else {
+			result.FreeTasks = append(result.FreeTasks, taskID)
+		}
+	}
+
+	return result, nil
+}
+
 func (e *Engine) UpdateWorkflowStatus(ctx context.Context, workflowID string) (Workflow, error) {
 	progress, err := e.ComputeProgress(ctx, workflowID)
 	if err != nil {

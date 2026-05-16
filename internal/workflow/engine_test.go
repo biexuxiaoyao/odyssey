@@ -297,3 +297,79 @@ func TestFileStore_AddEdgeAndGetGraph(t *testing.T) {
 		t.Fatalf("expected task-1, got %s", graph.Edges[0].FromTaskID)
 	}
 }
+
+func TestEngine_ResolveUnblockedTasks(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	reader := &mockTaskReader{statuses: map[string]runtime.TaskStatus{
+		"task-1": runtime.TaskStatusDone,
+		"task-2": runtime.TaskStatusPending,
+		"task-3": runtime.TaskStatusPending,
+	}}
+	engine := NewEngine(store, reader)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "task-1", ToTaskID: "task-2", Type: EdgeDependsOn})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "task-2", ToTaskID: "task-3", Type: EdgeDependsOn})
+
+	result, err := engine.ResolveUnblockedTasks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.NewlyUnblocked) != 1 || result.NewlyUnblocked[0] != "task-2" {
+		t.Fatalf("expected [task-2] newly unblocked, got %v", result.NewlyUnblocked)
+	}
+	if len(result.StillBlocked) != 1 || result.StillBlocked[0] != "task-3" {
+		t.Fatalf("expected [task-3] still blocked, got %v", result.StillBlocked)
+	}
+
+	reader.statuses["task-2"] = runtime.TaskStatusDone
+	result, err = engine.ResolveUnblockedTasks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.NewlyUnblocked) != 1 || result.NewlyUnblocked[0] != "task-3" {
+		t.Fatalf("expected [task-3] newly unblocked after task-2 done, got %v", result.NewlyUnblocked)
+	}
+}
+
+func TestEngine_ResolveReviewBlocks(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	reader := &mockTaskReader{statuses: map[string]runtime.TaskStatus{}}
+	engine := NewEngine(store, reader)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1", "task-2"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "review-1", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+
+	result, err := engine.ResolveReviewBlocks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasBlocked := false
+	for _, id := range result.BlockedTasks {
+		if id == "task-2" {
+			hasBlocked = true
+			break
+		}
+	}
+	if !hasBlocked {
+		t.Fatalf("expected task-2 in blocked tasks, got %v", result.BlockedTasks)
+	}
+	hasFree := false
+	for _, id := range result.FreeTasks {
+		if id == "task-1" {
+			hasFree = true
+			break
+		}
+	}
+	if !hasFree {
+		t.Fatalf("expected task-1 in free tasks, got %v", result.FreeTasks)
+	}
+}
