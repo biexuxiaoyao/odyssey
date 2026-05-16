@@ -158,6 +158,12 @@ type designNodeBrief struct {
 	Status string `json:"status"`
 }
 
+var (
+	Version   = "0.2.2-dev"
+	BuildTime = "unknown"
+	GitCommit = "unknown"
+)
+
 func main() {
 	var addr string
 	var storeDir string
@@ -227,6 +233,7 @@ func (s *apiServer) routes() http.Handler {
 	mux.HandleFunc("/api/tasks", s.handleTasks)
 	mux.HandleFunc("/api/tasks/", s.handleTaskPath)
 	mux.HandleFunc("/api/events/stream", s.handleSSE)
+	mux.HandleFunc("/api/version", s.handleVersion)
 	return requestLogger(cors(rateLimit(s.limiter, mux)))
 }
 
@@ -241,6 +248,18 @@ func (s *apiServer) handleConsole(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, console)
+}
+
+func (s *apiServer) handleVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":    Version,
+		"buildTime":  BuildTime,
+		"gitCommit":  GitCommit,
+		"startedAt":  s.startedAt,
+		"uptimeSec":  int(time.Since(s.startedAt).Seconds()),
+		"plugins":    len(s.plugins),
+		"activeRuns": s.activeRunCount(),
+	})
 }
 
 func (s *apiServer) handleLive(w http.ResponseWriter, r *http.Request) {
@@ -1098,7 +1117,11 @@ func defaultReason(reason string, fallback string) string {
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	writeJSON(w, status, map[string]any{
+		"error":      err.Error(),
+		"statusCode": status,
+		"timestamp":  time.Now().UTC(),
+	})
 }
 
 func displayAddr(addr string) string {
