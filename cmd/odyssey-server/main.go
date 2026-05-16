@@ -28,6 +28,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
+	"github.com/odyssey-ai/odyssey/internal/workflow"
 )
 
 type taskLister interface {
@@ -43,19 +44,20 @@ type sideEffectLister interface {
 }
 
 type apiServer struct {
-	store     runtime.Store
-	tasks     taskLister
-	invokes   invocationLister
-	rt        *runtime.IntegratedRuntime
-	registry  *metrics.MemoryRegistry
-	health    *health.MemoryHealthService
-	plugins   map[string]plugins.Plugin
-	limiter   auth.RateLimiter
-	runs      map[string]*runInfo
-	runsMu    sync.RWMutex
-	startedAt time.Time
-	console   string
+	store       runtime.Store
+	tasks       taskLister
+	invokes     invocationLister
+	rt          *runtime.IntegratedRuntime
+	registry    *metrics.MemoryRegistry
+	health      *health.MemoryHealthService
+	plugins     map[string]plugins.Plugin
+	limiter     auth.RateLimiter
+	runs        map[string]*runInfo
+	runsMu      sync.RWMutex
+	startedAt   time.Time
+	console     string
 	broadcaster *SSEBroadcaster
+	wfEngine    *workflow.Engine
 }
 
 type runInfo struct {
@@ -217,6 +219,7 @@ func newAPIServer(storeDir string) (*apiServer, error) {
 		startedAt:   time.Now().UTC(),
 		console:     console,
 		broadcaster: NewSSEBroadcaster(),
+		wfEngine:    workflow.NewEngine(workflow.NewMemoryStore(), &taskStatusAdapter{store: fileStore}),
 	}, nil
 }
 
@@ -234,6 +237,8 @@ func (s *apiServer) routes() http.Handler {
 	mux.HandleFunc("/api/tasks/", s.handleTaskPath)
 	mux.HandleFunc("/api/events/stream", s.handleSSE)
 	mux.HandleFunc("/api/version", s.handleVersion)
+	mux.HandleFunc("/api/workflows", s.handleWorkflows)
+	mux.HandleFunc("/api/workflows/", s.handleWorkflowPath)
 	return requestLogger(cors(rateLimit(s.limiter, mux)))
 }
 
@@ -1228,4 +1233,123 @@ func (s *apiServer) handleSSE(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+type taskStatusAdapter struct {
+	store runtime.Store
+}
+
+func (a *taskStatusAdapter) GetTaskStatus(ctx context.Context, taskID string) (runtime.TaskStatus, error) {
+	task, err := a.store.GetTask(ctx, taskID)
+	if err != nil {
+		return "", err
+	}
+	return task.Status, nil
+}
+
+func (s *apiServer) handleWorkflows(w http.ResponseWriter, r *http.Request) {
+	if s.wfEngine == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("workflow engine not initialized"))
+		return
+	}
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet:
+		workflows, err := s.wfEngine.ListWorkflows(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if workflows == nil {
+			workflows = []workflow.Workflow{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"workflows": workflows})
+	case http.MethodPost:
+		var req workflow.CreateWorkflowRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		wf, err := s.wfEngine.CreateWorkflow(ctx, req)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, wf)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		writeError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+	}
+}
+
+func (s *apiServer) handleWorkflowPath(w http.ResponseWriter, r *http.Request) {
+	if s.wfEngine == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("workflow engine not initialized"))
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/api/workflows/")
+	parts := strings.SplitN(path, "/", 2)
+	workflowID := parts[0]
+	ctx := r.Context()
+
+	if workflowID == "" {
+		writeError(w, http.StatusBadRequest, errors.New("workflow ID required"))
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "graph" && r.Method == http.MethodGet {
+		graph, err := s.wfEngine.GetGraph(ctx, workflowID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, graph)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "progress" && r.Method == http.MethodGet {
+		progress, err := s.wfEngine.ComputeProgress(ctx, workflowID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, progress)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "edges" && r.Method == http.MethodPost {
+		var req workflow.AddEdgeRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		edge, err := s.wfEngine.AddEdge(ctx, workflowID, req)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, edge)
+		return
+	}
+
+	if r.Method == http.MethodGet {
+		wf, err := s.wfEngine.GetWorkflow(ctx, workflowID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, wf)
+		return
+	}
+
+	if r.Method == http.MethodDelete {
+		if err := s.wfEngine.DeleteWorkflow(ctx, workflowID); err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+		return
+	}
+
+	writeError(w, http.StatusNotFound, errors.New("endpoint not found"))
 }

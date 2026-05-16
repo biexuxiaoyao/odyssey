@@ -11,6 +11,7 @@ import (
 	hello "github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
+	"github.com/odyssey-ai/odyssey/internal/workflow"
 )
 
 func main() {
@@ -133,6 +134,8 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return writeJSON(task)
+	case "workflow":
+		return handleWorkflowCommand(ctx, remaining[1:], *storeDir, fileStore)
 	default:
 		return usage(flags)
 	}
@@ -178,5 +181,81 @@ func usage(flags *flag.FlagSet) error {
 	fmt.Fprintln(flags.Output(), "  invocations <task_id>")
 	fmt.Fprintln(flags.Output(), "  restore <task_id> <checkpoint_id>")
 	fmt.Fprintln(flags.Output(), "  resume <task_id>")
+	fmt.Fprintln(flags.Output(), "  workflow list")
+	fmt.Fprintln(flags.Output(), "  workflow show <workflow_id>")
+	fmt.Fprintln(flags.Output(), "  workflow graph <workflow_id>")
+	fmt.Fprintln(flags.Output(), "  workflow progress <workflow_id>")
 	return flag.ErrHelp
+}
+
+type cliTaskReader struct {
+	store runtime.Store
+}
+
+func (r *cliTaskReader) GetTaskStatus(ctx context.Context, taskID string) (runtime.TaskStatus, error) {
+	task, err := r.store.GetTask(ctx, taskID)
+	if err != nil {
+		return "", err
+	}
+	return task.Status, nil
+}
+
+func handleWorkflowCommand(ctx context.Context, args []string, storeDir string, fileStore *store.FileStore) error {
+	if len(args) == 0 {
+		return fmt.Errorf("workflow subcommand required: list, show, graph, progress")
+	}
+
+	wfStore, err := workflow.NewFileStore(storeDir + "/workflows")
+	if err != nil {
+		return err
+	}
+	engine := workflow.NewEngine(wfStore, &cliTaskReader{store: fileStore})
+
+	subcmd := args[0]
+	switch subcmd {
+	case "list":
+		workflows, err := engine.ListWorkflows(ctx)
+		if err != nil {
+			return err
+		}
+		if len(workflows) == 0 {
+			fmt.Println("No workflows found.")
+			return nil
+		}
+		writer := newTable()
+		fmt.Fprintln(writer, "ID\tTEMPLATE\tSTATUS\tCREATED")
+		for _, wf := range workflows {
+			fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", wf.ID, wf.TemplateID, wf.Status, wf.CreatedAt.Format("2006-01-02T15:04:05"))
+		}
+		return writer.Flush()
+	case "show":
+		if len(args) < 2 {
+			return fmt.Errorf("workflow ID required")
+		}
+		wf, err := engine.GetWorkflow(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return writeJSON(wf)
+	case "graph":
+		if len(args) < 2 {
+			return fmt.Errorf("workflow ID required")
+		}
+		graph, err := engine.GetGraph(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return writeJSON(graph)
+	case "progress":
+		if len(args) < 2 {
+			return fmt.Errorf("workflow ID required")
+		}
+		progress, err := engine.ComputeProgress(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return writeJSON(progress)
+	default:
+		return fmt.Errorf("unknown workflow subcommand: %s", subcmd)
+	}
 }
