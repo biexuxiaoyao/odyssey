@@ -3,6 +3,7 @@ package idempotency_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
 )
@@ -247,5 +248,108 @@ func TestIdempotencyEnvelope_Execute(t *testing.T) {
 	}
 	if ref2 != ref1 {
 		t.Fatalf("expected same ref, got %s vs %s", ref2, ref1)
+	}
+}
+
+func TestTTLCleaner_RemovesExpiredCommitted(t *testing.T) {
+	ctx := context.Background()
+	store := idempotency.NewMemorySideEffectStore()
+
+	old := time.Now().Add(-2 * time.Hour)
+	recent := time.Now().Add(-10 * time.Minute)
+
+	store.CreateSideEffect(ctx, idempotency.SideEffect{
+		ID: "se-old", InvocationKey: "key-old", RequestHash: "h1",
+		Status: idempotency.SideEffectCommitted, CompletedAt: &old, CreatedAt: old,
+	})
+	store.CreateSideEffect(ctx, idempotency.SideEffect{
+		ID: "se-recent", InvocationKey: "key-recent", RequestHash: "h2",
+		Status: idempotency.SideEffectCommitted, CompletedAt: &recent, CreatedAt: recent,
+	})
+
+	cleaner := idempotency.NewTTLCleaner(store, idempotency.TTLCleanerConfig{
+		CommittedTTL: time.Hour,
+	})
+	result, err := cleaner.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CommittedRemoved != 1 {
+		t.Fatalf("expected 1 committed removed, got %d", result.CommittedRemoved)
+	}
+
+	_, err = store.GetSideEffect(ctx, "se-old")
+	if err == nil {
+		t.Error("expected old side effect to be deleted")
+	}
+	_, err = store.GetSideEffect(ctx, "se-recent")
+	if err != nil {
+		t.Error("expected recent side effect to remain")
+	}
+}
+
+func TestTTLCleaner_RetainsFailed(t *testing.T) {
+	ctx := context.Background()
+	store := idempotency.NewMemorySideEffectStore()
+
+	old := time.Now().Add(-48 * time.Hour)
+	store.CreateSideEffect(ctx, idempotency.SideEffect{
+		ID: "se-failed", InvocationKey: "key-failed", RequestHash: "h1",
+		Status: idempotency.SideEffectFailed, CompletedAt: &old, CreatedAt: old,
+	})
+
+	cleaner := idempotency.NewTTLCleaner(store, idempotency.TTLCleanerConfig{
+		CommittedTTL:   time.Hour,
+		ReconciledTTL:  time.Hour,
+		PendingTTL:     time.Hour,
+	})
+	result, err := cleaner.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.FailedRetained != 1 {
+		t.Fatalf("expected 1 failed retained, got %d", result.FailedRetained)
+	}
+
+	_, err = store.GetSideEffect(ctx, "se-failed")
+	if err != nil {
+		t.Error("expected failed side effect to be retained")
+	}
+}
+
+func TestTTLCleaner_ExpiresPending(t *testing.T) {
+	ctx := context.Background()
+	store := idempotency.NewMemorySideEffectStore()
+
+	old := time.Now().Add(-2 * time.Hour)
+	recent := time.Now().Add(-5 * time.Minute)
+
+	store.CreateSideEffect(ctx, idempotency.SideEffect{
+		ID: "se-pending-old", InvocationKey: "key-pold", RequestHash: "h1",
+		Status: idempotency.SideEffectPending, CreatedAt: old,
+	})
+	store.CreateSideEffect(ctx, idempotency.SideEffect{
+		ID: "se-pending-recent", InvocationKey: "key-precent", RequestHash: "h2",
+		Status: idempotency.SideEffectPending, CreatedAt: recent,
+	})
+
+	cleaner := idempotency.NewTTLCleaner(store, idempotency.TTLCleanerConfig{
+		PendingTTL: time.Hour,
+	})
+	result, err := cleaner.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.PendingExpired != 1 {
+		t.Fatalf("expected 1 pending expired, got %d", result.PendingExpired)
+	}
+
+	_, err = store.GetSideEffect(ctx, "se-pending-old")
+	if err == nil {
+		t.Error("expected old pending to be expired")
+	}
+	_, err = store.GetSideEffect(ctx, "se-pending-recent")
+	if err != nil {
+		t.Error("expected recent pending to remain")
 	}
 }

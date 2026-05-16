@@ -51,6 +51,8 @@ type SideEffectStore interface {
 	UpdateSideEffect(ctx context.Context, sideEffect SideEffect) error
 	ListSideEffectsByTask(ctx context.Context, taskID string) ([]SideEffect, error)
 	ListPendingSideEffects(ctx context.Context) ([]SideEffect, error)
+	ListSideEffectsByStatus(ctx context.Context, status SideEffectStatus) ([]SideEffect, error)
+	DeleteSideEffect(ctx context.Context, id string) error
 }
 
 type MemorySideEffectStore struct {
@@ -141,6 +143,31 @@ func (s *MemorySideEffectStore) ListPendingSideEffects(_ context.Context) ([]Sid
 		}
 	}
 	return effects, nil
+}
+
+func (s *MemorySideEffectStore) ListSideEffectsByStatus(_ context.Context, status SideEffectStatus) ([]SideEffect, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var effects []SideEffect
+	for _, sideEffect := range s.effects {
+		if sideEffect.Status == status {
+			effects = append(effects, cloneSideEffect(sideEffect))
+		}
+	}
+	return effects, nil
+}
+
+func (s *MemorySideEffectStore) DeleteSideEffect(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	se, ok := s.effects[id]
+	if !ok {
+		return fmt.Errorf("side effect %q not found", id)
+	}
+	key := sideEffectKey(se.InvocationKey, se.RequestHash)
+	delete(s.byKey, key)
+	delete(s.effects, id)
+	return nil
 }
 
 func cloneSideEffect(sideEffect SideEffect) SideEffect {
@@ -491,4 +518,84 @@ func formatTimePtr(t *time.Time) *string {
 	}
 	s := t.Format(time.RFC3339Nano)
 	return &s
+}
+
+type TTLCleanerConfig struct {
+	CommittedTTL time.Duration
+	ReconciledTTL time.Duration
+	PendingTTL   time.Duration
+}
+
+type TTLCleaner struct {
+	store  SideEffectStore
+	config TTLCleanerConfig
+}
+
+func NewTTLCleaner(store SideEffectStore, config TTLCleanerConfig) *TTLCleaner {
+	return &TTLCleaner{store: store, config: config}
+}
+
+type TTLCleanerResult struct {
+	CommittedRemoved  int
+	ReconciledRemoved int
+	PendingExpired    int
+	FailedRetained    int
+}
+
+func (c *TTLCleaner) Run(ctx context.Context) (*TTLCleanerResult, error) {
+	result := &TTLCleanerResult{}
+	now := time.Now()
+
+	if c.config.CommittedTTL > 0 {
+		effects, err := c.store.ListSideEffectsByStatus(ctx, SideEffectCommitted)
+		if err != nil {
+			return nil, fmt.Errorf("list committed: %w", err)
+		}
+		for _, se := range effects {
+			if se.CompletedAt != nil && now.Sub(*se.CompletedAt) > c.config.CommittedTTL {
+				if err := c.store.DeleteSideEffect(ctx, se.ID); err != nil {
+					return nil, fmt.Errorf("delete committed %s: %w", se.ID, err)
+				}
+				result.CommittedRemoved++
+			}
+		}
+	}
+
+	if c.config.ReconciledTTL > 0 {
+		effects, err := c.store.ListSideEffectsByStatus(ctx, SideEffectReconciled)
+		if err != nil {
+			return nil, fmt.Errorf("list reconciled: %w", err)
+		}
+		for _, se := range effects {
+			if se.CompletedAt != nil && now.Sub(*se.CompletedAt) > c.config.ReconciledTTL {
+				if err := c.store.DeleteSideEffect(ctx, se.ID); err != nil {
+					return nil, fmt.Errorf("delete reconciled %s: %w", se.ID, err)
+				}
+				result.ReconciledRemoved++
+			}
+		}
+	}
+
+	if c.config.PendingTTL > 0 {
+		effects, err := c.store.ListSideEffectsByStatus(ctx, SideEffectPending)
+		if err != nil {
+			return nil, fmt.Errorf("list pending: %w", err)
+		}
+		for _, se := range effects {
+			if now.Sub(se.CreatedAt) > c.config.PendingTTL {
+				if err := c.store.DeleteSideEffect(ctx, se.ID); err != nil {
+					return nil, fmt.Errorf("delete expired pending %s: %w", se.ID, err)
+				}
+				result.PendingExpired++
+			}
+		}
+	}
+
+	failed, err := c.store.ListSideEffectsByStatus(ctx, SideEffectFailed)
+	if err != nil {
+		return nil, fmt.Errorf("list failed: %w", err)
+	}
+	result.FailedRetained = len(failed)
+
+	return result, nil
 }
