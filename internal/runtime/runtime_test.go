@@ -544,6 +544,91 @@ func TestRuntimeRestoreResumeSurvivesFileStoreReopen(t *testing.T) {
 	}
 }
 
+func TestRuntimeCrashRecoveryWithRecoveryPlanner(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	firstStore, err := store.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRuntime := runtime.New(firstStore)
+
+	task, err := firstRuntime.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"fail_at": "running"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := firstRuntime.RunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Task.Status != runtime.TaskStatusFailed {
+		t.Fatalf("expected failed, got %s", result.Task.Status)
+	}
+	if len(result.DLQItems) == 0 {
+		t.Fatal("expected DLQ item after failure")
+	}
+
+	reopenedStore, err := store.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery := runtime.NewRecoveryManager(reopenedStore, reopenedStore, reopenedStore)
+	planner := runtime.NewRecoveryPlanner(recovery)
+
+	plan, err := planner.PlanRecovery(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.RecommendedAction != runtime.RecoveryActionRestore {
+		t.Fatalf("expected restore action, got %s", plan.RecommendedAction)
+	}
+	if plan.SafeCheckpoint == nil {
+		t.Fatal("expected safe checkpoint")
+	}
+
+	reopenedRuntime := runtime.New(reopenedStore)
+	restored, err := reopenedRuntime.RestoreTask(ctx, runtime.RestoreTaskRequest{
+		TaskID:       task.ID,
+		CheckpointID: plan.SafeCheckpoint.ID,
+		Reason:       "crash recovery via planner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Status != runtime.TaskStatusPaused {
+		t.Fatalf("expected paused after restore, got %s", restored.Status)
+	}
+
+	if err := recovery.ValidateConsistency(ctx, task.ID); err != nil {
+		t.Fatalf("consistency check failed: %v", err)
+	}
+
+	eventsList, err := reopenedStore.ListEvents(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countEvents(eventsList, events.TaskFailed) != 1 {
+		t.Fatalf("expected one failure event, got %d", countEvents(eventsList, events.TaskFailed))
+	}
+	if countEvents(eventsList, events.TaskRestored) != 1 {
+		t.Fatalf("expected one restore event, got %d", countEvents(eventsList, events.TaskRestored))
+	}
+
+	checkpoints, err := reopenedStore.ListCheckpoints(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cp := range checkpoints {
+		if cp.LastEventID == "" {
+			t.Fatalf("checkpoint %s missing event reference", cp.ID)
+		}
+	}
+}
+
 func TestRuntimeConcurrentRunAllowsSingleActiveWorker(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore()
