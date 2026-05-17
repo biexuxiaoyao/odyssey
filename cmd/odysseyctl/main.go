@@ -10,6 +10,7 @@ import (
 
 	hello "github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
 	"github.com/odyssey-ai/odyssey/internal/artifact"
+	"github.com/odyssey-ai/odyssey/internal/review"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
 	"github.com/odyssey-ai/odyssey/internal/workflow"
@@ -112,6 +113,8 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return handleArtifactsCommand(ctx, taskID, *storeDir)
+	case "reviews":
+		return handleReviewsCommand(ctx, *storeDir)
 	case "restore":
 		taskID, checkpointID, err := requireTaskIDAndCheckpointID(remaining)
 		if err != nil {
@@ -187,6 +190,7 @@ func usage(flags *flag.FlagSet) error {
 	fmt.Fprintln(flags.Output(), "  dlq <task_id>")
 	fmt.Fprintln(flags.Output(), "  invocations <task_id>")
 	fmt.Fprintln(flags.Output(), "  artifacts <task_id>")
+	fmt.Fprintln(flags.Output(), "  reviews")
 	fmt.Fprintln(flags.Output(), "  restore <task_id> <checkpoint_id>")
 	fmt.Fprintln(flags.Output(), "  resume <task_id>")
 	fmt.Fprintln(flags.Output(), "  workflow list")
@@ -206,6 +210,31 @@ func (r *cliTaskReader) GetTaskStatus(ctx context.Context, taskID string) (runti
 		return "", err
 	}
 	return task.Status, nil
+}
+
+func handleReviewsCommand(ctx context.Context, storeDir string) error {
+	revStore, err := review.NewFileStore(storeDir + "/reviews")
+	if err != nil {
+		return err
+	}
+	revs, err := revStore.ListPending(ctx)
+	if err != nil {
+		return err
+	}
+	if len(revs) == 0 {
+		fmt.Println("No pending reviews.")
+		return nil
+	}
+	writer := newTable()
+	fmt.Fprintln(writer, "ID\tTASK\tREQUESTED BY\tREASON\tCREATED")
+	for _, r := range revs {
+		reason := r.Reason
+		if len(reason) > 40 {
+			reason = reason[:40] + "..."
+		}
+		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n", r.ID, r.TaskID, r.RequestedBy, reason, r.RequestedAt.Format("2006-01-02T15:04:05"))
+	}
+	return writer.Flush()
 }
 
 func handleArtifactsCommand(ctx context.Context, taskID string, storeDir string) error {

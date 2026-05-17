@@ -23,6 +23,9 @@ const (
 	LeaseReleased     Type = "lease.released"
 	LeaseRejected     Type = "lease.rejected"
 	ArtifactCreated   Type = "artifact.created"
+	ReviewRequested   Type = "review.requested"
+	ReviewApproved    Type = "review.approved"
+	ReviewRejected    Type = "review.rejected"
 )
 
 type Event struct {

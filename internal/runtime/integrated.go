@@ -12,6 +12,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/metrics"
 	"github.com/odyssey-ai/odyssey/internal/quality"
+	"github.com/odyssey-ai/odyssey/internal/review"
 )
 
 // IntegratedRuntime extends Runtime with all L1 features
@@ -33,6 +34,9 @@ type IntegratedRuntime struct {
 	// Artifact tracking
 	artifactStore artifact.Store
 
+	// Review tracking
+	reviewStore review.Store
+
 	// Configuration
 	config *Config
 
@@ -50,6 +54,7 @@ type Config struct {
 	EnableHealthCheck bool
 	EnableSideEffects bool
 	EnableArtifacts   bool
+	EnableReviews     bool
 
 	// Knowledge config
 	KnowledgeSchema *knowledge.Schema
@@ -77,6 +82,7 @@ func DefaultConfig() *Config {
 		EnableHealthCheck: true,
 		EnableSideEffects: true,
 		EnableArtifacts:   true,
+		EnableReviews:     true,
 
 		PreTransitionGate:  "pre_transition",
 		PostTransitionGate: "post_transition",
@@ -107,6 +113,7 @@ func NewIntegratedRuntime(store Store, config *Config) (*IntegratedRuntime, erro
 	rt.initAudit()
 	rt.initSideEffects()
 	rt.initArtifacts()
+	rt.initReviews()
 
 	// Register health checks
 	rt.registerHealthChecks(store)

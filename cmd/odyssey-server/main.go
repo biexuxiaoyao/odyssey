@@ -27,6 +27,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/metrics"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
+	"github.com/odyssey-ai/odyssey/internal/review"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
 	"github.com/odyssey-ai/odyssey/internal/workflow"
@@ -241,6 +242,8 @@ func (s *apiServer) routes() http.Handler {
 	mux.HandleFunc("/api/version", s.handleVersion)
 	mux.HandleFunc("/api/workflows", s.handleWorkflows)
 	mux.HandleFunc("/api/workflows/", s.handleWorkflowPath)
+	mux.HandleFunc("/api/reviews", s.handleReviews)
+	mux.HandleFunc("/api/reviews/", s.handleReviewPath)
 	return requestLogger(cors(rateLimit(s.limiter, mux)))
 }
 
@@ -489,6 +492,92 @@ func (s *apiServer) handleTaskPath(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, a)
 		return
 	}
+	writeError(w, http.StatusNotFound, errors.New("endpoint not found"))
+}
+
+func (s *apiServer) handleReviews(w http.ResponseWriter, r *http.Request) {
+	if s.rt == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("runtime not initialized"))
+		return
+	}
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet:
+		reviews, err := s.rt.ListPendingReviews(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if reviews == nil {
+			reviews = []review.Review{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"reviews": reviews})
+	default:
+		w.Header().Set("Allow", "GET")
+		writeError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+	}
+}
+
+func (s *apiServer) handleReviewPath(w http.ResponseWriter, r *http.Request) {
+	if s.rt == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("runtime not initialized"))
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/api/reviews/")
+	parts := strings.SplitN(path, "/", 2)
+	reviewID := parts[0]
+	ctx := r.Context()
+
+	if reviewID == "" {
+		writeError(w, http.StatusBadRequest, errors.New("review ID required"))
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "approve" && r.Method == http.MethodPost {
+		var req review.ResolveReviewRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		rev, err := s.rt.ApproveReview(ctx, reviewID, req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, rev)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "reject" && r.Method == http.MethodPost {
+		var req review.ResolveReviewRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		rev, err := s.rt.RejectReview(ctx, reviewID, req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, rev)
+		return
+	}
+
+	if r.Method == http.MethodGet {
+		store := s.rt.GetReviewStore()
+		if store == nil {
+			writeError(w, http.StatusServiceUnavailable, errors.New("review store not initialized"))
+			return
+		}
+		rev, err := store.GetByID(ctx, reviewID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, rev)
+		return
+	}
+
 	writeError(w, http.StatusNotFound, errors.New("endpoint not found"))
 }
 
