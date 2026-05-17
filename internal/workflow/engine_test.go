@@ -218,6 +218,114 @@ func TestEngine_ValidateGraph_NoCycle(t *testing.T) {
 	}
 }
 
+func TestEngine_ValidateGraph_CycleDetected(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	reader := &mockTaskReader{statuses: map[string]runtime.TaskStatus{}}
+	engine := NewEngine(store, reader)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "task-1", ToTaskID: "task-2", Type: EdgeDependsOn})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "task-2", ToTaskID: "task-1", Type: EdgeDependsOn})
+
+	err := engine.ValidateGraph(ctx, wf.ID)
+	if err == nil {
+		t.Fatal("expected cycle detection error")
+	}
+}
+
+func TestEngine_AddEdge_DuplicateRejected(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	reader := &mockTaskReader{statuses: map[string]runtime.TaskStatus{}}
+	engine := NewEngine(store, reader)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1"},
+	})
+	_, err := engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "task-1", ToTaskID: "task-2", Type: EdgeDependsOn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "task-1", ToTaskID: "task-2", Type: EdgeDependsOn})
+	if err == nil {
+		t.Fatal("expected duplicate edge error")
+	}
+}
+
+func TestEngine_AddEdge_OrphanWorkflowRejected(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	reader := &mockTaskReader{statuses: map[string]runtime.TaskStatus{}}
+	engine := NewEngine(store, reader)
+
+	_, err := engine.AddEdge(ctx, "nonexistent-wf", AddEdgeRequest{FromTaskID: "task-1", ToTaskID: "task-2", Type: EdgeDependsOn})
+	if err == nil {
+		t.Fatal("expected error for nonexistent workflow")
+	}
+}
+
+func TestFileStore_DeleteWorkflowRemovesEdgeFiles(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	store, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wf := Workflow{
+		ID:          "wf-del-1",
+		TemplateID:  "test",
+		Status:      StatusPending,
+		RootTaskIDs: []string{"task-1"},
+		CreatedBy:   "tester",
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
+	}
+	if err := store.CreateWorkflow(ctx, wf); err != nil {
+		t.Fatal(err)
+	}
+
+	edge := Edge{
+		ID:         "edge-del-1",
+		WorkflowID: "wf-del-1",
+		FromTaskID: "task-1",
+		ToTaskID:   "task-2",
+		Type:       EdgeDependsOn,
+		CreatedAt:  time.Now(),
+	}
+	if err := store.AddEdge(ctx, edge); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.DeleteWorkflow(ctx, "wf-del-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = reopened.GetWorkflow(ctx, "wf-del-1")
+	if err == nil {
+		t.Error("expected workflow to be deleted")
+	}
+
+	graph, err := reopened.GetGraph(ctx, "wf-del-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(graph.Edges) != 0 {
+		t.Fatalf("expected 0 edges after delete, got %d", len(graph.Edges))
+	}
+}
+
 func TestFileStore_CreateAndGetWorkflow(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -265,6 +373,19 @@ func TestFileStore_AddEdgeAndGetGraph(t *testing.T) {
 
 	store, err := NewFileStore(dir)
 	if err != nil {
+		t.Fatal(err)
+	}
+
+	wf := Workflow{
+		ID:          "wf-test",
+		TemplateID:  "test",
+		Status:      StatusPending,
+		RootTaskIDs: []string{"task-1"},
+		CreatedBy:   "tester",
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
+	}
+	if err := store.CreateWorkflow(ctx, wf); err != nil {
 		t.Fatal(err)
 	}
 

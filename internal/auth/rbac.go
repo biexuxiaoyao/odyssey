@@ -297,17 +297,23 @@ type cacheEntry struct {
 }
 
 type CachingEnforcer struct {
-	inner  Enforcer
-	mu     sync.RWMutex
-	cache  map[string]cacheEntry
-	ttl    time.Duration
+	inner     Enforcer
+	mu        sync.RWMutex
+	cache     map[string]cacheEntry
+	ttl       time.Duration
+	maxSize   int
 }
 
 func NewCachingEnforcer(inner Enforcer, ttl time.Duration) *CachingEnforcer {
+	return NewCachingEnforcerWithMax(inner, ttl, 10000)
+}
+
+func NewCachingEnforcerWithMax(inner Enforcer, ttl time.Duration, maxSize int) *CachingEnforcer {
 	return &CachingEnforcer{
-		inner: inner,
-		cache: make(map[string]cacheEntry),
-		ttl:   ttl,
+		inner:   inner,
+		cache:   make(map[string]cacheEntry),
+		ttl:     ttl,
+		maxSize: maxSize,
 	}
 }
 
@@ -329,6 +335,17 @@ func (c *CachingEnforcer) Enforce(principal, resource, action string) AccessResu
 	result := c.inner.Enforce(principal, resource, action)
 
 	c.mu.Lock()
+	if len(c.cache) >= c.maxSize {
+		now := time.Now()
+		for k, v := range c.cache {
+			if now.After(v.expiresAt) {
+				delete(c.cache, k)
+			}
+		}
+		if len(c.cache) >= c.maxSize {
+			c.cache = make(map[string]cacheEntry)
+		}
+	}
 	c.cache[key] = cacheEntry{
 		result:    result,
 		expiresAt: time.Now().Add(c.ttl),

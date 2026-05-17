@@ -331,3 +331,21 @@ func TestCachingEnforcer_InvalidateSpecific(t *testing.T) {
 		t.Fatalf("expected cache size 1 after invalidation, got %d", cached.CacheSize())
 	}
 }
+
+func TestCachingEnforcer_MaxSizeEviction(t *testing.T) {
+	manager := auth.NewMemoryRoleManager()
+	inner := auth.NewMemoryEnforcer(manager)
+	cached := auth.NewCachingEnforcerWithMax(inner, 5*time.Minute, 3)
+
+	cached.Enforce("admin", "tasks", "read")
+	cached.Enforce("admin", "events", "read")
+	cached.Enforce("admin", "dlq", "read")
+	if cached.CacheSize() != 3 {
+		t.Fatalf("expected cache size 3, got %d", cached.CacheSize())
+	}
+
+	cached.Enforce("admin", "checkpoints", "read")
+	if cached.CacheSize() > 3 {
+		t.Fatalf("expected cache size <= 3 after eviction, got %d", cached.CacheSize())
+	}
+}

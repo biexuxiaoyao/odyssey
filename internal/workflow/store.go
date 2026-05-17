@@ -98,6 +98,14 @@ func (s *MemoryStore) DeleteWorkflow(_ context.Context, id string) error {
 func (s *MemoryStore) AddEdge(_ context.Context, edge Edge) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, exists := s.workflows[edge.WorkflowID]; !exists {
+		return fmt.Errorf("workflow %q not found", edge.WorkflowID)
+	}
+	for _, existing := range s.edges[edge.WorkflowID] {
+		if existing.FromTaskID == edge.FromTaskID && existing.ToTaskID == edge.ToTaskID && existing.Type == edge.Type {
+			return fmt.Errorf("duplicate edge from %q to %q with type %s", edge.FromTaskID, edge.ToTaskID, edge.Type)
+		}
+	}
 	s.edges[edge.WorkflowID] = append(s.edges[edge.WorkflowID], edge)
 	s.edgeIndex[edge.ID] = edge
 	return nil
@@ -253,6 +261,12 @@ func (s *FileStore) UpdateWorkflow(_ context.Context, wf Workflow) error {
 func (s *FileStore) DeleteWorkflow(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	edges := s.edges[id]
+	for _, e := range edges {
+		edgePath := filepath.Join(s.basePath, "edges", e.ID+".json")
+		_ = os.Remove(edgePath)
+		delete(s.edgeIndex, e.ID)
+	}
 	delete(s.workflows, id)
 	delete(s.edges, id)
 	wfPath := filepath.Join(s.basePath, "workflows", id+".json")
@@ -263,6 +277,14 @@ func (s *FileStore) DeleteWorkflow(_ context.Context, id string) error {
 func (s *FileStore) AddEdge(_ context.Context, edge Edge) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, exists := s.workflows[edge.WorkflowID]; !exists {
+		return fmt.Errorf("workflow %q not found", edge.WorkflowID)
+	}
+	for _, existing := range s.edges[edge.WorkflowID] {
+		if existing.FromTaskID == edge.FromTaskID && existing.ToTaskID == edge.ToTaskID && existing.Type == edge.Type {
+			return fmt.Errorf("duplicate edge from %q to %q with type %s", edge.FromTaskID, edge.ToTaskID, edge.Type)
+		}
+	}
 	s.edges[edge.WorkflowID] = append(s.edges[edge.WorkflowID], edge)
 	s.edgeIndex[edge.ID] = edge
 	return s.persistEdge(edge)
