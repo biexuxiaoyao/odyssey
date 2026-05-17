@@ -17,6 +17,7 @@ import (
 
 	hello "github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
 	"github.com/odyssey-ai/odyssey/examples/plugins/novel"
+	"github.com/odyssey-ai/odyssey/internal/artifact"
 	"github.com/odyssey-ai/odyssey/internal/auth"
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
 	"github.com/odyssey-ai/odyssey/internal/dlq"
@@ -101,6 +102,7 @@ type taskDetail struct {
 	DLQ           []dlq.Item               `json:"dlq"`
 	Invocations   []idempotency.Invocation `json:"invocations"`
 	SideEffects   []idempotency.SideEffect `json:"sideEffects"`
+	Artifacts     []artifact.Artifact       `json:"artifacts"`
 	EventCounts   map[string]int           `json:"eventCounts"`
 	StageStats    map[string]stageStats    `json:"stageStats"`
 	DesignPackage designDispatchPackage    `json:"designPackage"`
@@ -460,6 +462,33 @@ func (s *apiServer) handleTaskPath(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"sideEffects": sideEffects})
 		return
 	}
+	if len(parts) == 2 && parts[1] == "artifacts" && r.Method == http.MethodGet {
+		artifacts, err := s.rt.ListArtifactsForTask(r.Context(), taskID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if artifacts == nil {
+			artifacts = []artifact.Artifact{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"artifacts": artifacts})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "artifacts" && r.Method == http.MethodPost {
+		var req artifact.CreateRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		req.TaskID = taskID
+		a, err := s.rt.CreateArtifact(r.Context(), req)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, a)
+		return
+	}
 	writeError(w, http.StatusNotFound, errors.New("endpoint not found"))
 }
 
@@ -688,6 +717,7 @@ func (s *apiServer) loadTaskDetail(ctx context.Context, taskID string) (taskDeta
 		DLQ:           dlqItems,
 		Invocations:   invocations,
 		SideEffects:   sideEffects,
+		Artifacts:     s.loadArtifacts(ctx, task.ID),
 		EventCounts:   countEvents(eventsList),
 		StageStats:    stats,
 		DesignPackage: buildDesignPackage(task, nodes),
@@ -715,6 +745,20 @@ func nonNilDLQ(items []dlq.Item) []dlq.Item {
 		return []dlq.Item{}
 	}
 	return items
+}
+
+func (s *apiServer) loadArtifacts(ctx context.Context, taskID string) []artifact.Artifact {
+	if s.rt == nil {
+		return nil
+	}
+	arts, err := s.rt.ListArtifactsForTask(ctx, taskID)
+	if err != nil {
+		return nil
+	}
+	if arts == nil {
+		return []artifact.Artifact{}
+	}
+	return arts
 }
 
 func nonNilInvocations(items []idempotency.Invocation) []idempotency.Invocation {
@@ -1335,6 +1379,19 @@ func (s *apiServer) handleWorkflowPath(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusCreated, edge)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "artifacts" && r.Method == http.MethodGet {
+		artifacts, err := s.rt.ListArtifactsForWorkflow(ctx, workflowID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if artifacts == nil {
+			artifacts = []artifact.Artifact{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"artifacts": artifacts})
 		return
 	}
 

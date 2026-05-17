@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	hello "github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
+	"github.com/odyssey-ai/odyssey/internal/artifact"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
 	"github.com/odyssey-ai/odyssey/internal/workflow"
@@ -105,6 +106,12 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return writeJSON(items)
+	case "artifacts":
+		taskID, err := requireTaskID(remaining)
+		if err != nil {
+			return err
+		}
+		return handleArtifactsCommand(ctx, taskID, *storeDir)
 	case "restore":
 		taskID, checkpointID, err := requireTaskIDAndCheckpointID(remaining)
 		if err != nil {
@@ -179,6 +186,7 @@ func usage(flags *flag.FlagSet) error {
 	fmt.Fprintln(flags.Output(), "  checkpoints <task_id>")
 	fmt.Fprintln(flags.Output(), "  dlq <task_id>")
 	fmt.Fprintln(flags.Output(), "  invocations <task_id>")
+	fmt.Fprintln(flags.Output(), "  artifacts <task_id>")
 	fmt.Fprintln(flags.Output(), "  restore <task_id> <checkpoint_id>")
 	fmt.Fprintln(flags.Output(), "  resume <task_id>")
 	fmt.Fprintln(flags.Output(), "  workflow list")
@@ -198,6 +206,31 @@ func (r *cliTaskReader) GetTaskStatus(ctx context.Context, taskID string) (runti
 		return "", err
 	}
 	return task.Status, nil
+}
+
+func handleArtifactsCommand(ctx context.Context, taskID string, storeDir string) error {
+	artStore, err := artifact.NewFileStore(storeDir + "/artifacts")
+	if err != nil {
+		return err
+	}
+	arts, err := artStore.ListByTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if len(arts) == 0 {
+		fmt.Println("No artifacts found.")
+		return nil
+	}
+	writer := newTable()
+	fmt.Fprintln(writer, "ID\tTYPE\tNAME\tCHECKSUM\tSIZE")
+	for _, a := range arts {
+		checksum := a.Checksum
+		if len(checksum) > 20 {
+			checksum = checksum[:20] + "..."
+		}
+		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%d\n", a.ID, a.Type, a.Name, checksum, a.SizeBytes)
+	}
+	return writer.Flush()
 }
 
 func handleWorkflowCommand(ctx context.Context, args []string, storeDir string, fileStore *store.FileStore) error {

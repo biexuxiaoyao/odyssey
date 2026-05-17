@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/odyssey-ai/odyssey/internal/artifact"
 	"github.com/odyssey-ai/odyssey/internal/audit"
 	"github.com/odyssey-ai/odyssey/internal/fsm"
 	"github.com/odyssey-ai/odyssey/internal/health"
@@ -29,6 +30,9 @@ type IntegratedRuntime struct {
 	// Side effect tracking
 	sideEffects *idempotency.SideEffectManager
 
+	// Artifact tracking
+	artifactStore artifact.Store
+
 	// Configuration
 	config *Config
 
@@ -45,6 +49,7 @@ type Config struct {
 	EnableAudit       bool
 	EnableHealthCheck bool
 	EnableSideEffects bool
+	EnableArtifacts   bool
 
 	// Knowledge config
 	KnowledgeSchema *knowledge.Schema
@@ -71,6 +76,7 @@ func DefaultConfig() *Config {
 		EnableAudit:       true,
 		EnableHealthCheck: true,
 		EnableSideEffects: true,
+		EnableArtifacts:   true,
 
 		PreTransitionGate:  "pre_transition",
 		PostTransitionGate: "post_transition",
@@ -100,6 +106,7 @@ func NewIntegratedRuntime(store Store, config *Config) (*IntegratedRuntime, erro
 	rt.initHealth()
 	rt.initAudit()
 	rt.initSideEffects()
+	rt.initArtifacts()
 
 	// Register health checks
 	rt.registerHealthChecks(store)

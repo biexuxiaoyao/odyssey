@@ -61,15 +61,16 @@ type Store interface {
 const DefaultMaxTransitions = 10000
 
 type Runtime struct {
-	tasks          TaskStore
-	events         EventStore
-	checkpoints    CheckpointStore
-	invocations    InvocationStore
-	leases         LeaseStore
-	ids            IDGenerator
-	clock          Clock
-	leaseTTL       time.Duration
-	maxTransitions int
+	store           Store
+	tasks           TaskStore
+	events          EventStore
+	checkpoints     CheckpointStore
+	invocations     InvocationStore
+	leases          LeaseStore
+	ids             IDGenerator
+	clock           Clock
+	leaseTTL        time.Duration
+	maxTransitions  int
 }
 
 type IDGenerator interface {
@@ -121,6 +122,7 @@ type CancelTaskRequest struct {
 
 func New(store Store) *Runtime {
 	return &Runtime{
+		store:          store,
 		tasks:          store,
 		events:         store,
 		checkpoints:    store,
@@ -131,6 +133,10 @@ func New(store Store) *Runtime {
 		leaseTTL:       30 * time.Second,
 		maxTransitions: DefaultMaxTransitions,
 	}
+}
+
+func (r *Runtime) GetStore() Store {
+	return r.store
 }
 
 func (r *Runtime) CreateTask(ctx context.Context, req CreateTaskRequest) (Task, error) {
