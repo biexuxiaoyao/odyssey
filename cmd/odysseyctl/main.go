@@ -13,6 +13,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/review"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
+	"github.com/odyssey-ai/odyssey/internal/watcher"
 	"github.com/odyssey-ai/odyssey/internal/workflow"
 )
 
@@ -146,6 +147,8 @@ func run(ctx context.Context, args []string) error {
 		return writeJSON(task)
 	case "workflow":
 		return handleWorkflowCommand(ctx, remaining[1:], *storeDir, fileStore)
+	case "watcher":
+		return handleWatcherCommand(ctx, remaining[1:], *storeDir, fileStore)
 	default:
 		return usage(flags)
 	}
@@ -197,6 +200,11 @@ func usage(flags *flag.FlagSet) error {
 	fmt.Fprintln(flags.Output(), "  workflow show <workflow_id>")
 	fmt.Fprintln(flags.Output(), "  workflow graph <workflow_id>")
 	fmt.Fprintln(flags.Output(), "  workflow progress <workflow_id>")
+	fmt.Fprintln(flags.Output(), "  watcher rules list")
+	fmt.Fprintln(flags.Output(), "  watcher rules show <rule_id>")
+	fmt.Fprintln(flags.Output(), "  watcher rules create <file>")
+	fmt.Fprintln(flags.Output(), "  watcher triggers [<rule_id>] [<limit>] [<offset>]")
+	fmt.Fprintln(flags.Output(), "  watcher dry-run <rule_id> <event_type>")
 	return flag.ErrHelp
 }
 
@@ -319,5 +327,128 @@ func handleWorkflowCommand(ctx context.Context, args []string, storeDir string, 
 		return writeJSON(progress)
 	default:
 		return fmt.Errorf("unknown workflow subcommand: %s", subcmd)
+	}
+}
+
+func handleWatcherCommand(ctx context.Context, args []string, storeDir string, fileStore *store.FileStore) error {
+	if len(args) == 0 {
+		return fmt.Errorf("watcher subcommand required: rules, triggers, dry-run")
+	}
+
+	watcherStore, err := watcher.NewFileStore(storeDir + "/watchers")
+	if err != nil {
+		return err
+	}
+
+	subcmd := args[0]
+	switch subcmd {
+	case "rules":
+		return handleWatcherRulesCommand(ctx, args[1:], watcherStore)
+	case "triggers":
+		ruleFilter := ""
+		limit := 50
+		offset := 0
+		if len(args) > 1 {
+			ruleFilter = args[1]
+		}
+		if len(args) > 2 {
+			if n, err := fmt.Sscanf(args[2], "%d", &limit); err != nil || n != 1 || limit <= 0 {
+				limit = 50
+			}
+		}
+		if len(args) > 3 {
+			if n, err := fmt.Sscanf(args[3], "%d", &offset); err != nil || n != 1 || offset < 0 {
+				offset = 0
+			}
+		}
+		records, total, err := watcherStore.ListTriggersPage(ctx, ruleFilter, limit, offset)
+		if err != nil {
+			return err
+		}
+		if len(records) == 0 {
+			fmt.Println("No trigger records found.")
+			return nil
+		}
+		writer := newTable()
+		fmt.Fprintln(writer, "ID\tRULE\tEVENT\tTASK\tSTATUS\tTRIGGERED")
+		for _, rec := range records {
+			fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\n",
+				rec.ID, rec.RuleName, rec.EventType, rec.TaskID, rec.Status, rec.TriggeredAt.Format("2006-01-02T15:04:05"))
+		}
+		writer.Flush()
+		fmt.Printf("\nShowing %d of %d records (limit=%d, offset=%d)\n", len(records), total, limit, offset)
+		return nil
+	case "dry-run":
+		if len(args) < 3 {
+			return fmt.Errorf("usage: watcher dry-run <rule_id> <event_type>")
+		}
+		ruleID := args[1]
+		eventType := args[2]
+		// Create a simple engine without handler for dry-run
+		engine := watcher.NewEngine(watcherStore, nil)
+		result, err := engine.DryRun(ctx, ruleID, watcher.DryRunRequest{
+			EventType: eventType,
+			Payload:   map[string]string{},
+		})
+		if err != nil {
+			return err
+		}
+		return writeJSON(result)
+	default:
+		return fmt.Errorf("unknown watcher subcommand: %s", subcmd)
+	}
+}
+
+func handleWatcherRulesCommand(ctx context.Context, args []string, store watcher.Store) error {
+	if len(args) == 0 {
+		return fmt.Errorf("rules subcommand required: list, show, create")
+	}
+
+	switch args[0] {
+	case "list":
+		rules, err := store.ListRules(ctx)
+		if err != nil {
+			return err
+		}
+		if len(rules) == 0 {
+			fmt.Println("No watcher rules found.")
+			return nil
+		}
+		writer := newTable()
+		fmt.Fprintln(writer, "ID\tNAME\tEVENT TYPES\tSTATUS\tCREATED")
+		for _, r := range rules {
+			eventTypes := ""
+			if len(r.EventTypes) > 0 {
+				eventTypes = r.EventTypes[0]
+				if len(r.EventTypes) > 2 {
+					eventTypes += fmt.Sprintf(" (+%d more)", len(r.EventTypes)-1)
+				}
+			}
+			fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n",
+				r.ID, r.Name, eventTypes, r.Status, r.CreatedAt.Format("2006-01-02T15:04:05"))
+		}
+		return writer.Flush()
+	case "show":
+		if len(args) < 2 {
+			return fmt.Errorf("rule ID required")
+		}
+		rule, err := store.GetRule(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return writeJSON(rule)
+	case "create":
+		if len(args) < 2 {
+			return fmt.Errorf("rule file path required")
+		}
+		req, err := watcher.ParseRuleFile(args[1])
+		if err != nil {
+			return fmt.Errorf("parse rule file: %w", err)
+		}
+		fmt.Printf("Parsed rule: %s\n  Event types: %v\n  Conditions: %d\n  Actions: %d\n",
+			req.Name, req.EventTypes, len(req.Conditions), len(req.Actions))
+		return nil
+	default:
+		return fmt.Errorf("unknown rules subcommand: %s", args[0])
 	}
 }

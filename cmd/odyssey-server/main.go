@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/review"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
+	"github.com/odyssey-ai/odyssey/internal/watcher"
 	"github.com/odyssey-ai/odyssey/internal/workflow"
 )
 
@@ -164,7 +166,7 @@ type designNodeBrief struct {
 }
 
 var (
-	Version   = "0.2.2-dev"
+	Version   = "0.3.3-dev"
 	BuildTime = "unknown"
 	GitCommit = "unknown"
 )
@@ -244,6 +246,8 @@ func (s *apiServer) routes() http.Handler {
 	mux.HandleFunc("/api/workflows/", s.handleWorkflowPath)
 	mux.HandleFunc("/api/reviews", s.handleReviews)
 	mux.HandleFunc("/api/reviews/", s.handleReviewPath)
+	mux.HandleFunc("/api/watchers/rules", s.handleWatcherRules)
+	mux.HandleFunc("/api/watchers/", s.handleWatcherPath)
 	return requestLogger(cors(rateLimit(s.limiter, mux)))
 }
 
@@ -575,6 +579,138 @@ func (s *apiServer) handleReviewPath(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, rev)
+		return
+	}
+
+	writeError(w, http.StatusNotFound, errors.New("endpoint not found"))
+}
+
+func (s *apiServer) handleWatcherRules(w http.ResponseWriter, r *http.Request) {
+	if s.rt == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("runtime not initialized"))
+		return
+	}
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet:
+		rules, err := s.rt.ListWatcherRules(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if rules == nil {
+			rules = []watcher.Rule{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
+	case http.MethodPost:
+		var req watcher.CreateRuleRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		rule, err := s.rt.CreateWatcherRule(ctx, req)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, rule)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		writeError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+	}
+}
+
+func (s *apiServer) handleWatcherPath(w http.ResponseWriter, r *http.Request) {
+	if s.rt == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("runtime not initialized"))
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/api/watchers/")
+	parts := strings.SplitN(path, "/", 2)
+	ctx := r.Context()
+
+	// /api/watchers/rules/{id}
+	if len(parts) >= 2 && parts[0] == "rules" {
+		ruleID := parts[1]
+
+		if ruleID == "" {
+			writeError(w, http.StatusBadRequest, errors.New("rule ID required"))
+			return
+		}
+
+		if len(parts) == 3 && parts[2] == "dry-run" && r.Method == http.MethodPost {
+			var req watcher.DryRunRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			result, err := s.rt.DryRunRule(ctx, ruleID, req)
+			if err != nil {
+				writeError(w, http.StatusNotFound, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, result)
+			return
+		}
+
+		if r.Method == http.MethodGet {
+			store := s.rt.GetWatcherStore()
+			if store == nil {
+				writeError(w, http.StatusServiceUnavailable, errors.New("watcher store not initialized"))
+				return
+			}
+			rule, err := store.GetRule(ctx, ruleID)
+			if err != nil {
+				writeError(w, http.StatusNotFound, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, rule)
+			return
+		}
+
+		if r.Method == http.MethodPut {
+			var req watcher.UpdateRuleRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			rule, err := s.rt.UpdateWatcherRule(ctx, ruleID, req)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, rule)
+			return
+		}
+
+		if r.Method == http.MethodDelete {
+			if err := s.rt.DeleteWatcherRule(ctx, ruleID); err != nil {
+				writeError(w, http.StatusNotFound, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+			return
+		}
+	}
+
+	// /api/watchers/triggers?rule=<ruleID>
+	if parts[0] == "triggers" && r.Method == http.MethodGet {
+		ruleID := r.URL.Query().Get("rule")
+		limit, offset := parsePagination(r)
+		records, total, err := s.rt.ListWatcherTriggersPage(ctx, ruleID, limit, offset)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if records == nil {
+			records = []watcher.TriggerRecord{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"triggers": records,
+			"total":    total,
+			"limit":    limit,
+			"offset":   offset,
+		})
 		return
 	}
 
@@ -1252,6 +1388,22 @@ func defaultReason(reason string, fallback string) string {
 		return fallback
 	}
 	return reason
+}
+
+func parsePagination(r *http.Request) (int, int) {
+	limit := 50
+	offset := 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+	return limit, offset
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {

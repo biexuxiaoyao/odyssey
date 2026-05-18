@@ -26,6 +26,7 @@ const (
 	ReviewRequested   Type = "review.requested"
 	ReviewApproved    Type = "review.approved"
 	ReviewRejected    Type = "review.rejected"
+	WatcherTriggered  Type = "watcher.triggered"
 )
 
 type Event struct {

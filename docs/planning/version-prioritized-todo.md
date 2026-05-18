@@ -1,7 +1,7 @@
 # Odyssey Version-Prioritized Todo Plan
 
-Version: v0.2.2
-Status: v0.2.x complete; v0.3.0 next
+Version: v0.3.3
+Status: v0.3.x complete; v0.4.0 next
 Last updated: 2026-05-17
 
 ## Purpose
@@ -210,12 +210,19 @@ Acceptance:
 
 ### v0.3.3 P1: Watcher and Rule Engine
 
-- Define watcher rule model.
-- Support local YAML rules.
-- Match events by type and payload fields.
-- Support core actions: create task, run task, request review, emit notification.
-- Emit `watcher.triggered` event.
-- Add dry-run evaluator.
+Status: complete.
+
+- [x] Define watcher rule model (`internal/watcher/watcher.go`).
+- [x] Support local YAML rules via `ParseRuleFile` (`internal/watcher/yaml.go`).
+- [x] Match events by type (with `*` wildcard) and payload fields (equals, not_equals, contains, regex).
+- [x] Support core actions: create_task, run_task, request_review, emit_notification.
+- [x] Emit `watcher.triggered` event with rule metadata.
+- [x] Add dry-run evaluator via engine and API.
+- [x] Event-driven: watcher engine intercepts all AppendEvent calls via store wrapper.
+- [x] Idempotency: each event+task+rule combination tracked; duplicate triggers skipped.
+- [x] API endpoints: GET/POST /api/watchers/rules, GET/PUT/DELETE /api/watchers/rules/{id}, POST /api/watchers/rules/{id}/dry-run, GET /api/watchers/triggers.
+- [x] CLI commands: watcher rules list|show|create, watcher triggers, watcher dry-run.
+- [x] FileStore persistence with subdirectories for rules/ and triggers/.
 
 Acceptance:
 
@@ -340,20 +347,14 @@ Acceptance:
 
 ## Recommended Immediate Sequence
 
-1. v0.2.1 Operator Actions.
-2. v0.2.1 Recovery and Restart Confidence.
-3. v0.2.1 Runtime File Split Cleanup.
-4. v0.2.1 API Security Hardening.
-5. v0.3.0 Workflow and TaskGraph.
-6. v0.3.1 ArtifactStore.
-7. v0.3.2 HumanReview.
-8. v0.4.0 Pack Foundation.
-9. v0.4.1 Enhanced ExecutionContext.
-10. v0.5.0 Domain Pack Validation.
+1. v0.4.0 Pack Foundation.
+2. v0.4.1 Enhanced ExecutionContext.
+3. v0.5.0 Domain Pack Validation.
+4. v0.6.0 Operational Policies.
 
 ## Items Marked As Done In Older Lists
 
-The following items are now confirmed complete as of v0.2.2:
+The following items are now confirmed complete as of v0.3.3:
 
 - [x] Hook transaction rollback.
 - [x] Prometheus metrics exporter and `/metrics` endpoint.
@@ -365,7 +366,8 @@ The following items are now confirmed complete as of v0.2.2:
 - [x] SSE real-time event streaming.
 - [x] Invocation and SideEffect API panels.
 - [x] Runtime version endpoint and structured API errors.
-
-The following item is partially done:
-
-- Integrated runtime file split. Several split files exist, but `integrated.go` still needs further reduction.
+- [x] Workflow model, TaskGraph, Engine, API, and CLI.
+- [x] ArtifactStore with model, stores, runtime integration, API, and CLI.
+- [x] HumanReview with model, stores, runtime integration, API, and CLI.
+- [x] Watcher and Rule Engine with model, YAML parser, engine, store wrapper, API, and CLI.
+- [x] Event-driven watcher with idempotent rule execution, dry-run evaluator, and trigger history.

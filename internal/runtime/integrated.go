@@ -13,6 +13,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/metrics"
 	"github.com/odyssey-ai/odyssey/internal/quality"
 	"github.com/odyssey-ai/odyssey/internal/review"
+	"github.com/odyssey-ai/odyssey/internal/watcher"
 )
 
 // IntegratedRuntime extends Runtime with all L1 features
@@ -37,6 +38,12 @@ type IntegratedRuntime struct {
 	// Review tracking
 	reviewStore review.Store
 
+	// Watcher engine
+	watcherStore  watcher.Store
+	watcherEngine *watcher.Engine
+	watcherEventCh chan watcherEvent
+	watcherDoneCh  chan struct{}
+
 	// Configuration
 	config *Config
 
@@ -55,6 +62,7 @@ type Config struct {
 	EnableSideEffects bool
 	EnableArtifacts   bool
 	EnableReviews     bool
+	EnableWatcher     bool
 
 	// Knowledge config
 	KnowledgeSchema *knowledge.Schema
@@ -83,6 +91,7 @@ func DefaultConfig() *Config {
 		EnableSideEffects: true,
 		EnableArtifacts:   true,
 		EnableReviews:     true,
+		EnableWatcher:     true,
 
 		PreTransitionGate:  "pre_transition",
 		PostTransitionGate: "post_transition",
@@ -114,6 +123,7 @@ func NewIntegratedRuntime(store Store, config *Config) (*IntegratedRuntime, erro
 	rt.initSideEffects()
 	rt.initArtifacts()
 	rt.initReviews()
+	rt.initWatchers()
 
 	// Register health checks
 	rt.registerHealthChecks(store)
