@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/odyssey-ai/odyssey/internal/fsm"
+	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/quality"
 )
@@ -40,20 +41,18 @@ func (r *IntegratedRuntime) ExecuteGuardedTransition(
 		result.QualityResult = gateResult
 		if !gateResult.Passed {
 			if gateResult.FailureAction != nil {
-				result.Success = false
 				switch gateResult.FailureAction.Action {
 				case quality.Retry:
 					result.Error = fmt.Errorf("quality gate failed: retry recommended")
 				case quality.Halt:
-					result.Success = false
 					result.Error = fmt.Errorf("quality gate failed: halting")
 				case quality.ManualReview:
 					result.Error = fmt.Errorf("quality gate failed: manual review required")
 				}
 			} else {
-				result.Success = false
 				result.Error = fmt.Errorf("quality gate failed: score %.2f < threshold", gateResult.WeightedScore)
 			}
+			result.Success = false
 			return result
 		}
 	}
@@ -70,12 +69,21 @@ func (r *IntegratedRuntime) ExecuteGuardedTransition(
 	}
 
 	if r.config.EnableHook {
+		// Resolve current knowledge version for hook context
+		knowledgeVer := ""
+		if r.config.EnableKnowledge {
+			if ver, err := r.GetLatestKnowledgeVersion(ctx, task.ID); err == nil && ver != nil {
+				knowledgeVer = ver.ID
+			}
+		}
+
 		hookInput := fsm.HookInput{
-			TaskID:      task.ID,
-			FromState:   transition.From,
-			ToState:     transition.To,
-			Trigger:     transition.Trigger,
-			TaskContext: taskContext,
+			TaskID:            task.ID,
+			FromState:         transition.From,
+			ToState:           transition.To,
+			Trigger:           transition.Trigger,
+			TaskContext:       taskContext,
+			KnowledgeVersion:  knowledgeVer,
 		}
 
 		hookResult, tx := r.hooks.ExecuteFullTransitionWithTx(ctx, transition.From, transition.To, hookInput)
@@ -96,6 +104,19 @@ func (r *IntegratedRuntime) ExecuteGuardedTransition(
 		if hookResult.FinalTaskContext != nil {
 			for k, v := range hookResult.FinalTaskContext {
 				taskContext[k] = v
+			}
+		}
+
+		// Create knowledge snapshot from hook writes
+		if r.config.EnableKnowledge && len(hookResult.KnowledgeWrites) > 0 {
+			writes := make([]knowledge.Write, len(hookResult.KnowledgeWrites))
+			for i, w := range hookResult.KnowledgeWrites {
+				writes[i] = knowledge.Write{EntityType: w.EntityType, EntityID: w.EntityID, Payload: w.Payload}
+			}
+			if _, err := r.CreateKnowledgeSnapshot(ctx, task.ID, writes); err != nil {
+				result.Success = false
+				result.Error = fmt.Errorf("knowledge snapshot creation failed: %w", err)
+				return result
 			}
 		}
 	}

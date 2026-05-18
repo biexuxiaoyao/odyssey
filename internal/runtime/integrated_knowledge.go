@@ -70,3 +70,21 @@ func (r *IntegratedRuntime) GetKnowledgeSnapshot(ctx context.Context, versionID 
 func (r *IntegratedRuntime) NewKnowledgeContext(versionID string) *knowledge.KnowledgeContext {
 	return r.knowledge.NewKnowledgeContext(versionID, true)
 }
+
+func (r *IntegratedRuntime) GetLatestKnowledgeVersion(ctx context.Context, taskID string) (*knowledge.Version, error) {
+	if !r.config.EnableKnowledge {
+		return nil, nil
+	}
+	version, err := r.knowledge.GetLatestVersion(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	return &version, nil
+}
+
+func (r *IntegratedRuntime) ApplyKnowledgeWrites(ctx context.Context, taskID string, writes []knowledge.Write) (*knowledge.Version, error) {
+	if !r.config.EnableKnowledge || len(writes) == 0 {
+		return nil, nil
+	}
+	return r.CreateKnowledgeSnapshot(ctx, taskID, writes)
+}

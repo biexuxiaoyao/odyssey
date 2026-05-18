@@ -29,6 +29,11 @@ func (r *IntegratedRuntime) RegisterValidator(v quality.Validator) error {
 	return nil
 }
 
+// ListValidators returns the names of all registered validators.
+func (r *IntegratedRuntime) ListValidators() []string {
+	return r.quality.ListValidators()
+}
+
 // EvaluatePreTransition evaluates the pre-transition quality gate
 func (r *IntegratedRuntime) EvaluatePreTransition(ctx context.Context, taskID, state string) (quality.GateResult, error) {
 	if !r.config.EnableQualityGate {
