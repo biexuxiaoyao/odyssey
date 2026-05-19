@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/odyssey-ai/odyssey/internal/audit"
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
@@ -150,6 +151,94 @@ func (r *IntegratedRuntime) IntegratedRunTask(ctx context.Context, taskID string
 				"error": err.Error(),
 			}))
 			break
+		}
+
+		// ── 后置门：在正文生成后重新评估（enterHook 清空文本后重跑）──
+		if r.config.EnableQualityGate {
+			postGateResult, postErr := r.EvaluatePostTransition(ctx, task.ID, task.CurrentState)
+			if postErr != nil {
+				item := dlq.New(r.ids.NewID("dlq"), task.ID, task.CurrentState, postErr)
+				_ = r.checkpoints.EnqueueDLQ(ctx, item)
+				task.Status = TaskStatusFailed
+				task.UpdatedAt = r.clock.Now()
+				_ = r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken)
+				_ = r.events.AppendEvent(ctx, events.New(task.ID, events.TaskFailed, map[string]string{
+					"state": task.CurrentState,
+					"error": postErr.Error(),
+				}))
+				break
+			}
+
+			if !postGateResult.Passed {
+				action := postGateResult.FailureAction
+				haltTask := true
+
+				// Retry: re-execute plugin and re-evaluate gate up to MaxRetries.
+				if action != nil && action.Action == quality.ActionRetry {
+					for retry := 0; retry < action.MaxRetries; retry++ {
+						if action.RetryDelay > 0 {
+							select {
+							case <-ctx.Done():
+								break
+							case <-time.After(action.RetryDelay):
+							}
+						}
+						if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {
+							break
+						}
+						if err := r.executePlugin(ctx, task, plugin, plugins.ExecutionContext{
+							TaskID: task.ID,
+							State:  task.CurrentState,
+							Input:  cloneInput(task.Input),
+						}); err != nil && !errors.Is(err, ErrYield) {
+							break
+						}
+						postGateResult, postErr = r.EvaluatePostTransition(ctx, task.ID, task.CurrentState)
+						if postErr != nil {
+							break
+						}
+						if postGateResult.Passed {
+							haltTask = false
+							break
+						}
+					}
+				}
+
+				// ManualReview: pause and wait for human intervention.
+				if haltTask && action != nil && action.Action == quality.ActionManualReview {
+					task.Status = TaskStatusPaused
+					task.UpdatedAt = r.clock.Now()
+					_ = r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken)
+					_ = r.events.AppendEvent(ctx, events.New(task.ID, events.TaskPaused, map[string]string{
+						"state":  task.CurrentState,
+						"gate":   postGateResult.GateName,
+						"score":  fmt.Sprintf("%.2f", postGateResult.WeightedScore),
+						"action": "manual_review",
+					}))
+					break
+				}
+
+				// Halt (default/explicit): DLQ + stop.
+				if haltTask {
+					errMsg := fmt.Sprintf("post-generation quality gate failed: score %.2f < threshold", postGateResult.WeightedScore)
+					if postGateResult.Error != nil {
+						errMsg = postGateResult.Error.Error()
+					}
+					item := dlq.New(r.ids.NewID("dlq"), task.ID, task.CurrentState,
+						fmt.Errorf(errMsg))
+					_ = r.checkpoints.EnqueueDLQ(ctx, item)
+					task.Status = TaskStatusFailed
+					task.UpdatedAt = r.clock.Now()
+					_ = r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken)
+					_ = r.events.AppendEvent(ctx, events.New(task.ID, events.TaskFailed, map[string]string{
+						"state":       task.CurrentState,
+						"gate_result": errMsg,
+					}))
+					break
+				}
+			}
+
+			qualityGateResults = append(qualityGateResults, postGateResult)
 		}
 
 		if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {

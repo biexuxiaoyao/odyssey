@@ -10,6 +10,30 @@ import (
 
 func (r *IntegratedRuntime) initQualityGates() {
 	r.quality = quality.NewMemoryQualityRuntime()
+
+	// Apply user-configured thresholds (non-zero overrides built-in defaults)
+	if r.config.PreGateMinScore > 0 || r.config.PreGateMinPassRate > 0 {
+		if gate, ok := r.quality.GetGate(r.config.PreTransitionGate); ok {
+			if r.config.PreGateMinScore > 0 {
+				gate.Thresholds.MinScore = r.config.PreGateMinScore
+			}
+			if r.config.PreGateMinPassRate > 0 {
+				gate.Thresholds.MinPassRate = r.config.PreGateMinPassRate
+			}
+			_ = r.quality.UpsertGate(gate)
+		}
+	}
+	if r.config.PostGateMinScore > 0 || r.config.PostGateMinPassRate > 0 {
+		if gate, ok := r.quality.GetGate(r.config.PostTransitionGate); ok {
+			if r.config.PostGateMinScore > 0 {
+				gate.Thresholds.MinScore = r.config.PostGateMinScore
+			}
+			if r.config.PostGateMinPassRate > 0 {
+				gate.Thresholds.MinPassRate = r.config.PostGateMinPassRate
+			}
+			_ = r.quality.UpsertGate(gate)
+		}
+	}
 }
 
 // RegisterValidator registers a quality validator

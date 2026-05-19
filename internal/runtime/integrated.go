@@ -71,6 +71,12 @@ type Config struct {
 	PreTransitionGate  string
 	PostTransitionGate string
 
+	// Quality gate thresholds (0 = use built-in defaults)
+	PreGateMinScore    float64
+	PreGateMinPassRate float64
+	PostGateMinScore    float64
+	PostGateMinPassRate float64
+
 	// Metrics flush interval
 	MetricsFlushInterval time.Duration
 

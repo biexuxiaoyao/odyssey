@@ -82,6 +82,10 @@ func (r *IntegratedRuntime) GetLatestKnowledgeVersion(ctx context.Context, taskI
 	return &version, nil
 }
 
+func (r *IntegratedRuntime) GetKnowledgeManager() *knowledge.Manager {
+	return r.knowledge
+}
+
 func (r *IntegratedRuntime) ApplyKnowledgeWrites(ctx context.Context, taskID string, writes []knowledge.Write) (*knowledge.Version, error) {
 	if !r.config.EnableKnowledge || len(writes) == 0 {
 		return nil, nil

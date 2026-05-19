@@ -10,6 +10,7 @@ const (
 	TaskCanceled      Type = "task.canceled"
 	TaskCompleted     Type = "task.completed"
 	TaskFailed        Type = "task.failed"
+	TaskPaused        Type = "task.paused"
 	TaskRestored      Type = "task.restored"
 	TaskResumed       Type = "task.resumed"
 	TaskRetried       Type = "task.retried"

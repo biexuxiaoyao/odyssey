@@ -325,6 +325,11 @@ func (r *MemoryQualityRuntime) registerPredefinedGates() {
 			MinPassRate:            0.9,
 			CriticalFailureAllowed: false,
 		},
+		FailureActions: []FailureAction{
+			{OnSeverity: SeverityError, Action: ActionRetry, MaxRetries: 2, RetryDelay: 5 * time.Second},
+			{OnSeverity: SeverityCritical, Action: ActionHalt},
+			{OnSeverity: SeverityWarn, Action: ActionManualReview},
+		},
 		Timeout: 30 * time.Second,
 	}
 
