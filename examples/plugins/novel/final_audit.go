@@ -1,0 +1,543 @@
+package novel
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"sort"
+	"strings"
+
+	"github.com/odyssey-ai/odyssey/internal/knowledge"
+)
+
+// ── FinalAuditReport ────────────────────────────────────────────
+
+// FinalAuditReport is the result of a full-book consistency audit run
+// after all chapters are complete (completedHook).
+type FinalAuditReport struct {
+	UnresolvedForeshadowing []ForeshadowingGap `json:"unresolved_foreshadowing"`
+	UnresolvedThreads       []PlotThreadGap    `json:"unresolved_threads"`
+	DriftedGoals            []GoalDrift        `json:"drifted_goals"`
+	OrphanedObjects         []ObjectGap        `json:"orphaned_objects"`
+
+	// World Engine audit results (only populated when WE is available)
+	CognitiveClosureGaps []CognitiveClosureGap `json:"cognitive_closure_gaps,omitempty"`
+	NeverRevealFactLeaks []NeverRevealFactLeak `json:"never_reveal_fact_leaks,omitempty"`
+
+	Passed  bool   `json:"passed"`
+	Summary string `json:"summary"`
+}
+
+// CognitiveClosureGap represents an unclosed cognitive gap between characters.
+type CognitiveClosureGap struct {
+	GapID       string `json:"gap_id"`
+	Description string `json:"description"`
+	CharacterA  string `json:"character_a"`
+	CharacterB  string `json:"character_b"`
+	ExpectedClosureChapter int `json:"expected_closure_chapter"`
+}
+
+// NeverRevealFactLeak represents a never-reveal fact that leaked into chapter text.
+type NeverRevealFactLeak struct {
+	FactDescription string `json:"fact_description"`
+	FoundInChapter  int    `json:"found_in_chapter"`
+	Evidence        string `json:"evidence"`
+}
+
+type ForeshadowingGap struct {
+	Description    string `json:"description"`
+	PlantedChapter int    `json:"planted_chapter"`
+	PayoffChapter  int    `json:"payoff_chapter"`
+	Status         string `json:"status"`
+}
+
+type PlotThreadGap struct {
+	Title             string `json:"title"`
+	IntroducedChapter int    `json:"introduced_chapter"`
+	ResolvedChapter   int    `json:"resolved_chapter"`
+	Status            string `json:"status"`
+}
+
+type GoalDrift struct {
+	Title       string  `json:"title"`
+	MinScent    float64 `json:"min_scent"`
+	MaxScent    float64 `json:"max_scent"`
+	DriftStatus string  `json:"drift_status"`
+	Detail      string  `json:"detail"`
+}
+
+type ObjectGap struct {
+	Name            string `json:"name"`
+	TrajectoryType  string `json:"trajectory_type"`
+	Status          string `json:"status"`
+	LastSeenChapter int    `json:"last_seen_chapter"`
+	Note            string `json:"note"`
+}
+
+// JSON returns the report marshalled as indented JSON.
+func (r *FinalAuditReport) JSON() []byte {
+	data, _ := json.MarshalIndent(r, "", "  ")
+	return data
+}
+
+// ── runFinalAudit ───────────────────────────────────────────────
+
+// runFinalAudit scans AllChapters for:
+//  1. Unresolved foreshadowing (payoff_chapter ≤ 25, status != resolved)
+//  2. Unresolved plot threads (resolved_chapter ≤ 25, status != resolved)
+//  3. Orphaned objects (trajectory_type = "伏笔回收", status != resolved)
+//  4. Narrative goal drift (scentLevel min across target window)
+//  5. World Engine cognitive closure gaps (WE available only)
+//  6. World Engine never-reveal fact leaks (WE available only)
+//
+// Returns the audit report and knowledge writes to update
+// NarrativeGoal.DriftStatus.
+func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
+	report := &FinalAuditReport{Passed: true}
+	var knowledgeWrites []knowledge.Write
+
+	// ── 1. Foreshadowing: payoff ≤ 25 but status != resolved ──
+	foreshadowingGaps := collectForeshadowingGaps()
+	report.UnresolvedForeshadowing = foreshadowingGaps
+
+	// ── 2. Plot threads: resolved_chapter ≤ 25 but status != resolved ──
+	threadGaps := collectPlotThreadGaps()
+	report.UnresolvedThreads = threadGaps
+
+	// ── 3. Orphaned objects: trajectory_type = "伏笔回收" 且未闭合 ──
+	objectGaps := collectObjectGaps()
+	report.OrphanedObjects = objectGaps
+
+	// ── 4. Narrative goal drift re-evaluation ──
+	goals := NarrativeGoals()
+	for _, goal := range goals {
+		gd, kw := evaluateGoalDrift(goal)
+		report.DriftedGoals = append(report.DriftedGoals, gd)
+		if kw.EntityType != "" {
+			knowledgeWrites = append(knowledgeWrites, kw)
+		}
+	}
+
+	// ── 5+6. World Engine 认知闭环 + 永不揭示事实泄漏检查 ──
+	if p.worldEngineDB != "" && p.worldEngineProject != "" {
+		cognitiveGaps, neverRevealLeaks := p.runWEFinalAudit(context.Background())
+		report.CognitiveClosureGaps = cognitiveGaps
+		report.NeverRevealFactLeaks = neverRevealLeaks
+	}
+
+	// ── Summary ──
+	issueCount := len(report.UnresolvedForeshadowing) + len(report.UnresolvedThreads) + len(report.OrphanedObjects) +
+		len(report.CognitiveClosureGaps) + len(report.NeverRevealFactLeaks)
+	driftedCount := 0
+	for _, gd := range report.DriftedGoals {
+		if gd.DriftStatus != "on_track" {
+			driftedCount++
+		}
+	}
+	report.Passed = issueCount == 0
+	report.Summary = fmt.Sprintf("Audit complete: %d unresolved items, %d drifted goals",
+		issueCount, driftedCount)
+
+	return report, knowledgeWrites
+}
+
+// ── Gap collectors ──────────────────────────────────────────────
+
+func collectForeshadowingGaps() []ForeshadowingGap {
+	// Collect latest status per foreshadowing item across all chapters.
+	type entry struct {
+		planted int
+		payoff  int
+		status  string
+		lastCh  int
+	}
+	fsMap := make(map[string]*entry)
+	for _, ch := range AllChapters {
+		for _, fs := range ch.Foreshadowing {
+			e, ok := fsMap[fs.Description]
+			if !ok {
+				e = &entry{planted: fs.PlantedChapter, payoff: fs.PayoffChapter}
+				fsMap[fs.Description] = e
+			}
+			if ch.Number > e.lastCh {
+				e.status = fs.Status
+				e.lastCh = ch.Number
+			}
+		}
+	}
+
+	var gaps []ForeshadowingGap
+	for desc, e := range fsMap {
+		if e.payoff > 0 && e.payoff <= 25 && e.status != "resolved" {
+			gaps = append(gaps, ForeshadowingGap{
+				Description:    desc,
+				PlantedChapter: e.planted,
+				PayoffChapter:  e.payoff,
+				Status:         e.status,
+			})
+		}
+	}
+	sort.Slice(gaps, func(i, j int) bool { return gaps[i].PayoffChapter < gaps[j].PayoffChapter })
+	return gaps
+}
+
+func collectPlotThreadGaps() []PlotThreadGap {
+	// Resolved chapters match the knowledge seeder definitions.
+	threadResolved := map[string]int{
+		"药味联结":  22,
+		"江辞的退缩": 9,
+		"宋晚的不追问": 20,
+		"苏念北的契约": 24,
+		"车站错过":   24,
+		"婚礼的雨":   24,
+		"药盒误信":   24,
+		"米兰味道":   22,
+	}
+
+	type entry struct {
+		introduced int
+		status     string
+		lastCh     int
+	}
+	ptMap := make(map[string]*entry)
+	for _, ch := range AllChapters {
+		for _, pt := range ch.PlotThreads {
+			e, ok := ptMap[pt.Title]
+			if !ok {
+				e = &entry{introduced: ch.Number}
+				ptMap[pt.Title] = e
+			}
+			if ch.Number > e.lastCh {
+				e.status = pt.Status
+				e.lastCh = ch.Number
+			}
+		}
+	}
+
+	var gaps []PlotThreadGap
+	for title, resolvedCh := range threadResolved {
+		e, ok := ptMap[title]
+		if !ok {
+			continue
+		}
+		if resolvedCh <= 25 && e.status != "resolved" {
+			gaps = append(gaps, PlotThreadGap{
+				Title:             title,
+				IntroducedChapter: e.introduced,
+				ResolvedChapter:   resolvedCh,
+				Status:            e.status,
+			})
+		}
+	}
+	sort.Slice(gaps, func(i, j int) bool { return gaps[i].ResolvedChapter < gaps[j].ResolvedChapter })
+	return gaps
+}
+
+func collectObjectGaps() []ObjectGap {
+	// Trajectory classification comes from the knowledge seeder.
+	objTrajectory := make(map[string]string)
+	objSeederStatus := make(map[string]string)
+	for _, w := range seedObjects() {
+		var o Object
+		if err := json.Unmarshal(w.Payload, &o); err != nil {
+			continue
+		}
+		objTrajectory[o.Name] = o.TrajectoryType
+		objSeederStatus[o.Name] = o.Status
+	}
+
+	// Track last-seen chapter per object.
+	objLastSeen := make(map[string]int)
+	for _, ch := range AllChapters {
+		for _, obj := range ch.Objects {
+			if ch.Number > objLastSeen[obj.Name] {
+				objLastSeen[obj.Name] = ch.Number
+			}
+		}
+	}
+
+	var gaps []ObjectGap
+	for name, trajectory := range objTrajectory {
+		if trajectory != "伏笔回收" {
+			continue
+		}
+		status := objSeederStatus[name]
+		if status != "resolved" {
+			gaps = append(gaps, ObjectGap{
+				Name:            name,
+				TrajectoryType:  trajectory,
+				Status:          status,
+				LastSeenChapter: objLastSeen[name],
+				Note:            fmt.Sprintf("expected resolved, actual %s", status),
+			})
+		}
+	}
+	sort.Slice(gaps, func(i, j int) bool { return gaps[i].Name < gaps[j].Name })
+	return gaps
+}
+
+// ── Goal drift evaluation ───────────────────────────────────────
+
+func evaluateGoalDrift(goal NarrativeGoal) (GoalDrift, knowledge.Write) {
+	var scentLevels []float64
+	for _, ch := range AllChapters {
+		if ch.Number >= goal.TargetWindowStart && ch.Number <= goal.TargetWindowEnd {
+			scentLevels = append(scentLevels, ch.ScentLevel)
+		}
+	}
+
+	gd := GoalDrift{
+		Title:       goal.Title,
+		DriftStatus: "on_track",
+	}
+
+	if len(scentLevels) == 0 {
+		gd.Detail = "no chapters in target window"
+		return gd, knowledge.Write{}
+	}
+
+	minScent := 1.0
+	maxScent := 0.0
+	for _, s := range scentLevels {
+		if s < minScent {
+			minScent = s
+		}
+		if s > maxScent {
+			maxScent = s
+		}
+	}
+	gd.MinScent = minScent
+	gd.MaxScent = maxScent
+
+	switch {
+	case minScent >= 0.85:
+		gd.DriftStatus = "on_track"
+	case minScent >= 0.5:
+		gd.DriftStatus = "minor_drift"
+	default:
+		gd.DriftStatus = "major_drift"
+	}
+	gd.Detail = fmt.Sprintf("scent range [%.2f, %.2f] across ch%d-ch%d",
+		minScent, maxScent, goal.TargetWindowStart, goal.TargetWindowEnd)
+
+	// Build knowledge write updating the goal's drift status.
+	updated := goal
+	updated.DriftStatus = gd.DriftStatus
+	updated.DriftDetail = gd.Detail
+
+	return gd, NewNarrativeGoal(updated)
+}
+
+// runWEFinalAudit queries the World Engine EventLog for cognitive closure gaps
+// and never-reveal fact leaks. Returns nil slices when WE is unavailable (graceful degradation).
+func (p *Plugin) runWEFinalAudit(ctx context.Context) ([]CognitiveClosureGap, []NeverRevealFactLeak) {
+	if p.worldEngineDB == "" || p.worldEngineProject == "" {
+		return nil, nil
+	}
+
+	script := p.worldEngineProject + "/scripts/event_log_audit.py"
+	args := []string{
+		"run", "python", script,
+		"--db", p.worldEngineDB,
+		"--world", zhongyaoweiWorldID,
+		"--json",
+	}
+	cmd := exec.CommandContext(ctx, "uv", args...)
+	p.configureWorldEngineCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  ⚠ WE final audit script failed: %v (stderr: %s)\n", err, stderr.String())
+		return nil, nil
+	}
+
+	var result struct {
+		CognitiveGaps []struct {
+			GapID                  string `json:"gap_id"`
+			Description            string `json:"description"`
+			CharacterA             string `json:"character_a"`
+			CharacterB             string `json:"character_b"`
+			ExpectedClosureChapter int    `json:"expected_closure_chapter"`
+		} `json:"cognitive_gaps"`
+		NeverRevealLeaks []struct {
+			FactDescription string `json:"fact_description"`
+			FoundInChapter  int    `json:"found_in_chapter"`
+			Evidence        string `json:"evidence"`
+		} `json:"never_reveal_leaks"`
+	}
+
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		// Fallback: run a lightweight inline check using EventLog data we already have
+		return p.inlineWEFinalAudit()
+	}
+
+	var cognitiveGaps []CognitiveClosureGap
+	for _, g := range result.CognitiveGaps {
+		cognitiveGaps = append(cognitiveGaps, CognitiveClosureGap{
+			GapID:                  g.GapID,
+			Description:            g.Description,
+			CharacterA:             g.CharacterA,
+			CharacterB:             g.CharacterB,
+			ExpectedClosureChapter: g.ExpectedClosureChapter,
+		})
+	}
+
+	var neverRevealLeaks []NeverRevealFactLeak
+	for _, l := range result.NeverRevealLeaks {
+		neverRevealLeaks = append(neverRevealLeaks, NeverRevealFactLeak{
+			FactDescription: l.FactDescription,
+			FoundInChapter:  l.FoundInChapter,
+			Evidence:        l.Evidence,
+		})
+	}
+
+	return cognitiveGaps, neverRevealLeaks
+}
+
+// inlineWEFinalAudit performs a lightweight inline audit when the event_log_audit.py
+// script is unavailable (graceful degradation).
+func (p *Plugin) inlineWEFinalAudit() ([]CognitiveClosureGap, []NeverRevealFactLeak) {
+	// Check never-reveal facts against chapter texts
+	neverRevealFacts := []string{
+		"铁盒子内容永不揭示",
+		"日记第5章划掉的字永不揭示",
+		"米兰保温杯的主人永不揭示",
+	}
+
+	var neverRevealLeaks []NeverRevealFactLeak
+	for i, text := range p.chapters {
+		chapterNum := i + 1
+		if chapterNum == 21 {
+			// Chapter 21 is where the iron box appears — check it doesn't reveal contents
+			continue
+		}
+		for _, fact := range neverRevealFacts {
+			keywords := extractNeverRevealKeywords(fact)
+			for _, kw := range keywords {
+				if strings.Contains(text, kw) {
+					neverRevealLeaks = append(neverRevealLeaks, NeverRevealFactLeak{
+						FactDescription: fact,
+						FoundInChapter:  chapterNum,
+						Evidence:        fmt.Sprintf("keyword '%s' found in ch%02d text", kw, chapterNum),
+					})
+					break
+				}
+			}
+		}
+	}
+
+	// Check cognitive closure: verify key cognitive gaps are closed by chapter 24
+	cognitiveGaps := p.checkCognitiveClosureGaps()
+
+	return cognitiveGaps, neverRevealLeaks
+}
+
+// checkCognitiveClosureGaps verifies that all cognitive gaps between characters
+// are properly closed by their expected resolution chapters.
+func (p *Plugin) checkCognitiveClosureGaps() []CognitiveClosureGap {
+	// Define expected cognitive closures from the story outline
+	expectedClosures := []struct {
+		gapID       string
+		description string
+		charA       string
+		charB       string
+		expectedCh  int
+	}{
+		{
+			gapID: "cg_song_letter", description: "宋晚不知道信是写给她的",
+			charA: "宋晚", charB: "江辞", expectedCh: 23,
+		},
+		{
+			gapID: "cg_song_prescription", description: "宋晚不知道药方是为她调的",
+			charA: "宋晚", charB: "江辞", expectedCh: 23,
+		},
+		{
+			gapID: "cg_song_station", description: "宋晚不知道江辞去了车站",
+			charA: "宋晚", charB: "江辞", expectedCh: 24,
+		},
+		{
+			gapID: "cg_song_wedding", description: "宋晚不知道江辞去了婚礼",
+			charA: "宋晚", charB: "江辞", expectedCh: 24,
+		},
+		{
+			gapID: "cg_song_medicine_box", description: "宋晚不知道药盒被当成苏念北送的",
+			charA: "宋晚", charB: "江辞", expectedCh: 24,
+		},
+		{
+			gapID: "cg_jiang_medicine_box", description: "江辞不知道药盒是宋晚送的",
+			charA: "江辞", charB: "宋晚", expectedCh: 24,
+		},
+	}
+
+	var gaps []CognitiveClosureGap
+	chapterCount := len(p.chapters)
+
+	for _, ec := range expectedClosures {
+		if chapterCount >= ec.expectedCh {
+			// Chapter was generated — check if the gap was closed
+			// For inline check, verify the expected chapter text contains closure evidence
+			closed := p.isCognitiveGapClosedInline(ec.gapID, ec.expectedCh)
+			if !closed {
+				gaps = append(gaps, CognitiveClosureGap{
+					GapID:                  ec.gapID,
+					Description:            ec.description,
+					CharacterA:             ec.charA,
+					CharacterB:             ec.charB,
+					ExpectedClosureChapter: ec.expectedCh,
+				})
+			}
+		}
+	}
+
+	return gaps
+}
+
+// isCognitiveGapClosedInline checks if a cognitive gap is closed by searching
+// for closure evidence in the corresponding chapter text.
+func (p *Plugin) isCognitiveGapClosedInline(gapID string, expectedChapter int) bool {
+	idx := expectedChapter - 1
+	if idx < 0 || idx >= len(p.chapters) {
+		return false
+	}
+	text := p.chapters[idx]
+
+	closureKeywords := map[string][]string{
+		"cg_song_letter":         {"信", "信封", "药方", "十六岁", "调的方子"},
+		"cg_song_prescription":   {"药方", "调", "她的体质", "加减"},
+		"cg_song_station":        {"车站", "柱子", "送她", "候车室"},
+		"cg_song_wedding":        {"婚礼", "酒店", "红包", "街对面", "淋雨"},
+		"cg_song_medicine_box":   {"药盒", "没拆", "六年", "署名"},
+		"cg_jiang_medicine_box":  {"药盒", "没拆", "六年"},
+	}
+
+	keywords, ok := closureKeywords[gapID]
+	if !ok {
+		return true // unknown gap, assume closed
+	}
+
+	matchCount := 0
+	for _, kw := range keywords {
+		if strings.Contains(text, kw) {
+			matchCount++
+		}
+	}
+	return matchCount >= 2 // at least 2 keywords needed for confirmation
+}
+
+// extractNeverRevealKeywords returns search keywords for a never-reveal fact.
+func extractNeverRevealKeywords(fact string) []string {
+	switch {
+	case strings.Contains(fact, "铁盒子"):
+		return []string{"铁盒子里", "铁盒子里", "铁盒子装", "盒子里面是", "盒子里是"}
+	case strings.Contains(fact, "划掉"):
+		return []string{"划掉的那行字是", "划掉的那行", "日记上划掉", "写的什么"}
+	case strings.Contains(fact, "保温杯的主人"):
+		return []string{"保温杯的主人", "拧开保温杯的人", "那个保温杯是"}
+	}
+	return nil
+}

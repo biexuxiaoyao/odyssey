@@ -39,22 +39,43 @@ type NovelRuntime interface {
 	CreateKnowledgeSnapshot(ctx context.Context, taskID string, writes []knowledge.Write) (*knowledge.Version, error)
 	GetKnowledgeSnapshot(ctx context.Context, versionID string) (*knowledge.Snapshot, error)
 	GetLatestKnowledgeVersion(ctx context.Context, taskID string) (*knowledge.Version, error)
+	GetKnowledgeManager() *knowledge.Manager
 }
 
 // Config controls the novel plugin behavior.
 type Config struct {
 	BatchCount    int
 	WordsPerBatch int
+	ChapterCount  int // number of chapters; when set, FSM uses ch01..chNN states
 	Enhanced      bool
 	LLM           LLM
+	Chapters      []ChapterDef // chapter definitions for knowledge-aware generation
+
+	// World Engine integration (optional)
+	// When set, cognitive context is injected pre-generation and
+	// underwater events are committed post-generation.
+	WorldEngineDB      string // path to SQLite DB (empty = disabled)
+	WorldEngineProject string // path to world-engine project root (for uv run python ...)
+
+	// Quality gate thresholds (0 = use Odyssey built-in defaults)
+	PreGateMinScore     float64
+	PreGateMinPassRate  float64
+	PostGateMinScore    float64
+	PostGateMinPassRate float64
 }
 
 // Plugin is the Odyssey novel writer plugin.
 type Plugin struct {
 	batchCount    int
 	wordsPerBatch int
+	chapterCount  int
 	enhanced      bool
 	llm           LLM
+	chaptersDef   []ChapterDef
+
+	// World Engine integration state
+	worldEngineDB      string
+	worldEngineProject string
 
 	// Legacy state
 	chapters  []string
@@ -67,6 +88,17 @@ type Plugin struct {
 	knowledgeVer  string
 	artifactStore artifact.Store
 	rt            NovelRuntime
+
+	// Pipeline gap fixes
+	chapterSummaries     []string // summaries of previous chapters (up to last 3)
+	underwaterEventDescs []string // recent underwater event descriptions
+
+	// Chapter render package (assembled in EnterHook, consumed in Execute)
+	renderPackage *ChapterRenderPackage
+
+	// Retry tracking for quality gate failures
+	retryCount int
+	maxRetries int
 }
 
 func NewPlugin() *Plugin {
@@ -91,10 +123,14 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		llm = NewMockLLM()
 	}
 	p := &Plugin{
-		batchCount:    cfg.BatchCount,
-		wordsPerBatch: cfg.WordsPerBatch,
-		enhanced:      cfg.Enhanced,
-		llm:           llm,
+		batchCount:         cfg.BatchCount,
+		wordsPerBatch:      cfg.WordsPerBatch,
+		chapterCount:       cfg.ChapterCount,
+		enhanced:           cfg.Enhanced,
+		llm:                llm,
+		chaptersDef:        cfg.Chapters,
+		worldEngineDB:      cfg.WorldEngineDB,
+		worldEngineProject: cfg.WorldEngineProject,
 	}
 	plugins.Register(p)
 	return p
@@ -103,48 +139,64 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 func (p *Plugin) Manifest() plugins.Manifest {
 	desc := fmt.Sprintf("Simulates writing a %d-word novel in %d batches", p.wordsPerBatch*p.batchCount, p.batchCount)
 	if p.enhanced {
-		desc = fmt.Sprintf("Writes a %d-chapter novel with knowledge layer, quality gates, and AI generation", p.batchCount)
+		if p.chapterCount > 0 {
+			desc = fmt.Sprintf("Writes a %d-chapter novel「病怏怏的中药味」with knowledge layer, quality gates, and AI generation", p.chapterCount)
+		} else {
+			desc = fmt.Sprintf("Writes a %d-chapter novel with knowledge layer, quality gates, and AI generation", p.batchCount)
+		}
 	}
 	return plugins.Manifest{
 		ID:          PluginID,
 		Name:        "Novel Writer",
-		Version:     "0.2.0",
+		Version:     "0.3.0",
 		Description: desc,
 	}
 }
 
 func (p *Plugin) Definition() fsm.Definition {
+	count := p.batchCount
+	useChapterNames := p.chapterCount > 0
+	if useChapterNames {
+		count = p.chapterCount
+	}
+
 	states := []string{"outline"}
-	for i := 1; i <= p.batchCount; i++ {
-		states = append(states, fmt.Sprintf("batch_%04d", i))
+	for i := 1; i <= count; i++ {
+		if useChapterNames {
+			states = append(states, fmt.Sprintf("ch%02d", i))
+		} else {
+			states = append(states, fmt.Sprintf("batch_%04d", i))
+		}
 	}
 	states = append(states, "completed")
 
+	firstState := stateName(1, useChapterNames)
 	var transitions []fsm.Transition
 	transitions = append(transitions, fsm.Transition{
-		From:    "outline",
-		To:      fmt.Sprintf("batch_%04d", 1),
-		Trigger: "start_writing",
+		From: "outline", To: firstState, Trigger: "start_writing",
 	})
-	for i := 1; i < p.batchCount; i++ {
+	for i := 1; i < count; i++ {
 		transitions = append(transitions, fsm.Transition{
-			From:    fmt.Sprintf("batch_%04d", i),
-			To:      fmt.Sprintf("batch_%04d", i+1),
-			Trigger: "continue_writing",
+			From: stateName(i, useChapterNames), To: stateName(i+1, useChapterNames), Trigger: "continue_writing",
 		})
 	}
 	transitions = append(transitions, fsm.Transition{
-		From:    fmt.Sprintf("batch_%04d", p.batchCount),
-		To:      "completed",
-		Trigger: "finish",
+		From: stateName(count, useChapterNames), To: "completed", Trigger: "finish",
 	})
 
 	return fsm.Definition{
 		InitialState: "outline",
 		States:       states,
 		Transitions:  transitions,
-		Version:      "0.2.0",
+		Version:      "0.3.0",
 	}
+}
+
+func stateName(n int, chapterMode bool) string {
+	if chapterMode {
+		return fmt.Sprintf("ch%02d", n)
+	}
+	return fmt.Sprintf("batch_%04d", n)
 }
 
 func (p *Plugin) Execute(ctx context.Context, ec plugins.ExecutionContext) error {
@@ -174,20 +226,61 @@ func (p *Plugin) executeLegacy(_ context.Context, ec plugins.ExecutionContext) e
 }
 
 func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContext) error {
-	prompt := p.prompt
-	if prompt == "" {
-		prompt = p.buildDefaultPrompt(ec.State)
+	n := parseChapterNum(ec.State)
+
+	// ── 获取 prompt（在 EnterHook 中已组装 ChapterRenderPackage）──
+	var prompt string
+	if p.renderPackage != nil {
+		prompt = p.renderPackage.Prompt()
+	} else {
+		// 恢复场景 fallback：renderPackage 未组装时从 chaptersDef 构建
+		summaries := p.buildSummariesString()
+		prompt = p.buildPromptForChapter(n, summaries)
 	}
 
-	text, err := p.llm.Generate(ctx, prompt)
-	if err != nil {
-		return fmt.Errorf("llm generate at %s: %w", ec.State, err)
+	// ── 注入水下世界的认知上下文 ──
+	cognitiveCtx := p.getCognitiveContext(ctx, n)
+	if cognitiveCtx != "" {
+		prompt += "\n\n=== 认知约束（角色知道/不知道的边界）===\n" + cognitiveCtx
+	}
+
+	// ── LLM 生成正文 + 品质门重试 ──
+	maxAttempts := 1 + p.maxRetries // 1 initial + retries
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+
+	var text string
+	var err error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		text, err = p.llm.Generate(ctx, prompt)
+		if err != nil {
+			return fmt.Errorf("llm generate at %s: %w", ec.State, err)
+		}
+
+		p.chapterText = text
+		p.chapterNum = n
+
+		// 自检：WE 可用时运行认知校验
+		if p.worldEngineDB != "" && p.worldEngineProject != "" && attempt < maxAttempts-1 {
+			validator := &epistemicValidator{p: p}
+			result, valErr := validator.Validate(ctx, quality.ValidationInput{})
+			if valErr == nil && result.Passed {
+				break
+			}
+			if valErr == nil && !result.Passed {
+				fmt.Printf("  🔄 ch%02d: epistemic self-check failed (attempt %d/%d), retrying: %s\n",
+					n, attempt+1, maxAttempts, result.Message)
+				continue
+			}
+		}
+		break
 	}
 
 	p.chapterText = text
 	p.chapters = append(p.chapters, text)
 	p.wordCount += len(wordSplit(text))
-	p.chapterNum = batchIndex(ec.State)
+	p.chapterNum = n
 
 	if ec.Input["fail_at"] == ec.State {
 		return fmt.Errorf("novel plugin failed at state %s (word count: %d)", ec.State, p.wordCount)
@@ -195,17 +288,149 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	return nil
 }
 
-func (p *Plugin) buildDefaultPrompt(state string) string {
-	n := batchIndex(state)
-	return fmt.Sprintf("You are writing Chapter %d of a novel.\nWrite approximately %d words.\n", n, p.wordsPerBatch)
+func (p *Plugin) buildPromptForChapter(n int, summaries string) string {
+	pkg := p.buildChapterRenderPackage(n, summaries)
+	base := pkg.Prompt()
+
+	// Fix 1: KeyDetails prompt reinforcement
+	if len(p.chaptersDef) > 0 && n > 0 && n <= len(p.chaptersDef) {
+		details := p.chaptersDef[n-1].KeyDetails
+		if len(details) > 0 {
+			base += "\n\n注意：以下关键内容必须全部在正文中呈现：\n"
+			for _, d := range details {
+				base += fmt.Sprintf("- %s\n", d)
+			}
+		}
+	}
+
+	return base
 }
 
-func (p *Plugin) WordCount() int      { return p.wordCount }
-func (p *Plugin) ChapterCount() int   { return len(p.chapters) }
-func (p *Plugin) ChapterText() string { return p.chapterText }
-func (p *Plugin) IsEnhanced() bool    { return p.enhanced }
+// buildPreviousChapterContext returns the previous 1-2 chapters' body text
+// truncated to 500 Chinese characters each, formatted for prompt injection.
+func (p *Plugin) buildPreviousChapterContext(n int) string {
+	var b strings.Builder
+	b.WriteString("\n=== 前文正文（最近章节） ===\n")
+	// Take up to 2 previous chapters
+	start := n - 2
+	if start < 1 {
+		start = 1
+	}
+	for i := start; i < n; i++ {
+		idx := i - 1
+		if idx >= len(p.chapters) {
+			break
+		}
+		text := p.chapters[idx]
+		const maxChars = 500
+		runes := []rune(text)
+		if len(runes) > maxChars {
+			text = string(runes[:maxChars]) + "…"
+		}
+		b.WriteString(fmt.Sprintf("\n第%d章正文（前%d字）：\n%s\n", i, maxChars, text))
+	}
+	return b.String()
+}
+
+// reloadChaptersFromArtifacts rebuilds the plugin's internal chapter list from
+// artifact store metadata after a checkpoint recovery. It populates p.chapters
+// with placeholder entries so the plugin knows which chapters were already
+// completed, preventing double-generation and enabling context injection.
+func (p *Plugin) reloadChaptersFromArtifacts(ctx context.Context, taskID string, upToChapter int) {
+	arts, err := p.artifactStore.ListByTask(ctx, taskID)
+	if err != nil {
+		return
+	}
+	for i := 1; i <= upToChapter; i++ {
+		chPrefix := fmt.Sprintf("ch%02d", i)
+		found := false
+		for _, art := range arts {
+			if strings.Contains(art.Path, chPrefix) {
+				words := 0
+				if w, ok := art.Metadata["words"]; ok {
+					switch v := w.(type) {
+					case float64:
+						words = int(v)
+					case int:
+						words = v
+					}
+				}
+				placeholder := fmt.Sprintf("[第%d章已生成，%d字 — 从checkpoint恢复]\n", i, words)
+				p.chapters = append(p.chapters, placeholder)
+				p.wordCount += words
+				found = true
+				break
+			}
+		}
+		if !found {
+			break
+		}
+	}
+}
+
+// buildSummariesString returns formatted summaries of the last 3 chapters,
+// one per line in the format "第N章（POV视角）：摘要内容".
+func (p *Plugin) buildSummariesString() string {
+	if len(p.chapterSummaries) == 0 {
+		return ""
+	}
+	start := len(p.chapterSummaries) - 3
+	if start < 0 {
+		start = 0
+	}
+	return strings.Join(p.chapterSummaries[start:], "\n")
+}
+
+// generateChapterSummary produces a 150-200 character summary of chapter text.
+// For MockLLM, it extracts the first ~180 Chinese characters;
+// for real LLM backends, it calls the LLM with a summarization prompt.
+func (p *Plugin) generateChapterSummary(chapterNum int, text string) string {
+	pov := ""
+	if chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+		pov = p.chaptersDef[chapterNum-1].POV
+	}
+
+	var summaryText string
+	if _, isMock := p.llm.(*MockLLM); isMock {
+		// For MockLLM, extract first ~180 Chinese characters
+		runes := []rune(text)
+		if len(runes) > 180 {
+			runes = runes[:180]
+		}
+		summaryText = string(runes)
+	} else {
+		// For real LLM backends, generate summary via LLM
+		summaryPrompt := fmt.Sprintf("请用150-200字概括以下章节内容：\n\n%s", text)
+		summary, err := p.llm.Generate(context.Background(), summaryPrompt)
+		if err != nil {
+			runes := []rune(text)
+			if len(runes) > 180 {
+				runes = runes[:180]
+			}
+			summaryText = string(runes)
+		} else {
+			summaryText = summary
+		}
+	}
+
+	return fmt.Sprintf("第%d章（%s视角）：%s", chapterNum, pov, summaryText)
+}
+
+// SetChapters sets the chapter definitions for knowledge-aware generation.
+func (p *Plugin) SetChapters(chapters []ChapterDef) {
+	p.chaptersDef = chapters
+	p.chapterCount = len(chapters)
+}
+
+func (p *Plugin) WordCount() int         { return p.wordCount }
+func (p *Plugin) ChapterCount() int      { return len(p.chapters) }
+func (p *Plugin) ChapterText() string    { return p.chapterText }
+func (p *Plugin) IsEnhanced() bool       { return p.enhanced }
+func (p *Plugin) ChapterTexts() []string { return p.chapters }
 
 // WireUp registers novel-specific hooks and validators with the IntegratedRuntime.
+// When enhanced mode is active and chapter definitions are provided, it also seeds
+// initial knowledge.
 func (p *Plugin) WireUp(rt NovelRuntime) error {
 	if !p.enhanced {
 		return nil
@@ -213,6 +438,16 @@ func (p *Plugin) WireUp(rt NovelRuntime) error {
 
 	p.rt = rt
 	p.artifactStore = rt.GetArtifactStore()
+
+	// Seed initial knowledge if chapters are defined
+	if len(p.chaptersDef) > 0 {
+		mgr := rt.GetKnowledgeManager()
+		if mgr != nil {
+			// Use a background context since WireUp is called at setup time.
+			// The task ID will be provided when the first hook fires.
+			_ = mgr // seeding deferred to first enter hook
+		}
+	}
 
 	states := p.Definition().States
 	for _, state := range states {
@@ -227,13 +462,19 @@ func (p *Plugin) WireUp(rt NovelRuntime) error {
 		}
 	}
 
-	// Register enter hook for "completed" to process final chapter
 	if err := rt.RegisterEnterHook("completed", p.completedHook()); err != nil {
 		return fmt.Errorf("register completed hook: %w", err)
 	}
 
 	if err := rt.RegisterValidator(&chapterValidator{p: p}); err != nil {
 		return fmt.Errorf("register chapter_output validator: %w", err)
+	}
+
+	// Register World Engine causal chain validator
+	if p.worldEngineDB != "" {
+		if err := rt.RegisterValidator(&epistemicValidator{p: p}); err != nil {
+			return fmt.Errorf("register epistemic validator: %w", err)
+		}
 	}
 
 	return nil
@@ -256,7 +497,7 @@ func (v *chapterValidator) Validate(_ context.Context, input quality.ValidationI
 
 	words := wordSplit(text)
 	wordCount := len(words)
-	minWords := v.p.wordsPerBatch / 10 // relaxed: 10% of target
+	minWords := v.p.wordsPerBatch / 10
 
 	if wordCount < minWords {
 		return quality.ValidationOutput{
@@ -266,11 +507,87 @@ func (v *chapterValidator) Validate(_ context.Context, input quality.ValidationI
 		}, nil
 	}
 
+	// Fix 1: KeyDetails coverage check
+	n := v.p.chapterNum
+	if len(v.p.chaptersDef) > 0 && n > 0 && n <= len(v.p.chaptersDef) {
+		details := v.p.chaptersDef[n-1].KeyDetails
+		if len(details) > 0 {
+			coverage := keyDetailCoverage(text, details)
+			if coverage < 0.6 {
+				return quality.ValidationOutput{
+					Passed: false, Score: 40, Weight: 1.0,
+					Message:  fmt.Sprintf("KeyDetails coverage %.0f%% below 60%% threshold: %d/%d details found", coverage*100, countCoveredDetails(text, details), len(details)),
+					Severity: quality.Error,
+				}, nil
+			}
+		}
+	}
+
 	return quality.ValidationOutput{
 		Passed: true, Score: 85, Weight: 1.0,
 		Message:  fmt.Sprintf("chapter valid: %d words", wordCount),
 		Severity: quality.Info,
 	}, nil
+}
+
+// keyDetailCoverage returns the fraction of KeyDetails whose entity words appear in text.
+func keyDetailCoverage(text string, details []string) float64 {
+	if len(details) == 0 {
+		return 1.0
+	}
+	covered := countCoveredDetails(text, details)
+	return float64(covered) / float64(len(details))
+}
+
+func countCoveredDetails(text string, details []string) int {
+	covered := 0
+	for _, detail := range details {
+		if keyDetailPresent(text, detail) {
+			covered++
+		}
+	}
+	return covered
+}
+
+func keyDetailPresent(text, detail string) bool {
+	runes := []rune(detail)
+	for i := 0; i < len(runes); i++ {
+		for j := i + 2; j <= len(runes) && j-i <= 6; j++ {
+			chunk := string(runes[i:j])
+			if isContentChunk(chunk) && strings.Contains(text, chunk) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var funcWords = map[rune]bool{
+	'的': true, '了': true, '着': true, '过': true, '在': true, '是': true,
+	'和': true, '与': true, '或': true, '但': true, '而': true, '就': true,
+	'也': true, '都': true, '很': true, '还': true, '把': true, '被': true,
+	'从': true, '对': true, '向': true, '跟': true, '到': true, '让': true,
+	'叫': true, '使': true, '将': true, '以': true, '会': true, '能': true,
+	'要': true, '该': true, '不': true, '没': true, '有': true, '这': true,
+	'那': true, '哪': true, '什': true, '么': true, '吗': true, '呢': true,
+	'吧': true, '啊': true, '哦': true, '嗯': true, '哈': true, '呀': true,
+	'一': true, '二': true, '三': true, '两': true, '几': true, '每': true,
+	'来': true, '去': true, '上': true, '下': true, '里': true, '外': true,
+	'中': true, '前': true, '后': true, '左': true, '右': true, '个': true,
+	'些': true, '点': true, '种': true, '次': true, '回': true, '遍': true,
+	'它': true, '她': true, '他': true, '我': true, '你': true, '们': true,
+	'说': true, '看': true, '想': true, '做': true, '走': true, '可': true,
+}
+
+func isContentChunk(s string) bool {
+	runes := []rune(s)
+	contentCount := 0
+	for _, r := range runes {
+		if !funcWords[r] && r != '，' && r != '、' && r != '。' && r != ' ' && r != '\n' {
+			contentCount++
+		}
+	}
+	return contentCount >= 2
 }
 
 // --- Hooks ---
@@ -279,17 +596,55 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 	return fsm.Hook{
 		Name: "novel.enter_chapter",
 		Type: fsm.HookEnter,
-		Execute: func(_ context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
-			n := batchIndex(state)
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			n := parseChapterNum(state)
 			p.chapterNum = n
-			p.prompt = p.buildDefaultPrompt(state)
 			p.chapterText = ""
 
-			newCtx := mergeContext(input.PluginContext, map[string]interface{}{
-				"chapter_prompt": p.prompt,
-				"chapter_num":    n,
-			})
-			return fsm.HookOutput{Success: true, NewPluginContext: newCtx}, nil
+			// Fix 4: if recovering from checkpoint (n > 1 but chapters empty),
+			// reload completed chapters from artifact store.
+			if n > 1 && len(p.chapters) == 0 && p.artifactStore != nil {
+				p.reloadChaptersFromArtifacts(ctx, input.TaskID, n-1)
+			}
+
+			// Seed knowledge on first chapter if not yet seeded
+			if len(p.chaptersDef) > 0 && n == 1 {
+				mgr := p.rt.GetKnowledgeManager()
+				if mgr != nil {
+					ver, err := mgr.GetLatestVersion(ctx, input.TaskID)
+					if err != nil || ver.ID == "" {
+						ver, err := SeedNovelKnowledge(ctx, mgr, input.TaskID)
+						if err != nil {
+							return fsm.HookOutput{}, fmt.Errorf("seed knowledge: %w", err)
+						}
+						p.knowledgeVer = ver.ID
+					}
+				}
+			}
+
+			if p.worldEngineDB != "" || p.worldEngineProject != "" {
+				initResult, err := p.ensureWorldEngineInitialized(ctx)
+				if err != nil {
+					return fsm.HookOutput{}, fmt.Errorf("world engine initialization: %w", err)
+				}
+				if initResult != nil {
+					fmt.Printf("  ✓ world engine ready: %s (%d events)\n", initResult.WorldID, initResult.EventCount)
+				}
+			}
+
+			// ── 章前水下推演（结构节点之间的自主因果）──
+			if err := p.generatePreChapterUnderwater(ctx, n); err != nil {
+				fmt.Printf("  ⚠ pre-chapter underwater (ch%02d): %v\n", n, err)
+			}
+
+			// ── 组装 ChapterRenderPackage ──
+			summaries := p.buildSummariesString()
+			pkg := p.buildChapterRenderPackage(n, summaries)
+			p.renderPackage = &pkg
+			p.retryCount = 0
+			p.maxRetries = 2
+
+			return fsm.HookOutput{Success: true}, nil
 		},
 	}
 }
@@ -299,7 +654,7 @@ func (p *Plugin) exitChapterHook(state string) fsm.Hook {
 		Name: "novel.exit_chapter",
 		Type: fsm.HookExit,
 		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
-			return p.processChapterOutput(ctx, input, batchIndex(state))
+			return p.processChapterOutput(ctx, input, parseChapterNum(state))
 		},
 	}
 }
@@ -309,10 +664,58 @@ func (p *Plugin) completedHook() fsm.Hook {
 		Name: "novel.completed",
 		Type: fsm.HookEnter,
 		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			var knowledgeWrites []fsm.KnowledgeWrite
+
+			// Process last chapter artifact (existing behavior).
 			if p.chapterText != "" {
-				return p.processChapterOutput(ctx, input, p.batchCount)
+				lastChapter := parseChapterNum(fmt.Sprintf("ch%02d", p.chapterCount))
+				if lastChapter == 0 {
+					lastChapter = p.chapterCount
+				}
+				out, err := p.processChapterOutput(ctx, input, lastChapter)
+				if err != nil {
+					return fsm.HookOutput{}, err
+				}
+				knowledgeWrites = append(knowledgeWrites, out.KnowledgeWrites...)
 			}
-			return fsm.HookOutput{Success: true}, nil
+
+			// P0: run final audit — scan all chapters for unresolved items
+			// and update NarrativeGoal.DriftStatus.
+			report, auditWrites := p.runFinalAudit()
+
+			// Store audit report as artifact.
+			if p.artifactStore != nil {
+				reportJSON := report.JSON()
+				art := artifact.Artifact{
+					ID:        p.artifactStore.NewID(),
+					TaskID:    input.TaskID,
+					Type:      artifact.TypeDocument,
+					Name:      "final_audit_report.json",
+					Path:      "audit/final_audit_report.json",
+					SizeBytes: int64(len(reportJSON)),
+					Metadata: map[string]interface{}{
+						"passed":  report.Passed,
+						"summary": report.Summary,
+					},
+				}
+				if err := p.artifactStore.Create(ctx, art); err != nil {
+					return fsm.HookOutput{}, fmt.Errorf("store audit report: %w", err)
+				}
+			}
+
+			// Append drift-status knowledge writes.
+			for _, w := range auditWrites {
+				knowledgeWrites = append(knowledgeWrites, fsm.KnowledgeWrite{
+					EntityType: w.EntityType,
+					EntityID:   w.EntityID,
+					Payload:    w.Payload,
+				})
+			}
+
+			return fsm.HookOutput{
+				Success:         true,
+				KnowledgeWrites: knowledgeWrites,
+			}, nil
 		},
 	}
 }
@@ -327,12 +730,34 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 
 	// Store chapter as artifact
 	if p.artifactStore != nil {
+		var volDir string
+		if len(p.chaptersDef) > 0 && chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+			ch := p.chaptersDef[chapterNum-1]
+			switch ch.VolumeNum {
+			case 1:
+				volDir = "vol1"
+			case 2:
+				volDir = "vol2"
+			case 3:
+				volDir = "vol3"
+			default:
+				volDir = "chapters"
+			}
+		} else {
+			volDir = "chapters"
+		}
+
+		chapterTitle := fmt.Sprintf("chapter_%04d", chapterNum)
+		if len(p.chaptersDef) > 0 && chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+			chapterTitle = p.chaptersDef[chapterNum-1].Title
+		}
+
 		art := artifact.Artifact{
-			ID:     p.artifactStore.NewID(),
-			TaskID: input.TaskID,
-			Type:   artifact.TypeDocument,
-			Name:   fmt.Sprintf("chapter_%04d.txt", chapterNum),
-			Path:   fmt.Sprintf("chapters/%04d.txt", chapterNum),
+			ID:        p.artifactStore.NewID(),
+			TaskID:    input.TaskID,
+			Type:      artifact.TypeDocument,
+			Name:      fmt.Sprintf("ch%02d_%s.txt", chapterNum, chapterTitle),
+			Path:      fmt.Sprintf("%s/ch%02d_%s.txt", volDir, chapterNum, chapterTitle),
 			SizeBytes: int64(len(text)),
 			Metadata: map[string]interface{}{
 				"chapter": chapterNum, "words": wordCount, "state": input.FromState,
@@ -343,19 +768,53 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 		}
 	}
 
-	// Produce knowledge writes — runtime creates snapshot from these
-	writes := []fsm.KnowledgeWrite{
-		{
-			EntityType: EntityPlotThread,
-			EntityID:   fmt.Sprintf("chapter_%04d", chapterNum),
-			Payload:    []byte(fmt.Sprintf(`{"chapter":%d,"words":%d,"completed":true}`, chapterNum, wordCount)),
-		},
+	// Generate chapter summary for context injection in future chapters
+	summary := p.generateChapterSummary(chapterNum, text)
+	p.chapterSummaries = append(p.chapterSummaries, summary)
+
+	// Produce knowledge writes from chapter definition
+	var writes []fsm.KnowledgeWrite
+
+	// Use UpdateKnowledgeFromChapter if we have chapter definitions
+	if len(p.chaptersDef) > 0 && chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+		ch := p.chaptersDef[chapterNum-1]
+		kw := UpdateKnowledgeFromChapter(ch)
+		for _, w := range kw {
+			writes = append(writes, fsm.KnowledgeWrite{
+				EntityType: w.EntityType,
+				EntityID:   w.EntityID,
+				Payload:    w.Payload,
+			})
+		}
+
+		// Evaluate narrative goal drift based on chapter scentLevel
+		driftWrites := EvaluateNarrativeGoalDrift(chapterNum, ch.ScentLevel)
+		for _, w := range driftWrites {
+			writes = append(writes, fsm.KnowledgeWrite{
+				EntityType: w.EntityType,
+				EntityID:   w.EntityID,
+				Payload:    w.Payload,
+			})
+		}
 	}
+
+	// Always add chapter completion record
+	writes = append(writes, fsm.KnowledgeWrite{
+		EntityType: EntityPlotThread,
+		EntityID:   fmt.Sprintf("chapter_%04d", chapterNum),
+		Payload:    []byte(fmt.Sprintf(`{"chapter":%d,"words":%d,"completed":true}`, chapterNum, wordCount)),
+	})
 
 	newCtx := mergeContext(input.PluginContext, map[string]interface{}{
 		"last_chapter":       chapterNum,
 		"last_chapter_words": wordCount,
 	})
+
+	// 因果链回检：正文是否违反了水下世界的因果一致性
+	auditErr := p.auditCausalChain(ctx, chapterNum, text)
+	if auditErr != nil {
+		fmt.Printf("  ⚠ causal audit ch%02d: %v\n", chapterNum, auditErr)
+	}
 
 	return fsm.HookOutput{
 		Success:          true,
@@ -398,14 +857,25 @@ func generateChapter(num, words int) string {
 
 // --- Utility funcs ---
 
-func batchIndex(state string) int {
+func parseChapterNum(state string) int {
+	// Try "ch02" format first
 	var n int
+	if _, err := fmt.Sscanf(state, "ch%02d", &n); err == nil && n > 0 {
+		return n
+	}
+	// Fall back to "batch_0001" format
 	fmt.Sscanf(state, "batch_%04d", &n)
 	return n
 }
 
 func wordSplit(s string) []string {
-	return strings.Fields(s)
+	count := 0
+	for _, r := range s {
+		if r != ' ' && r != '\n' && r != '\t' {
+			count++
+		}
+	}
+	return make([]string, count)
 }
 
 func mergeContext(base map[string]interface{}, add map[string]interface{}) map[string]interface{} {
