@@ -2,6 +2,7 @@ package novel
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
 )
@@ -13,6 +14,7 @@ const (
 	EntityForeshadowing = "foreshadowing"
 	EntityNarrativeGoal = "narrative_goal"
 	EntityWorldFact     = "world_fact"
+	EntityObject        = "object"
 )
 
 // NovelSchema returns the knowledge schema for the novel domain.
@@ -77,6 +79,20 @@ func NovelSchema() knowledge.Schema {
 				},
 				References: []knowledge.Reference{},
 			},
+			{
+				Name: EntityObject,
+				Fields: []knowledge.Field{
+					{Name: "name", Type: "string", Required: true},
+					{Name: "description", Type: "string", Required: true},
+					{Name: "trajectory_type", Type: "string", Required: false},
+					{Name: "current_holder", Type: "string", Required: false},
+					{Name: "first_appeared_chapter", Type: "int", Required: true},
+					{Name: "last_seen_chapter", Type: "int", Required: false},
+					{Name: "status", Type: "string", Required: true},
+					{Name: "significance", Type: "string", Required: false},
+				},
+				References: []knowledge.Reference{},
+			},
 		},
 	}
 }
@@ -100,11 +116,11 @@ type Belief struct {
 }
 
 type PlotThread struct {
-	Title              string `json:"title"`
-	Description        string `json:"description"`
-	Status             string `json:"status"`
-	IntroducedChapter  int    `json:"introduced_chapter"`
-	ResolvedChapter    int    `json:"resolved_chapter"`
+	Title             string `json:"title"`
+	Description       string `json:"description"`
+	Status            string `json:"status"`
+	IntroducedChapter int    `json:"introduced_chapter"`
+	ResolvedChapter   int    `json:"resolved_chapter"`
 }
 
 type Foreshadowing struct {
@@ -124,10 +140,21 @@ type NarrativeGoal struct {
 }
 
 type WorldFact struct {
-	Statement        string   `json:"statement"`
-	Category         string   `json:"category"`
-	KnownBy          []string `json:"known_by"`
-	RevealedChapter  int      `json:"revealed_chapter"`
+	Statement       string   `json:"statement"`
+	Category        string   `json:"category"`
+	KnownBy         []string `json:"known_by"`
+	RevealedChapter int      `json:"revealed_chapter"`
+}
+
+type Object struct {
+	Name                 string `json:"name"`
+	Description          string `json:"description"`
+	TrajectoryType       string `json:"trajectory_type"`
+	CurrentHolder        string `json:"current_holder"`
+	FirstAppearedChapter int    `json:"first_appeared_chapter"`
+	LastSeenChapter      int    `json:"last_seen_chapter"`
+	Status               string `json:"status"`
+	Significance         string `json:"significance"`
 }
 
 // --- Knowledge helpers: marshal/unmarshal ---
@@ -177,6 +204,15 @@ func NewWorldFact(f WorldFact) knowledge.Write {
 	}
 }
 
+func NewObject(o Object) knowledge.Write {
+	payload, _ := json.Marshal(o)
+	return knowledge.Write{
+		EntityType: EntityObject,
+		EntityID:   o.Name,
+		Payload:    payload,
+	}
+}
+
 func ParseCharacter(data []byte) (Character, error) {
 	var c Character
 	err := json.Unmarshal(data, &c)
@@ -205,4 +241,44 @@ func ParseWorldFact(data []byte) (WorldFact, error) {
 	var f WorldFact
 	err := json.Unmarshal(data, &f)
 	return f, err
+}
+
+func ParseObject(data []byte) (Object, error) {
+	var o Object
+	err := json.Unmarshal(data, &o)
+	return o, err
+}
+
+// EvaluateNarrativeGoalDrift checks all narrative goals whose target window includes
+// the current chapter and returns knowledge writes to update their drift status.
+// Drift is evaluated against the chapter's scentLevel:
+//
+//	scentLevel >= 0.85 → on_track
+//	scentLevel 0.5-0.85 → minor_drift
+//	scentLevel < 0.5 → major_drift
+func EvaluateNarrativeGoalDrift(chapterNum int, scentLevel float64) []knowledge.Write {
+	goals := NarrativeGoals()
+	var writes []knowledge.Write
+	for _, g := range goals {
+		if chapterNum < g.TargetWindowStart || chapterNum > g.TargetWindowEnd {
+			continue
+		}
+		var status, detail string
+		switch {
+		case scentLevel >= 0.85:
+			status = "on_track"
+			detail = fmt.Sprintf("ch%02d scent=%.2f — within target range", chapterNum, scentLevel)
+		case scentLevel >= 0.5:
+			status = "minor_drift"
+			detail = fmt.Sprintf("ch%02d scent=%.2f — below target threshold", chapterNum, scentLevel)
+		default:
+			status = "major_drift"
+			detail = fmt.Sprintf("ch%02d scent=%.2f — significantly off target", chapterNum, scentLevel)
+		}
+		updated := g
+		updated.DriftStatus = status
+		updated.DriftDetail = detail
+		writes = append(writes, NewNarrativeGoal(updated))
+	}
+	return writes
 }

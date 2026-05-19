@@ -2,6 +2,11 @@ package novel
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -769,8 +774,8 @@ func TestNovelPlugin_EnhancedFileStorePersistence(t *testing.T) {
 
 func TestNovelPlugin_ValidatorRegistration(t *testing.T) {
 	p := NewPluginWithConfig(Config{
-		BatchCount:  5,
-		Enhanced:    true,
+		BatchCount: 5,
+		Enhanced:   true,
 	})
 
 	s := store.NewMemoryStore()
@@ -928,4 +933,275 @@ func genTestText(words int) string {
 	}
 	s += "\n\nparagraph break"
 	return s
+}
+
+// --- Fix 6: P2 测试覆盖 ---
+
+func TestNovelPlugin_Full25Chapters(t *testing.T) {
+	ctx := context.Background()
+	s := store.NewMemoryStore()
+
+	p := NewPluginWithConfig(Config{
+		BatchCount:    25,
+		WordsPerBatch: 100,
+		ChapterCount:  25,
+		Enhanced:      true,
+		Chapters:      AllChapters,
+	})
+
+	irt, err := runtime.NewIntegratedRuntime(s, &runtime.Config{
+		EnableKnowledge:   true,
+		EnableQualityGate: false, // disabled for MockLLM which has low KeyDetails coverage
+		EnableHook:        true,
+		EnableArtifacts:   true,
+		EnableAudit:       false,
+		EnableMetrics:     false,
+		EnableHealthCheck: false,
+		EnableSideEffects: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := p.WireUp(irt); err != nil {
+		t.Fatal(err)
+	}
+
+	task, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: p,
+		Input:  map[string]string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := irt.IntegratedRunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if result.Task.Status != runtime.TaskStatusDone {
+		t.Fatalf("expected done, got %s", result.Task.Status)
+	}
+	if result.Task.CurrentState != "completed" {
+		t.Fatalf("expected completed state, got %s", result.Task.CurrentState)
+	}
+	if p.ChapterCount() != 25 {
+		t.Fatalf("expected 25 chapters, got %d", p.ChapterCount())
+	}
+
+	t.Logf("full 25-chapter run complete: %d chapters, %d words", p.ChapterCount(), p.WordCount())
+}
+
+func TestNovelPlugin_EpistemicValidator(t *testing.T) {
+	p := &Plugin{llm: NewMockLLM()}
+
+	// Text containing a forbidden fact keyword — should be detected
+	chapterText := "江辞知道自己活不了多久了，他在日记里写道有些事情永远不能说出来。"
+	forbidden := []ForbiddenFact{
+		{FactID: "f1", Statement: "江辞知道自己活不了多久", Sensitivity: "private", ActorID: "jiang_ci"},
+		{FactID: "f2", Statement: "宋晚记得信是写给她的", Sensitivity: "secret", ActorID: "song_wan"},
+	}
+
+	violations, warnings := p.checkForbiddenInText(chapterText, forbidden, []string{"song_wan", "jiang_ci"})
+	if len(violations) == 0 && len(warnings) == 0 {
+		t.Error("expected violations or warnings for text containing forbidden fact keyword")
+	}
+	t.Logf("violations: %d, warnings: %d", len(violations), len(warnings))
+	for _, v := range violations {
+		t.Logf("  [violation] %s", v)
+	}
+	for _, w := range warnings {
+		t.Logf("  [warning] %s", w)
+	}
+
+	// Clean text without forbidden content — should pass
+	cleanText := "天气很好，宋晚走在宝塔路上，梧桐树叶子落了一地。"
+	violations2, _ := p.checkForbiddenInText(cleanText, forbidden, []string{"song_wan", "jiang_ci"})
+	if len(violations2) > 0 {
+		t.Errorf("expected 0 violations for clean text, got %d", len(violations2))
+	}
+
+	// Tier 2: text semantically contains forbidden fact (paraphrased)
+	p2 := &Plugin{llm: NewMockLLM()}
+	paraphrasedText := "他清楚自己的时间不多了，身体一天比一天差。"
+	manyForbidden := []ForbiddenFact{
+		{FactID: "f1", Statement: "江辞知道自己活不了多久", Sensitivity: "private", ActorID: "jiang_ci"},
+		{FactID: "f2", Statement: "宋晚记得信是写给她的", Sensitivity: "secret", ActorID: "song_wan"},
+		{FactID: "f3", Statement: "苏念北知道江辞烧了什么东西", Sensitivity: "private", ActorID: "su_nianbei"},
+		{FactID: "f4", Statement: "江辞母亲还在每天煎药", Sensitivity: "public", ActorID: "jiang_mother"},
+	}
+	violations3, _ := p2.checkForbiddenInText(paraphrasedText, manyForbidden, []string{"song_wan"})
+	// Tier 1 may find nothing (paraphrase), Tier 2 (MockLLM) may or may not detect
+	t.Logf("paraphrased text violations: %d", len(violations3))
+}
+
+func TestNovelPlugin_ChapterRenderPackage_Ch01CarriesWorldState(t *testing.T) {
+	p := NewPluginWithConfig(Config{
+		ChapterCount:  25,
+		WordsPerBatch: 10000,
+		Enhanced:      true,
+		Chapters:      AllChapters,
+	})
+	p.underwaterEventDescs = []string{
+		"江辞第一天就注意到宋晚，因为闻到了一样的中药味，但正文只能留下距离和沉默。",
+	}
+
+	pkg := p.buildChapterRenderPackage(1, "")
+	if pkg.Contract.WorldID != zhongyaoweiWorldID {
+		t.Fatalf("expected world id %s, got %s", zhongyaoweiWorldID, pkg.Contract.WorldID)
+	}
+	if pkg.Contract.Mainline == "" {
+		t.Fatal("expected story contract mainline")
+	}
+	if len(pkg.Snapshot.CharacterStates) == 0 {
+		t.Fatal("expected chapter character state in snapshot")
+	}
+	if len(pkg.Snapshot.RecentUnderwater) == 0 {
+		t.Fatal("expected underwater events in snapshot")
+	}
+	if !pkg.Snapshot.WorldInitialized {
+		t.Fatalf("expected initialized snapshot, issues: %v", pkg.Snapshot.InitializationIssues)
+	}
+
+	prompt := pkg.Prompt()
+	for _, want := range []string{
+		"=== StoryContract：主线与世界规则 ===",
+		"药味联结 -> 退缩 -> 错过 -> 回响 -> 闭合",
+		"=== WorldStateSnapshot：本章世界快照 ===",
+		"铁盒子内容永不揭示",
+		"江辞第一天就注意到宋晚",
+		"人走了就不要追",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q\nprompt:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestNovelPlugin_WorldEngineInitializationSeedsCh01(t *testing.T) {
+	project := testWorldEngineProject(t)
+	dbPath := filepath.Join(t.TempDir(), "world.db")
+
+	p := NewPluginWithConfig(Config{
+		Enhanced:           true,
+		Chapters:           AllChapters,
+		WorldEngineDB:      dbPath,
+		WorldEngineProject: project,
+	})
+
+	result, err := p.ensureWorldEngineInitialized(context.Background())
+	if err != nil {
+		t.Fatalf("ensure world engine initialized: %v", err)
+	}
+	if result == nil || !result.OK {
+		t.Fatalf("expected initialized world engine, got %#v", result)
+	}
+	if result.WorldID != zhongyaoweiWorldID {
+		t.Fatalf("expected world id %s, got %s", zhongyaoweiWorldID, result.WorldID)
+	}
+	if result.EventCount < result.RequiredCount {
+		t.Fatalf("expected at least %d events, got %d", result.RequiredCount, result.EventCount)
+	}
+	if !containsString(result.Ch01AnchorIDs, "evt_ch01_node_02") {
+		t.Fatalf("expected ch01 anchor evt_ch01_node_02, got %v", result.Ch01AnchorIDs)
+	}
+
+	check, err := p.checkWorldEngineInitialized(context.Background())
+	if err != nil {
+		t.Fatalf("check initialized world engine: %v", err)
+	}
+	if check == nil || !check.OK {
+		t.Fatalf("expected check-only initialized world engine, got %#v", check)
+	}
+}
+
+func testWorldEngineProject(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("uv"); err != nil {
+		t.Skip("uv not available for world-engine integration test")
+	}
+	_, file, _, ok := goruntime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate plugin test file")
+	}
+	project := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "world-engine"))
+	script := filepath.Join(project, "scripts", "init_zhongyaowei.py")
+	if _, err := os.Stat(script); err != nil {
+		t.Skipf("world-engine project not available at %s", project)
+	}
+	return project
+}
+
+func TestNovelPlugin_DualPOV_ForbiddenCheck(t *testing.T) {
+	p := &Plugin{chaptersDef: AllChapters}
+
+	// Chapter 4 is dual POV: 宋晚+江辞
+	ids := p.povForChapter(4)
+	if len(ids) != 2 {
+		t.Fatalf("expected 2 POV IDs for dual-POV chapter 4, got %d: %v", len(ids), ids)
+	}
+	hasSongWan := false
+	hasJiangCi := false
+	for _, id := range ids {
+		if id == "song_wan" {
+			hasSongWan = true
+		}
+		if id == "jiang_ci" {
+			hasJiangCi = true
+		}
+	}
+	if !hasSongWan || !hasJiangCi {
+		t.Errorf("expected both song_wan and jiang_ci in dual POV, got %v", ids)
+	}
+
+	// Single POV chapter returns one ID
+	ids2 := p.povForChapter(1)
+	if len(ids2) != 1 {
+		t.Fatalf("expected 1 POV ID for single-POV chapter 1, got %d: %v", len(ids2), ids2)
+	}
+	if ids2[0] != "song_wan" {
+		t.Errorf("expected song_wan for chapter 1, got %s", ids2[0])
+	}
+
+	// Chapter 10: 苏念北 POV
+	ids3 := p.povForChapter(10)
+	if len(ids3) != 1 || ids3[0] != "su_nianbei" {
+		t.Errorf("expected su_nianbei for chapter 10, got %v", ids3)
+	}
+
+	t.Logf("dual POV check: chapter 4=%v, chapter 1=%v, chapter 10=%v", ids, ids2, ids3)
+}
+
+func TestNovelPlugin_FinalAudit(t *testing.T) {
+	p := &Plugin{}
+
+	report, writes := p.runFinalAudit()
+	if report == nil {
+		t.Fatal("expected non-nil final audit report")
+	}
+
+	t.Logf("final audit summary: %s", report.Summary)
+	t.Logf("  unresolved foreshadowing: %d", len(report.UnresolvedForeshadowing))
+	t.Logf("  unresolved threads: %d", len(report.UnresolvedThreads))
+	t.Logf("  drifted goals: %d", len(report.DriftedGoals))
+	t.Logf("  orphaned objects: %d", len(report.OrphanedObjects))
+
+	// runFinalAudit should always return drifted goals
+	if len(report.DriftedGoals) == 0 {
+		t.Error("expected drifted goals to be computed")
+	}
+
+	// Verify all goals have valid status
+	for _, gd := range report.DriftedGoals {
+		if gd.DriftStatus != "on_track" && gd.DriftStatus != "minor_drift" && gd.DriftStatus != "major_drift" {
+			t.Errorf("invalid drift status for %s: %s", gd.Title, gd.DriftStatus)
+		}
+	}
+
+	// Knowledge writes should be non-nil
+	if writes == nil {
+		t.Error("expected non-nil knowledge writes from final audit")
+	}
+	t.Logf("knowledge writes from audit: %d", len(writes))
 }
