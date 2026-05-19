@@ -1,0 +1,107 @@
+package novel
+
+import (
+	"fmt"
+	"strings"
+)
+
+// BuildChapterPrompt creates a detailed writing prompt for a specific chapter.
+func BuildChapterPrompt(ch ChapterDef) string {
+	var b strings.Builder
+
+	b.WriteString(fmt.Sprintf("你正在写《病怏怏的中药味》第%d章：「%s」\n\n", ch.Number, ch.Title))
+	b.WriteString(fmt.Sprintf("卷：%s（第%d卷）\n", ch.Volume, ch.VolumeNum))
+	b.WriteString(fmt.Sprintf("时间：%s\n", ch.TimeLabel))
+	b.WriteString(fmt.Sprintf("视角：%s\n", ch.POV))
+	b.WriteString(fmt.Sprintf("目标字数：约%d字\n", ch.WordTarget))
+	b.WriteString(fmt.Sprintf("气味浓度：%.2f（0=没有，1=强烈）\n", ch.ScentLevel))
+	b.WriteString(fmt.Sprintf("情感目标：%s\n\n", ch.EmotionalTarget))
+
+	// Characters
+	b.WriteString("=== 出场人物 ===\n")
+	for _, cc := range ch.Characters {
+		povTag := ""
+		if cc.POV {
+			povTag = " 【POV视角】"
+		}
+		b.WriteString(fmt.Sprintf("- %s：%s%s\n", cc.Name, cc.State, povTag))
+	}
+
+	// Objects
+	if len(ch.Objects) > 0 {
+		b.WriteString("\n=== 出场物件 ===\n")
+		for _, obj := range ch.Objects {
+			tag := ""
+			if obj.FirstApp {
+				tag = " 【首次出场】"
+			} else if obj.LastApp {
+				tag = " 【最后出场】"
+			}
+			if obj.Note != "" {
+				b.WriteString(fmt.Sprintf("- %s：%s%s\n", obj.Name, obj.Note, tag))
+			} else {
+				b.WriteString(fmt.Sprintf("- %s%s\n", obj.Name, tag))
+			}
+		}
+	}
+
+	// Plot threads
+	if len(ch.PlotThreads) > 0 {
+		b.WriteString("\n=== 情节线索 ===\n")
+		for _, pt := range ch.PlotThreads {
+			b.WriteString(fmt.Sprintf("- %s（%s）\n", pt.Title, statusLabel(pt.Status)))
+		}
+	}
+
+	// Key details
+	b.WriteString("\n=== 关键内容 ===\n")
+	for _, d := range ch.KeyDetails {
+		b.WriteString(fmt.Sprintf("- %s\n", d))
+	}
+
+	// Foreshadowing
+	if len(ch.Foreshadowing) > 0 {
+		b.WriteString("\n=== 伏笔设置 ===\n")
+		for _, fs := range ch.Foreshadowing {
+			b.WriteString(fmt.Sprintf("- %s（第%d章埋设 → 第%d章回收）\n", fs.Description, fs.PlantedChapter, fs.PayoffChapter))
+		}
+	}
+
+	// Jay Chou song
+	if ch.JayChouSong != "" {
+		b.WriteString("\n=== 周杰伦歌曲 ===\n")
+		b.WriteString(fmt.Sprintf("歌曲：《%s》\n用法：%s\n", ch.JayChouSong, ch.JayChouUsage))
+	}
+
+	// Writing constraints
+	if len(ch.Constraints) > 0 {
+		b.WriteString("\n=== 写作约束 ===\n")
+		for _, c := range ch.Constraints {
+			b.WriteString(fmt.Sprintf("- %s\n", c))
+		}
+	}
+
+	b.WriteString("\n---\n")
+	b.WriteString(fmt.Sprintf("请用中文写出第%d章「%s」的正文。", ch.Number, ch.Title))
+	if ch.POV != "" {
+		b.WriteString(fmt.Sprintf("本章视角：%s。", ch.POV))
+	}
+	b.WriteString("\n")
+
+	return b.String()
+}
+
+func statusLabel(s string) string {
+	switch s {
+	case "introduced":
+		return "引入"
+	case "active":
+		return "进行中"
+	case "progressed":
+		return "推进"
+	case "resolved":
+		return "闭合"
+	default:
+		return s
+	}
+}
