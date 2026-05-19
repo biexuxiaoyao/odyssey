@@ -264,9 +264,13 @@ func (p *Plugin) auditCausalChain(ctx context.Context, chapterNum int, chapterTe
 		return nil
 	}
 
+	// Ensure chapter state is set for the epistemic validator.
+	p.chapterText = chapterText
+	p.chapterNum = chapterNum
+
 	// Delegate to epistemicValidator for the check logic.
-	// auditCausalChain is SOFT (log-only); epistemicValidator is HARD (quality gate).
-	// Both share the same validation logic through this delegation.
+	// auditCausalChain is now HARD — violations cause the ExitHook to fail,
+	// routing the task to DLQ until the causal chain is consistent.
 	validator := &epistemicValidator{p: p}
 	result, err := validator.Validate(ctx, quality.ValidationInput{})
 	if err != nil {
@@ -280,6 +284,12 @@ func (p *Plugin) auditCausalChain(ctx context.Context, chapterNum int, chapterTe
 				fmt.Printf("    · %s\n", v)
 			}
 		}
+		if warnings, ok := result.Details["warnings"].([]string); ok {
+			for _, w := range warnings {
+				fmt.Printf("    ⚠ %s\n", w)
+			}
+		}
+		return fmt.Errorf("causal chain audit failed for ch%02d: %s", chapterNum, result.Message)
 	}
 
 	return nil
@@ -957,6 +967,78 @@ func buildRewriteSuggestion(violation string, chapterNum int, dualPOV bool) stri
 	default:
 		return fmt.Sprintf("ch%02d: 重写相关段落以解决认知越界问题", chapterNum)
 	}
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 全书闭合检查
+//
+// 在所有章节生成后，运行 novel_closure_check.py 对整书进行
+// 认知闭合检查。检查项包括：
+//   1. 认知缺口闭合状态（角色之间应当填补的认知差）
+//   2. 永不揭示事实完整性（核心秘密是否在正文中被泄漏）
+//   3. 故事边界契约履行情况
+//
+// 闭合检查失败不中止完成流程，但将发现的问题写入最终审计报告。
+// ═══════════════════════════════════════════════════════════════
+
+// NovelClosureFinding is a single finding from the novel closure check.
+type NovelClosureFinding struct {
+	Severity    string `json:"severity"` // "error", "warn", "info"
+	Description string `json:"description"`
+	Chapter     int    `json:"chapter,omitempty"`
+}
+
+func (p *Plugin) checkNovelClosure(ctx context.Context) []NovelClosureFinding {
+	if p.worldEngineDB == "" || p.worldEngineProject == "" {
+		return nil
+	}
+
+	script := p.worldEngineProject + "/scripts/novel_closure_check.py"
+	cmd := exec.CommandContext(ctx, "uv", "run", "python", script,
+		"--db", p.worldEngineDB,
+		"--world", zhongyaoweiWorldID,
+		"--json",
+	)
+	p.configureWorldEngineCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  ⚠ novel_closure_check failed: %v\n  stderr: %s\n", err, stderr.String())
+		return nil
+	}
+
+	var result struct {
+		Findings []struct {
+			Severity    string `json:"severity"`
+			Description string `json:"description"`
+			Chapter     int    `json:"chapter"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		fmt.Printf("  ⚠ novel_closure_check JSON parse: %v\n", err)
+		return nil
+	}
+
+	var findings []NovelClosureFinding
+	for _, f := range result.Findings {
+		findings = append(findings, NovelClosureFinding{
+			Severity:    f.Severity,
+			Description: f.Description,
+			Chapter:     f.Chapter,
+		})
+	}
+
+	if len(findings) > 0 {
+		fmt.Printf("  📋 novel closure check: %d findings\n", len(findings))
+		for _, f := range findings {
+			fmt.Printf("    [%s] %s\n", f.Severity, f.Description)
+		}
+	}
+
+	return findings
 }
 
 // buildAuditReport constructs a ChapterAuditReport from violations and warnings.

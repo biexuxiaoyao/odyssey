@@ -12,6 +12,111 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
 )
 
+// ── AuditRewritePlan ─────────────────────────────────────────────
+
+// AuditRewritePlan identifies chapters that must be rewritten after a
+// final audit finds issues. It is stored as an artifact so that re-driven
+// tasks can skip clean chapters and regenerate only flagged ones.
+type AuditRewritePlan struct {
+	ChaptersToRewrite []ChapterRewriteItem `json:"chapters_to_rewrite"`
+	Summary           string               `json:"summary"`
+}
+
+// ChapterRewriteItem describes a single chapter that failed audit and
+// provides the rewrite feedback to inject into the regeneration prompt.
+type ChapterRewriteItem struct {
+	ChapterNum      int      `json:"chapter_num"`
+	IssuesFound     []string `json:"issues_found"`
+	RewriteFeedback string   `json:"rewrite_feedback"`
+}
+
+// buildAuditRewritePlan generates an AuditRewritePlan from a FinalAuditReport.
+// Returns nil if no issues were found (all chapters passed).
+func (p *Plugin) buildAuditRewritePlan(report *FinalAuditReport) *AuditRewritePlan {
+	// Collect chapter-level issues from each report section.
+	// chapterIssues maps chapter number → list of issue descriptions.
+	chapterIssues := make(map[int][]string)
+
+	for _, gap := range report.UnresolvedForeshadowing {
+		ch := gap.PayoffChapter
+		if ch <= 0 {
+			ch = gap.PlantedChapter
+		}
+		if ch > 0 {
+			chapterIssues[ch] = append(chapterIssues[ch],
+				fmt.Sprintf("unresolved foreshadowing: %s (status=%s)", gap.Description, gap.Status))
+		}
+	}
+	for _, gap := range report.UnresolvedThreads {
+		ch := gap.ResolvedChapter
+		if ch <= 0 {
+			ch = gap.IntroducedChapter
+		}
+		if ch > 0 {
+			chapterIssues[ch] = append(chapterIssues[ch],
+				fmt.Sprintf("unresolved plot thread: %s (status=%s)", gap.Title, gap.Status))
+		}
+	}
+	for _, gap := range report.CognitiveClosureGaps {
+		if gap.ExpectedClosureChapter > 0 {
+			chapterIssues[gap.ExpectedClosureChapter] = append(chapterIssues[gap.ExpectedClosureChapter],
+				fmt.Sprintf("cognitive closure gap: %s (%s ↔ %s)", gap.Description, gap.CharacterA, gap.CharacterB))
+		}
+	}
+	for _, leak := range report.NeverRevealFactLeaks {
+		if leak.FoundInChapter > 0 {
+			chapterIssues[leak.FoundInChapter] = append(chapterIssues[leak.FoundInChapter],
+				fmt.Sprintf("never-reveal fact leak: %s — %s", leak.FactDescription, leak.Evidence))
+		}
+	}
+	for _, f := range report.NovelClosureFindings {
+		if f.Chapter > 0 {
+			chapterIssues[f.Chapter] = append(chapterIssues[f.Chapter],
+				fmt.Sprintf("[%s] %s", f.Severity, f.Description))
+		}
+	}
+
+	if len(chapterIssues) == 0 {
+		return nil
+	}
+
+	var plan AuditRewritePlan
+	for chNum, issues := range chapterIssues {
+		rewriteFeedback := buildChapterRewriteFeedback(chNum, issues)
+		plan.ChaptersToRewrite = append(plan.ChaptersToRewrite, ChapterRewriteItem{
+			ChapterNum:      chNum,
+			IssuesFound:     issues,
+			RewriteFeedback: rewriteFeedback,
+		})
+	}
+
+	// Sort by chapter number for deterministic replay
+	sort.Slice(plan.ChaptersToRewrite, func(i, j int) bool {
+		return plan.ChaptersToRewrite[i].ChapterNum < plan.ChaptersToRewrite[j].ChapterNum
+	})
+
+	plan.Summary = fmt.Sprintf("%d chapters flagged for rewrite with %d total issues",
+		len(plan.ChaptersToRewrite), len(chapterIssues))
+	return &plan
+}
+
+// buildChapterRewriteFeedback creates a single rewrite instruction for one chapter
+// based on all issues found in that chapter.
+func buildChapterRewriteFeedback(chapterNum int, issues []string) string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("Chapter %d rewrite required. Issues found:\n", chapterNum))
+	for _, issue := range issues {
+		b.WriteString(fmt.Sprintf("  - %s\n", issue))
+	}
+	b.WriteString("\nRewrite instructions:\n")
+	b.WriteString("- Ensure all KeyDetails are covered\n")
+	b.WriteString("- Check epistemic boundaries: POV characters must only know what they have channels to know\n")
+	b.WriteString("- Verify never-reveal facts are not leaked into text\n")
+	b.WriteString("- Confirm plot threads and foreshadowing reach resolution\n")
+	b.WriteString("- Align with StoryContract world rules\n")
+	return b.String()
+}
+
 // ── FinalAuditReport ────────────────────────────────────────────
 
 // FinalAuditReport is the result of a full-book consistency audit run
@@ -25,6 +130,9 @@ type FinalAuditReport struct {
 	// World Engine audit results (only populated when WE is available)
 	CognitiveClosureGaps []CognitiveClosureGap `json:"cognitive_closure_gaps,omitempty"`
 	NeverRevealFactLeaks []NeverRevealFactLeak `json:"never_reveal_fact_leaks,omitempty"`
+
+	// Novel closure check findings
+	NovelClosureFindings []NovelClosureFinding `json:"novel_closure_findings,omitempty"`
 
 	Passed  bool   `json:"passed"`
 	Summary string `json:"summary"`
@@ -352,8 +460,8 @@ func (p *Plugin) runWEFinalAudit(ctx context.Context) ([]CognitiveClosureGap, []
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		fmt.Printf("  ⚠ WE final audit script failed: %v (stderr: %s)\n", err, stderr.String())
-		return nil, nil
+		fmt.Printf("  ⚠ WE final audit script failed: %v (stderr: %s) — falling back to inline check\n", err, stderr.String())
+		return p.inlineWEFinalAudit()
 	}
 
 	var result struct {

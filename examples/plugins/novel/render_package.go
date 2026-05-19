@@ -243,7 +243,170 @@ func (pkg ChapterRenderPackage) Prompt() string {
 	b.WriteString("- 只写读者能看到的水面内容；水下动机通过动作、距离、沉默、物件和气味留下痕迹。\n")
 	b.WriteString("- 不要把水下摘要改写成解释性旁白，不要替非 POV 角色直接剖白。\n")
 	b.WriteString("- 若正文需要显著行为，必须能在 StoryContract 或 WorldStateSnapshot 中找到根因。\n")
+
+	// ── 1. NPC 时间线：非POV角色在本章窗口内的经历 ──
+	npcTimeline := buildNPCTimelineSection(pkg)
+	if npcTimeline != "" {
+		b.WriteString(npcTimeline)
+	}
+
+	// ── 2. 因果上下文：本章活跃的因果链 ──
+	causalSection := buildCausalContextSection(pkg)
+	if causalSection != "" {
+		b.WriteString(causalSection)
+	}
+
+	// ── 3. 世界规则提醒：标注本章关键度 ──
+	rulesSection := buildWorldRulesSection(pkg)
+	if rulesSection != "" {
+		b.WriteString(rulesSection)
+	}
+
 	return b.String()
+}
+
+// buildNPCTimelineSection formats non-POV character experiences from the
+// WorldStateSnapshot EventLogTail as a bullet list. Only underwater events
+// (npc_decision, environment_delta, memory_update, consequence_opened) that
+// don't involve POV characters are included.
+func buildNPCTimelineSection(pkg ChapterRenderPackage) string {
+	events := pkg.Snapshot.EventLogTail
+	if len(events) == 0 {
+		return ""
+	}
+
+	povIDs := pkg.Snapshot.POVCharacterIDs
+	povNameSet := make(map[string]bool)
+	idToName := map[string]string{
+		"song_wan": "宋晚", "jiang_ci": "江辞", "su_nianbei": "苏念北",
+	}
+	for _, id := range povIDs {
+		if name, ok := idToName[id]; ok {
+			povNameSet[name] = true
+		}
+	}
+
+	underwaterTypes := []string{"npc_decision", "environment_delta", "memory_update", "consequence_opened"}
+	var npcEvents []string
+	for _, evt := range events {
+		isUnderwater := false
+		for _, t := range underwaterTypes {
+			if strings.Contains(evt, t) {
+				isUnderwater = true
+				break
+			}
+		}
+		if !isUnderwater {
+			continue
+		}
+		isPOV := false
+		for name := range povNameSet {
+			if strings.Contains(evt, name) {
+				isPOV = true
+				break
+			}
+		}
+		if !isPOV {
+			npcEvents = append(npcEvents, evt)
+		}
+	}
+	if len(npcEvents) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n=== NPC 时间线（非POV角色在本章时间窗内的经历） ===\n")
+	for _, evt := range npcEvents {
+		b.WriteString(fmt.Sprintf("- %s\n", evt))
+	}
+	return b.String()
+}
+
+// buildCausalContextSection formats active causal chains relevant to this chapter.
+// Each chain is formatted as "事件A → 事件B → 事件C" with brief summaries.
+func buildCausalContextSection(pkg ChapterRenderPackage) string {
+	threads := pkg.Snapshot.OpenPlotThreads
+	if len(threads) == 0 {
+		threads = pkg.Contract.ActiveThreads
+	}
+	if len(threads) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n=== 因果上下文（本章活跃的因果链） ===\n")
+
+	// Sort threads by introduced chapter so earlier chains appear first.
+	// Build a causal chain visualization: simply list threads in order with arrows.
+	displayed := 0
+	for i, thread := range threads {
+		if thread.Status == "resolved" {
+			continue // skip resolved chains
+		}
+		desc := thread.Description
+		runes := []rune(desc)
+		if len(runes) > 80 {
+			desc = string(runes[:80]) + "…"
+		}
+		if displayed > 0 && i > 0 {
+			b.WriteString("  ↓\n")
+		}
+		b.WriteString(fmt.Sprintf("【%s】%s → %s\n", statusLabel(thread.Status), thread.Title, desc))
+		displayed++
+	}
+	if displayed == 0 {
+		return ""
+	}
+	return b.String()
+}
+
+// buildWorldRulesSection shows the 5 world rules with a criticality annotation
+// based on the chapter's characteristics (scent level, POV, etc.).
+func buildWorldRulesSection(pkg ChapterRenderPackage) string {
+	rules := pkg.Contract.WorldRules
+	if len(rules) == 0 {
+		return ""
+	}
+
+	ch := pkg.Chapter
+	criticalities := make([]string, len(rules))
+	for i := range rules {
+		criticalities[i] = ruleCriticality(i, ch)
+	}
+
+	var b strings.Builder
+	b.WriteString("\n=== 世界规则提醒 ===\n")
+	for i, rule := range rules {
+		b.WriteString(fmt.Sprintf("- [%s] %s\n", criticalities[i], rule))
+	}
+	return b.String()
+}
+
+// ruleCriticality returns a criticality tag for a world rule based on chapter context.
+func ruleCriticality(ruleIndex int, ch ChapterDef) string {
+	switch ruleIndex {
+	case 0: // 只读 View — always critical
+		return "关键"
+	case 1: // 认知边界 — critical when chapter has POV
+		if ch.POV != "" {
+			return "关键"
+		}
+		return "重要"
+	case 2: // 水下支撑水面 — always important for consistency
+		return "关键"
+	case 3: // 行为追溯信念 — important for character development chapters
+		if len(ch.Characters) > 0 {
+			return "关键"
+		}
+		return "重要"
+	case 4: // 药味核心感官 — critical when scent level is significant
+		if ch.ScentLevel >= 0.5 {
+			return "关键"
+		}
+		return "参考"
+	default:
+		return "参考"
+	}
 }
 
 func writeBulletSection(b *strings.Builder, title string, values []string) {

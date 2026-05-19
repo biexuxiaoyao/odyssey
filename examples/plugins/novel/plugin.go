@@ -2,6 +2,7 @@ package novel
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"strings"
@@ -252,8 +253,9 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 
 	var text string
 	var err error
+	currentPrompt := prompt
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		text, err = p.llm.Generate(ctx, prompt)
+		text, err = p.llm.Generate(ctx, currentPrompt)
 		if err != nil {
 			return fmt.Errorf("llm generate at %s: %w", ec.State, err)
 		}
@@ -261,20 +263,44 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 		p.chapterText = text
 		p.chapterNum = n
 
-		// 自检：WE 可用时运行认知校验
-		if p.worldEngineDB != "" && p.worldEngineProject != "" && attempt < maxAttempts-1 {
-			validator := &epistemicValidator{p: p}
-			result, valErr := validator.Validate(ctx, quality.ValidationInput{})
-			if valErr == nil && result.Passed {
-				break
-			}
-			if valErr == nil && !result.Passed {
-				fmt.Printf("  🔄 ch%02d: epistemic self-check failed (attempt %d/%d), retrying: %s\n",
-					n, attempt+1, maxAttempts, result.Message)
-				continue
+		// 最后一轮不检查，直接使用
+		if attempt >= maxAttempts-1 {
+			break
+		}
+
+		// ── 品质门自检：运行所有已注册的校验器 ──
+		var validationResults []quality.ValidationOutput
+
+		chValidator := &chapterValidator{p: p}
+		if chResult, chErr := chValidator.Validate(ctx, quality.ValidationInput{}); chErr == nil {
+			validationResults = append(validationResults, chResult)
+		}
+
+		if p.worldEngineDB != "" && p.worldEngineProject != "" {
+			epValidator := &epistemicValidator{p: p}
+			if epResult, epErr := epValidator.Validate(ctx, quality.ValidationInput{}); epErr == nil {
+				validationResults = append(validationResults, epResult)
 			}
 		}
-		break
+
+		allPassed := true
+		for _, r := range validationResults {
+			if !r.Passed {
+				allPassed = false
+				break
+			}
+		}
+		if allPassed {
+			break
+		}
+
+		// 生成修正指令并注入到下一轮 prompt
+		feedback := buildRetryFeedback(validationResults)
+		if feedback != "" {
+			currentPrompt = prompt + feedback
+			fmt.Printf("  🔄 ch%02d: quality gate failed (attempt %d/%d), retrying with rewrite guidance\n",
+				n, attempt+1, maxAttempts)
+		}
 	}
 
 	p.chapterText = text
@@ -475,6 +501,22 @@ func (p *Plugin) WireUp(rt NovelRuntime) error {
 		if err := rt.RegisterValidator(&epistemicValidator{p: p}); err != nil {
 			return fmt.Errorf("register epistemic validator: %w", err)
 		}
+	}
+
+	if err := rt.RegisterValidator(&structuralComplianceValidator{p: p}); err != nil {
+		return fmt.Errorf("register structural_compliance validator: %w", err)
+	}
+	if err := rt.RegisterValidator(&characterConsistencyValidator{p: p}); err != nil {
+		return fmt.Errorf("register character_consistency validator: %w", err)
+	}
+	if err := rt.RegisterValidator(&continuityValidator{p: p}); err != nil {
+		return fmt.Errorf("register continuity validator: %w", err)
+	}
+	if err := rt.RegisterValidator(&sensorialConsistencyValidator{p: p}); err != nil {
+		return fmt.Errorf("register sensorial_consistency validator: %w", err)
+	}
+	if err := rt.RegisterValidator(&worldRulesComplianceValidator{p: p}); err != nil {
+		return fmt.Errorf("register world_rules_compliance validator: %w", err)
 	}
 
 	return nil
@@ -679,9 +721,16 @@ func (p *Plugin) completedHook() fsm.Hook {
 				knowledgeWrites = append(knowledgeWrites, out.KnowledgeWrites...)
 			}
 
+			// P0: run novel closure check via World Engine (if available)
+			var closureFindings []NovelClosureFinding
+			if p.worldEngineDB != "" && p.worldEngineProject != "" {
+				closureFindings = p.checkNovelClosure(ctx)
+			}
+
 			// P0: run final audit — scan all chapters for unresolved items
 			// and update NarrativeGoal.DriftStatus.
 			report, auditWrites := p.runFinalAudit()
+			report.NovelClosureFindings = closureFindings
 
 			// Store audit report as artifact.
 			if p.artifactStore != nil {
@@ -701,8 +750,30 @@ func (p *Plugin) completedHook() fsm.Hook {
 				if err := p.artifactStore.Create(ctx, art); err != nil {
 					return fsm.HookOutput{}, fmt.Errorf("store audit report: %w", err)
 				}
-			}
 
+				// Generate and store AuditRewritePlan if issues found.
+				if !report.Passed {
+					rewritePlan := p.buildAuditRewritePlan(report)
+					if rewritePlan != nil {
+						planJSON, _ := json.MarshalIndent(rewritePlan, "", "  ")
+						planArt := artifact.Artifact{
+							ID:        p.artifactStore.NewID(),
+							TaskID:    input.TaskID,
+							Type:      artifact.TypeDocument,
+							Name:      "audit_rewrite_plan.json",
+							Path:      "audit/audit_rewrite_plan.json",
+							SizeBytes: int64(len(planJSON)),
+							Metadata: map[string]interface{}{
+								"chapters_to_rewrite": len(rewritePlan.ChaptersToRewrite),
+								"summary":             rewritePlan.Summary,
+							},
+						}
+						if err := p.artifactStore.Create(ctx, planArt); err != nil {
+							return fsm.HookOutput{}, fmt.Errorf("store rewrite plan: %w", err)
+						}
+					}
+				}
+			}
 			// Append drift-status knowledge writes.
 			for _, w := range auditWrites {
 				knowledgeWrites = append(knowledgeWrites, fsm.KnowledgeWrite{
