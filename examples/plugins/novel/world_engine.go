@@ -18,7 +18,7 @@ type ForbiddenFact struct {
 	FactID      string
 	Statement   string
 	Sensitivity string
-	ActorID     string // World Engine character ID this fact belongs to
+	ActorID     string // World Engine character ID for whom this fact is forbidden
 }
 
 // AuditViolation is a single quality issue found during chapter audit.
@@ -84,9 +84,9 @@ type worldEngineInitResult struct {
 
 // npcTimelineCLIResult is the stdout wrapper from npc_timeline_cli.py.
 type npcTimelineCLIResult struct {
-	OK  bool   `json:"ok"`
-	Tick int   `json:"tick"`
-	EventCount int `json:"event_count"`
+	OK         bool   `json:"ok"`
+	Tick       int    `json:"tick"`
+	EventCount int    `json:"event_count"`
 	Output     string `json:"output"`
 }
 
@@ -616,13 +616,11 @@ func (p *Plugin) queryForbiddenFacts(ctx context.Context, characterIDs []string)
 // Tier 1 uses fast keyword matching; Tier 2 (when Tier 1 finds nothing but
 // there are >3 forbidden facts) delegates to lightweight LLM semantic analysis.
 //
-// Returns violations (cross-character leaks → hard error) and warnings
-// (own-character forbidden facts appearing in their POV section → soft warn).
+// Returns violations (a POV section contains facts forbidden for that POV) and
+// warnings (a dual-POV chapter contains a forbidden fact in unmarked text).
 func (p *Plugin) checkForbiddenInText(text string, forbidden []ForbiddenFact, povIDs []string) (violations []string, warnings []string) {
-	povSet := make(map[string]bool, len(povIDs))
-	for _, id := range povIDs {
-		povSet[id] = true
-	}
+	sections := splitPOVSections(text)
+	dualPOV := len(povIDs) > 1
 
 	// ── Tier 1: 关键词匹配（快速） ──
 	for _, fb := range forbidden {
@@ -630,14 +628,15 @@ func (p *Plugin) checkForbiddenInText(text string, forbidden []ForbiddenFact, po
 		if keyword == "" {
 			continue
 		}
-		if strings.Contains(text, keyword) {
-			msg := fmt.Sprintf(
-				"[keyword] '%s' — %s forbidden [角色:%s]", keyword, fb.Sensitivity, fb.ActorID,
-			)
-			if povSet[fb.ActorID] {
-				warnings = append(warnings, msg)
-			} else {
+		for _, section := range sections {
+			if !strings.Contains(section.Text, keyword) {
+				continue
+			}
+			msg := forbiddenMatchMessage("keyword", keyword, fb, section)
+			if forbiddenMatchIsViolation(fb, section, dualPOV) {
 				violations = append(violations, msg)
+			} else if forbiddenMatchIsAmbiguous(section, dualPOV) {
+				warnings = append(warnings, msg)
 			}
 		}
 	}
@@ -660,54 +659,135 @@ func (p *Plugin) checkForbiddenSemantic(text string, forbidden []ForbiddenFact, 
 		return nil, nil
 	}
 
-	povSet := make(map[string]bool, len(povIDs))
-	for _, id := range povIDs {
-		povSet[id] = true
-	}
+	sections := splitPOVSections(text)
+	dualPOV := len(povIDs) > 1
 
-	// Build a compact prompt: list forbidden facts + text excerpt (max 200 chars)
-	var b strings.Builder
-	b.WriteString("检查以下中文小说片段是否语义等价于任何一条禁止陈述。只输出违规编号（逗号分隔），无违规则输出\"无\"。\n\n禁止陈述：\n")
-	for i, fb := range forbidden {
-		b.WriteString(fmt.Sprintf("%d. %s\n", i+1, fb.Statement))
-	}
-	runes := []rune(text)
-	excerpt := text
-	if len(runes) > 200 {
-		excerpt = string(runes[:200])
-	}
-	b.WriteString(fmt.Sprintf("\n正文片段：\n%s\n", excerpt))
+	for _, section := range sections {
+		sectionText := strings.TrimSpace(section.Text)
+		if sectionText == "" {
+			continue
+		}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+		// Build a compact prompt: list forbidden facts + section excerpt (max 200 chars)
+		var b strings.Builder
+		b.WriteString("检查以下中文小说片段是否语义等价于任何一条禁止陈述。只输出违规编号（逗号分隔），无违规则输出\"无\"。\n\n禁止陈述：\n")
+		for i, fb := range forbidden {
+			b.WriteString(fmt.Sprintf("%d. %s\n", i+1, fb.Statement))
+		}
+		runes := []rune(sectionText)
+		excerpt := sectionText
+		if len(runes) > 200 {
+			excerpt = string(runes[:200])
+		}
+		b.WriteString(fmt.Sprintf("\n正文片段：\n%s\n", excerpt))
 
-	result, err := p.llm.Generate(ctx, b.String())
-	if err != nil || result == "" {
-		return nil, nil
-	}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		result, err := p.llm.Generate(ctx, b.String())
+		cancel()
+		if err != nil || result == "" {
+			continue
+		}
 
-	result = strings.TrimSpace(result)
-	if result == "无" || result == "" {
-		return nil, nil
-	}
+		result = strings.TrimSpace(result)
+		if result == "无" || result == "" {
+			continue
+		}
 
-	// Parse violation indices, classify by actor ownership
-	for _, part := range strings.Split(result, ",") {
-		part = strings.TrimSpace(part)
-		var idx int
-		if _, err := fmt.Sscanf(part, "%d", &idx); err == nil && idx >= 1 && idx <= len(forbidden) {
-			fb := forbidden[idx-1]
-			msg := fmt.Sprintf(
-				"[semantic] '%s' — %s forbidden [角色:%s]", fb.Statement, fb.Sensitivity, fb.ActorID,
-			)
-			if povSet[fb.ActorID] {
-				warnings = append(warnings, msg)
-			} else {
-				violations = append(violations, msg)
+		// Parse violation indices, classify by section POV.
+		for _, part := range strings.Split(result, ",") {
+			part = strings.TrimSpace(part)
+			var idx int
+			if _, err := fmt.Sscanf(part, "%d", &idx); err == nil && idx >= 1 && idx <= len(forbidden) {
+				fb := forbidden[idx-1]
+				msg := forbiddenMatchMessage("semantic", fb.Statement, fb, section)
+				if forbiddenMatchIsViolation(fb, section, dualPOV) {
+					violations = append(violations, msg)
+				} else if forbiddenMatchIsAmbiguous(section, dualPOV) {
+					warnings = append(warnings, msg)
+				}
 			}
 		}
 	}
 	return violations, warnings
+}
+
+type povTextSection struct {
+	POVID string
+	Label string
+	Text  string
+}
+
+func splitPOVSections(text string) []povTextSection {
+	lines := strings.Split(text, "\n")
+	var sections []povTextSection
+	current := povTextSection{}
+	var b strings.Builder
+	hasMarker := false
+
+	flush := func() {
+		current.Text = strings.TrimSpace(b.String())
+		if current.Text != "" {
+			sections = append(sections, current)
+		}
+		b.Reset()
+	}
+
+	for _, line := range lines {
+		if id, label, ok := detectPOVMarker(line); ok {
+			hasMarker = true
+			flush()
+			current = povTextSection{POVID: id, Label: label}
+			continue
+		}
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	flush()
+
+	if !hasMarker {
+		return []povTextSection{{Text: text}}
+	}
+	return sections
+}
+
+func detectPOVMarker(line string) (id, label string, ok bool) {
+	markers := map[string]string{
+		"宋晚":  "song_wan",
+		"江辞":  "jiang_ci",
+		"苏念北": "su_nianbei",
+	}
+	trimmed := strings.TrimSpace(line)
+	if !strings.Contains(trimmed, "视角") {
+		return "", "", false
+	}
+	for name, characterID := range markers {
+		if strings.Contains(trimmed, name+"视角") || strings.Contains(trimmed, name+" POV") {
+			return characterID, name, true
+		}
+	}
+	return "", "", false
+}
+
+func forbiddenMatchMessage(kind, matched string, fb ForbiddenFact, section povTextSection) string {
+	sectionID := section.POVID
+	if sectionID == "" {
+		sectionID = "unmarked"
+	}
+	return fmt.Sprintf(
+		"[%s] '%s' — %s forbidden [角色:%s][section:%s]",
+		kind, matched, fb.Sensitivity, fb.ActorID, sectionID,
+	)
+}
+
+func forbiddenMatchIsViolation(fb ForbiddenFact, section povTextSection, dualPOV bool) bool {
+	if section.POVID == "" {
+		return !dualPOV
+	}
+	return section.POVID == fb.ActorID
+}
+
+func forbiddenMatchIsAmbiguous(section povTextSection, dualPOV bool) bool {
+	return dualPOV && section.POVID == ""
 }
 
 // extractKeyword 从 forbidden 陈述中提取用于匹配的关键词（前 15 个有效字符）。
@@ -987,7 +1067,7 @@ func extractEventIDFromLogTail(entry string) string {
 	}
 	tickNum := entry[tickStart:tickEnd]
 
-	// Extract event type from "[tick<N> <type>]" 
+	// Extract event type from "[tick<N> <type>]"
 	typeStart := tickEnd + 1
 	if typeStart >= len(entry) {
 		return ""
@@ -1200,11 +1280,11 @@ func (p *Plugin) getRecentUnderwaterEvents(chapterNum int) string {
 // ═══════════════════════════════════════════════════════════════
 
 type worldSnapshotResult struct {
-	WorldID            string   `json:"world_id"`
-	Chapter            int      `json:"chapter"`
-	POVCharacterIDs    []string `json:"pov_character_ids"`
-	KnownFacts         []string `json:"known_facts"`
-	ForbiddenFacts     []struct {
+	WorldID         string   `json:"world_id"`
+	Chapter         int      `json:"chapter"`
+	POVCharacterIDs []string `json:"pov_character_ids"`
+	KnownFacts      []string `json:"known_facts"`
+	ForbiddenFacts  []struct {
 		FactID      string `json:"fact_id"`
 		Statement   string `json:"statement"`
 		Sensitivity string `json:"sensitivity"`
@@ -1212,11 +1292,36 @@ type worldSnapshotResult struct {
 	} `json:"forbidden_facts"`
 	RecentUnderwater []string `json:"recent_underwater"`
 	CharacterStates  []struct {
-		CharacterID    string `json:"character_id"`
-		Name           string `json:"name"`
-		KnownFactCount int    `json:"known_fact_count"`
-		LastActiveTick int    `json:"last_active_tick"`
+		CharacterID       string   `json:"character_id"`
+		Name              string   `json:"name"`
+		Role              string   `json:"role"`
+		KnownFactCount    int      `json:"known_fact_count"`
+		LastActiveTick    int      `json:"last_active_tick"`
+		MedicalCondition  string   `json:"medical_condition"`
+		MedicalStatus     string   `json:"medical_status"`
+		SensoryAnchor     string   `json:"sensory_anchor"`
+		CoreBeliefs       []string `json:"core_beliefs"`
+		PersonalityTraits []string `json:"personality_traits"`
 	} `json:"character_states"`
+	OpenPlotThreads []struct {
+		Title             string `json:"title"`
+		ThreadID          string `json:"thread_id"`
+		Status            string `json:"status"`
+		IntroducedChapter int    `json:"introduced_chapter"`
+		ResolvedChapter   int    `json:"resolved_chapter"`
+		Description       string `json:"description"`
+		EvidenceCount     int    `json:"evidence_count"`
+	} `json:"open_plot_threads"`
+	RelevantObjects []struct {
+		Name                 string `json:"name"`
+		Description          string `json:"description"`
+		TrajectoryType       string `json:"trajectory_type"`
+		CurrentHolder        string `json:"current_holder"`
+		FirstAppearedChapter int    `json:"first_appeared_chapter"`
+		LastSeenChapter      int    `json:"last_seen_chapter"`
+		Status               string `json:"status"`
+		Significance         string `json:"significance"`
+	} `json:"relevant_objects"`
 	EventLogTail []struct {
 		EventID             string   `json:"event_id"`
 		Type                string   `json:"type"`
@@ -1227,9 +1332,9 @@ type worldSnapshotResult struct {
 		ActorIDs            []string `json:"actor_ids"`
 		HasUnderwaterTraces bool     `json:"has_underwater_traces"`
 	} `json:"event_log_tail"`
-	OpenConsequences    []string `json:"open_consequences"`
-	EventCount          int      `json:"event_count"`
-	WorldInitialized    bool     `json:"world_initialized"`
+	OpenConsequences     []string `json:"open_consequences"`
+	EventCount           int      `json:"event_count"`
+	WorldInitialized     bool     `json:"world_initialized"`
 	InitializationIssues []string `json:"initialization_issues"`
 }
 
@@ -1286,6 +1391,53 @@ func (p *Plugin) queryWorldStateSnapshot(ctx context.Context, chapterNum int) (*
 			Statement:   fb.Statement,
 			Sensitivity: fb.Sensitivity,
 			ActorID:     fb.ActorID,
+		})
+	}
+
+	for _, character := range result.CharacterStates {
+		c := Character{
+			Name:              character.Name,
+			Role:              character.Role,
+			Mood:              strings.TrimSpace(character.MedicalCondition + " " + character.MedicalStatus),
+			LastActiveChapter: character.LastActiveTick,
+			KnownFacts: []string{
+				fmt.Sprintf("World Engine known fact count: %d", character.KnownFactCount),
+			},
+			Goals: append([]string(nil), character.PersonalityTraits...),
+		}
+		if character.SensoryAnchor != "" {
+			c.KnownFacts = append(c.KnownFacts, character.SensoryAnchor)
+		}
+		for _, belief := range character.CoreBeliefs {
+			c.Beliefs = append(c.Beliefs, Belief{Statement: belief, Strength: 1.0})
+		}
+		snapshot.CharacterStates = append(snapshot.CharacterStates, c)
+	}
+
+	for _, thread := range result.OpenPlotThreads {
+		title := thread.Title
+		if title == "" {
+			title = thread.ThreadID
+		}
+		snapshot.OpenPlotThreads = append(snapshot.OpenPlotThreads, PlotThread{
+			Title:             title,
+			Description:       thread.Description,
+			Status:            thread.Status,
+			IntroducedChapter: thread.IntroducedChapter,
+			ResolvedChapter:   thread.ResolvedChapter,
+		})
+	}
+
+	for _, obj := range result.RelevantObjects {
+		snapshot.RelevantObjects = append(snapshot.RelevantObjects, Object{
+			Name:                 obj.Name,
+			Description:          obj.Description,
+			TrajectoryType:       obj.TrajectoryType,
+			CurrentHolder:        obj.CurrentHolder,
+			FirstAppearedChapter: obj.FirstAppearedChapter,
+			LastSeenChapter:      obj.LastSeenChapter,
+			Status:               obj.Status,
+			Significance:         obj.Significance,
 		})
 	}
 
@@ -1349,29 +1501,82 @@ func (p *Plugin) checkNovelClosure(ctx context.Context) []NovelClosureFinding {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	if err := cmd.Run(); err != nil {
-		fmt.Printf("  ⚠ novel_closure_check failed: %v\n  stderr: %s\n", err, stderr.String())
-		return nil
-	}
+	err := cmd.Run()
 
-	var result struct {
+	var raw struct {
+		Passed   bool `json:"passed"`
 		Findings []struct {
 			Severity    string `json:"severity"`
 			Description string `json:"description"`
 			Chapter     int    `json:"chapter"`
 		} `json:"findings"`
+		ClosureGaps []struct {
+			GapID       string `json:"gap_id"`
+			Description string `json:"description"`
+			Chapter     int    `json:"chapter"`
+		} `json:"closure_gaps"`
+		TimelineIssues []struct {
+			Tick  int    `json:"tick"`
+			Issue string `json:"issue"`
+		} `json:"timeline_issues"`
+		WorldStateConflicts []struct {
+			CharacterID string `json:"character_id"`
+			FactID      string `json:"fact_id"`
+			Chapter     int    `json:"chapter"`
+			Description string `json:"description"`
+		} `json:"world_state_conflicts"`
+		ThreadResolutionReport struct {
+			Unresolved []struct {
+				ThreadID                  string `json:"thread_id"`
+				Name                      string `json:"name"`
+				ExpectedResolutionChapter int    `json:"expected_resolution_chapter"`
+				Reason                    string `json:"reason"`
+			} `json:"unresolved"`
+		} `json:"thread_resolution_report"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-		fmt.Printf("  ⚠ novel_closure_check JSON parse: %v\n", err)
+
+	if parseErr := json.Unmarshal(stdout.Bytes(), &raw); parseErr != nil {
+		fmt.Printf("  ⚠ novel_closure_check JSON parse: %v\n", parseErr)
 		return nil
+	}
+	if err != nil {
+		fmt.Printf("  ⚠ novel_closure_check found issues: %v\n  stderr: %s\n", err, stderr.String())
 	}
 
 	var findings []NovelClosureFinding
-	for _, f := range result.Findings {
+	for _, f := range raw.Findings {
 		findings = append(findings, NovelClosureFinding{
 			Severity:    f.Severity,
 			Description: f.Description,
 			Chapter:     f.Chapter,
+		})
+	}
+	for _, gap := range raw.ClosureGaps {
+		findings = append(findings, NovelClosureFinding{
+			Severity:    "error",
+			Description: fmt.Sprintf("closure gap %s: %s", gap.GapID, gap.Description),
+			Chapter:     gap.Chapter,
+		})
+	}
+	for _, issue := range raw.TimelineIssues {
+		findings = append(findings, NovelClosureFinding{
+			Severity:    "error",
+			Description: issue.Issue,
+			Chapter:     issue.Tick,
+		})
+	}
+	for _, conflict := range raw.WorldStateConflicts {
+		findings = append(findings, NovelClosureFinding{
+			Severity:    "error",
+			Description: fmt.Sprintf("world state conflict %s/%s: %s", conflict.CharacterID, conflict.FactID, conflict.Description),
+			Chapter:     conflict.Chapter,
+		})
+	}
+	for _, unresolved := range raw.ThreadResolutionReport.Unresolved {
+		findings = append(findings, NovelClosureFinding{
+			Severity:    "warn",
+			Description: fmt.Sprintf("unresolved thread %s: %s", unresolved.Name, unresolved.Reason),
+			Chapter:     unresolved.ExpectedResolutionChapter,
 		})
 	}
 
