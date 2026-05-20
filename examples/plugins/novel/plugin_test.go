@@ -1205,3 +1205,158 @@ func TestNovelPlugin_FinalAudit(t *testing.T) {
 	}
 	t.Logf("knowledge writes from audit: %d", len(writes))
 }
+
+// TestNovelPlugin_Ch01RealLLM generates chapter 1 of「病怏怏的中药味」using a
+// real API-based LLM backend (DeepSeek-compatible). It assembles the full
+// ChapterRenderPackage (StoryContract + WorldStateSnapshot) and injects
+// cognitive constraints from the World Engine, then calls the LLM.
+//
+// Prerequisites:
+//   - DEEPSEEK_API_KEY or WORLD_ENGINE_LLM_API_KEY env var
+//   - uv (Python package manager) for world-engine seeding
+//
+// Timeout: 180s total, 100s for LLM generation.
+func TestNovelPlugin_Ch01RealLLM(t *testing.T) {
+	// ── API key: try env first, then macOS Keychain ───────────────
+	apiKey := os.Getenv("DEEPSEEK_API_KEY")
+	if apiKey == "" {
+		apiKey = os.Getenv("WORLD_ENGINE_LLM_API_KEY")
+	}
+	if apiKey == "" {
+		// Fallback to macOS Keychain
+		keyOut, err := exec.Command("security", "find-generic-password", "-s", "deepseek", "-w").Output()
+		if err == nil {
+			apiKey = strings.TrimSpace(string(keyOut))
+		}
+	}
+	if apiKey == "" {
+		t.Skip("no LLM API key configured (set DEEPSEEK_API_KEY or WORLD_ENGINE_LLM_API_KEY)")
+	}
+	os.Setenv("DEEPSEEK_API_KEY", apiKey)
+
+	// ── World Engine setup ───────────────────────────────────────
+	project := testWorldEngineProject(t)
+	dbPath := filepath.Join(t.TempDir(), "zhongyaowei.db")
+
+	seedCmd := exec.Command("uv", "run", "python",
+		filepath.Join(project, "scripts", "init_zhongyaowei.py"),
+		"--db", dbPath,
+	)
+	seedOut, err := seedCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("seed world engine: %v\noutput: %s", err, string(seedOut))
+	}
+
+	// ── Plugin construction ──────────────────────────────────────
+	llm := NewAPILLM()
+	p := NewPluginWithConfig(Config{
+		Enhanced:           true,
+		Chapters:           AllChapters,
+		WorldEngineDB:      dbPath,
+		WorldEngineProject: project,
+		LLM:                llm,
+	})
+
+	// 180s total timeout — shared by WE init, cognitive context, and LLM gen.
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	// ── World Engine initialization ──────────────────────────────
+	initResult, err := p.ensureWorldEngineInitialized(ctx)
+	if err != nil {
+		t.Fatalf("ensure world engine initialized: %v", err)
+	}
+	if initResult == nil || !initResult.OK {
+		t.Fatalf("world engine init failed: %#v", initResult)
+	}
+	t.Logf("world engine ready: %s (%d events, %d anchors)",
+		initResult.WorldID, initResult.EventCount, len(initResult.Ch01AnchorIDs))
+
+	// ── Assemble prompt ──────────────────────────────────────────
+	pkg := p.buildChapterRenderPackage(1, "")
+	prompt := pkg.Prompt()
+	t.Logf("base prompt: %d chars", len([]rune(prompt)))
+
+	// Inject cognitive constraints (character knowledge / forbidden facts)
+	cognitiveCtx := p.getCognitiveContext(ctx, 1)
+	if cognitiveCtx != "" {
+		prompt += "\n\n=== 认知约束（角色知道/不知道的边界）===\n" + cognitiveCtx
+		t.Logf("cognitive context: %d chars", len([]rune(cognitiveCtx)))
+	}
+
+	// Verify prompt structural completeness
+	for _, want := range []string{
+		"StoryContract",
+		"WorldStateSnapshot",
+		"保温杯",
+		"宋晚",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt missing structural element: %q", want)
+		}
+	}
+
+	// ── LLM generation (100s buffer within 180s timeout) ─────────
+	t.Logf("generating ch01「两个保温杯」(~12000 words) via %s…", llm.model)
+	genStart := time.Now()
+
+	// Derive a 100s child context from the parent 180s timeout.
+	// If parent has < 100s remaining, use the full remaining time.
+	deadline, ok := ctx.Deadline()
+	genTimeout := 100 * time.Second
+	if ok {
+		remaining := time.Until(deadline)
+		if remaining > 0 && remaining < genTimeout {
+			genTimeout = remaining
+		}
+	}
+	genCtx, genCancel := context.WithTimeout(ctx, genTimeout)
+	defer genCancel()
+
+	text, err := llm.Generate(genCtx, prompt)
+	genElapsed := time.Since(genStart)
+	if err != nil {
+		t.Fatalf("LLM generate (elapsed %v): %v", genElapsed.Round(time.Second), err)
+	}
+	t.Logf("generation completed in %v", genElapsed.Round(time.Second))
+
+	// ── Output validation ────────────────────────────────────────
+	words := wordSplit(text)
+	wordCount := len(words)
+	charCount := len([]rune(text))
+	t.Logf("ch01 output: %d words (Chinese chars), %d Unicode chars", wordCount, charCount)
+
+	if wordCount < 100 {
+		t.Fatalf("ch01 too short: %d words (min 100). First 300 chars:\n%s",
+			wordCount, firstNChars(text, 300))
+	}
+
+	// Check that critical details are present
+	// 江辞 may appear as 他 in some LLM outputs — check both
+	requiredTokens := []string{"保温杯", "宋晚"}
+	for _, tok := range requiredTokens {
+		if !strings.Contains(text, tok) {
+			t.Errorf("ch01 output missing required token: %q", tok)
+		}
+	}
+	if !strings.Contains(text, "江辞") && !strings.Contains(text, "他") {
+		t.Errorf("ch01 output missing second character reference (expected 江辞 or 他)")
+	}
+
+	// ── Persist output for inspection ────────────────────────────
+	outPath := filepath.Join(os.TempDir(), "odyssey_ch01_real_llm.txt")
+	if err := os.WriteFile(outPath, []byte(text), 0644); err != nil {
+		t.Logf("write output: %v", err)
+	} else {
+		t.Logf("output → %s", outPath)
+	}
+}
+
+// firstNChars returns the first n Unicode characters of s.
+func firstNChars(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n])
+}
