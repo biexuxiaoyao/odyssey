@@ -79,6 +79,27 @@ type worldEngineInitResult struct {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// NPCTimeline CLI 输出结构
+// ═══════════════════════════════════════════════════════════════
+
+// npcTimelineCLIResult is the stdout wrapper from npc_timeline_cli.py.
+type npcTimelineCLIResult struct {
+	OK  bool   `json:"ok"`
+	Tick int   `json:"tick"`
+	EventCount int `json:"event_count"`
+	Output     string `json:"output"`
+}
+
+// npcTimelineResult holds the full parsed output from --output file.
+type npcTimelineResult struct {
+	WorldID         string                   `json:"world_id"`
+	Tick            int                      `json:"tick"`
+	NpcEvents       []map[string]interface{} `json:"npc_events"`
+	CharacterStates map[string]interface{}   `json:"character_states"`
+	Gaps            []map[string]interface{} `json:"gaps"`
+}
+
+// ═══════════════════════════════════════════════════════════════
 // 章前：水下推演
 //
 // 在 LLM 生成正文之前，推进非 POV 角色的时间线。
@@ -90,6 +111,10 @@ type worldEngineInitResult struct {
 //   1. 结构节点是必经之路——推演事件必须与节点在时间线上对齐
 //   2. 角色性格驱动——江辞不会主动表白，宋晚不会追问
 //   3. 已有因果网——前一章水下事件是本章推演的前因
+//
+// 双分层体系 (GAP-003):
+//   Layer 1 — NPCTimeline 确定性事件（角色日常例程作为水下骨架）
+//   Layer 2 — LLM 因果填补（连接确定性事件之间的因果叙事）
 // ═══════════════════════════════════════════════════════════════
 
 func (p *Plugin) generatePreChapterUnderwater(ctx context.Context, chapterNum int) error {
@@ -106,19 +131,61 @@ func (p *Plugin) generatePreChapterUnderwater(ctx context.Context, chapterNum in
 		return fmt.Errorf("LLM not available")
 	}
 
+	// ── Layer 1: NPCTimeline 确定性骨架 ──
+	npcResult, err := p.runNPCTimelineCLI(ctx, chapterNum)
+	if err != nil {
+		fmt.Printf("  ⚠ NPCTimeline (ch%02d): %v — falling back to LLM-only\n", chapterNum, err)
+		return p.generatePreChapterUnderwaterFallback(ctx, chapterNum)
+	}
+
+	// Convert NPCTimeline events to Odyssey-compatible format
+	npcEvents := p.convertNPCEvents(npcResult.NpcEvents, chapterNum)
+	if len(npcEvents) == 0 {
+		fmt.Printf("  ℹ ch%02d: no deterministic NPC events — falling back to LLM-only\n", chapterNum)
+		return p.generatePreChapterUnderwaterFallback(ctx, chapterNum)
+	}
+
+	fmt.Printf("  🧬 ch%02d: %d deterministic NPC events (Layer 1)\n", chapterNum, len(npcEvents))
+
+	// ── Layer 2: LLM 因果填补 ──
+	gapEvents, err := p.generateGapFillingEvents(ctx, chapterNum, npcResult)
+	if err != nil {
+		fmt.Printf("  ⚠ ch%02d: LLM gap filling failed: %v — using NPCTimeline events only\n", chapterNum, err)
+		// Still use deterministic events even if LLM fails
+		gapEvents = nil
+	}
+
+	// ── Merge: NPC base + LLM gaps ──
+	allEvents := append(npcEvents, gapEvents...)
+
+	// Store underwater event summaries for prompt injection
+	for _, evt := range allEvents {
+		if payload, ok := evt["payload"].(map[string]interface{}); ok {
+			if summary, ok := payload["summary"].(string); ok && summary != "" {
+				p.underwaterEventDescs = append(p.underwaterEventDescs, summary)
+			}
+		}
+	}
+
+	fmt.Printf("  🌊 ch%02d: %d total underwater events (%d NPC + %d LLM gap)\n",
+		chapterNum, len(allEvents), len(npcEvents), len(gapEvents))
+	return p.commitEvents(allEvents)
+}
+
+// generatePreChapterUnderwaterFallback is the pre-GAP-003 LLM-only path.
+func (p *Plugin) generatePreChapterUnderwaterFallback(ctx context.Context, chapterNum int) error {
 	prompt := p.buildPreChapterUnderwaterPrompt(chapterNum)
 	output, err := p.llm.Generate(ctx, prompt)
 	if err != nil {
 		return fmt.Errorf("llm pre-chapter underwater: %w", err)
 	}
 
-	events := p.parseUnderwaterEvents(output, chapterNum)
+	events := p.parseUnderwaterEvents(ctx, output, chapterNum)
 	if len(events) == 0 {
 		fmt.Printf("  ℹ ch%02d: no pre-chapter underwater events\n", chapterNum)
 		return nil
 	}
 
-	// Store underwater event summaries for prompt injection (Fix #2)
 	for _, evt := range events {
 		if payload, ok := evt["payload"].(map[string]interface{}); ok {
 			if summary, ok := payload["summary"].(string); ok && summary != "" {
@@ -127,8 +194,210 @@ func (p *Plugin) generatePreChapterUnderwater(ctx context.Context, chapterNum in
 		}
 	}
 
-	fmt.Printf("  🌊 ch%02d: %d pre-chapter underwater events\n", chapterNum, len(events))
+	fmt.Printf("  🌊 ch%02d: %d pre-chapter underwater events (LLM fallback)\n", chapterNum, len(events))
 	return p.commitEvents(events)
+}
+
+// ═══════════════════════════════════════════════════════════════
+// NPCTimeline CLI 执行
+// ═══════════════════════════════════════════════════════════════
+
+func (p *Plugin) runNPCTimelineCLI(ctx context.Context, chapterNum int) (*npcTimelineResult, error) {
+	outputPath := fmt.Sprintf("/tmp/npc_timeline_%d.json", chapterNum)
+	script := p.worldEngineProject + "/scripts/npc_timeline_cli.py"
+	fixturesDir := p.worldEngineProject + "/fixtures/zhongyaowei"
+
+	cmd := exec.CommandContext(ctx, "uv", "run", "python", script,
+		"--chapter", fmt.Sprintf("%d", chapterNum),
+		"--fixtures-dir", fixturesDir,
+		"--db", p.worldEngineDB,
+		"--output", outputPath,
+	)
+	p.configureWorldEngineCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("npc_timeline_cli: %v\nstderr: %s", err, stderr.String())
+	}
+
+	var cliResult npcTimelineCLIResult
+	if err := json.Unmarshal(stdout.Bytes(), &cliResult); err != nil {
+		return nil, fmt.Errorf("parse npc_timeline_cli stdout: %w", err)
+	}
+	if !cliResult.OK {
+		return nil, fmt.Errorf("npc_timeline_cli reported failure")
+	}
+
+	// Read the output JSON file
+	data, err := os.ReadFile(outputPath)
+	if err != nil {
+		return nil, fmt.Errorf("read npc_timeline output file: %w", err)
+	}
+
+	var result npcTimelineResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, fmt.Errorf("parse npc_timeline output: %w", err)
+	}
+
+	return &result, nil
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 事件转换与合并
+// ═══════════════════════════════════════════════════════════════
+
+// convertNPCEvents converts NPCTimeline event dicts to Odyssey-compatible
+// underwater event dicts for commitEvents.
+func (p *Plugin) convertNPCEvents(npcEvents []map[string]interface{}, chapterNum int) []map[string]interface{} {
+	events := make([]map[string]interface{}, 0, len(npcEvents))
+	for i, evt := range npcEvents {
+		eventType, _ := evt["event_type"].(string)
+		if eventType == "" {
+			eventType = "npc_decision"
+		}
+		eventID, _ := evt["event_id"].(string)
+
+		enriched := map[string]interface{}{
+			"event_id":        eventID,
+			"world_id":        "zhongyaowei_world",
+			"tick":            chapterNum,
+			"sequence_no":     i,
+			"event_type":      eventType,
+			"source_type":     "npc_timeline",
+			"idempotency_key": evt["idempotency_key"],
+			"payload":         evt["payload"],
+			"actor_ids":       evt["actor_ids"],
+			"target_ids":      evt["target_ids"],
+		}
+		events = append(events, enriched)
+	}
+	return events
+}
+
+// generateGapFillingEvents asks the LLM to fill causal gaps between
+// deterministic NPC events.
+func (p *Plugin) generateGapFillingEvents(ctx context.Context, chapterNum int, npcResult *npcTimelineResult) ([]map[string]interface{}, error) {
+	if len(npcResult.Gaps) == 0 {
+		return nil, nil
+	}
+
+	prompt := p.buildGapFillingPrompt(chapterNum, npcResult)
+	output, err := p.llm.Generate(ctx, prompt)
+	if err != nil {
+		return nil, fmt.Errorf("llm gap filling: %w", err)
+	}
+
+	events := p.parseUnderwaterEvents(ctx, output, chapterNum)
+	return events, nil
+}
+
+// buildGapFillingPrompt builds the LLM prompt that asks for causal gap filling only.
+func (p *Plugin) buildGapFillingPrompt(chapterNum int, npcResult *npcTimelineResult) string {
+	var b strings.Builder
+
+	title := fmt.Sprintf("第%d章", chapterNum)
+	if chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+		title = fmt.Sprintf("第%d章「%s」", chapterNum, p.chaptersDef[chapterNum-1].Title)
+	}
+
+	// Structural anchors from chapter definition
+	var anchors []string
+	if chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+		anchors = p.chaptersDef[chapterNum-1].KeyDetails
+	}
+
+	b.WriteString("【因果缝隙填补任务】\n\n")
+	b.WriteString(fmt.Sprintf("即将生成%s的正文。以下是NPCTimeline引擎推导的确定性水下事件骨架。\n\n", title))
+	b.WriteString("你的任务：仅填充这些确定事件之间的因果缝隙——解释它们为什么发生、什么因果链把它们连接起来。\n\n")
+
+	// Section 1: Deterministic NPC events (the base layer)
+	b.WriteString("═══ 确定性NPC事件（Layer 1 — 不可修改）═══\n\n")
+	charEvents := make(map[string][]string)
+	for _, evt := range npcResult.NpcEvents {
+		for _, aid := range evt["actor_ids"].([]interface{}) {
+			cid := aid.(string)
+			payload, _ := evt["payload"].(map[string]interface{})
+			summary, _ := payload["summary"].(string)
+			slot, _ := payload["daily_slot"].(string)
+			if summary != "" {
+				charEvents[cid] = append(charEvents[cid], fmt.Sprintf("  [%s] %s", slot, summary))
+			}
+		}
+	}
+	for cid, summaries := range charEvents {
+		name := cid
+		if cs, ok := npcResult.CharacterStates[cid].(map[string]interface{}); ok {
+			if n, ok := cs["name_cn"].(string); ok {
+				name = fmt.Sprintf("%s (%s)", n, cid)
+			}
+		}
+		b.WriteString(fmt.Sprintf("【%s】\n", name))
+		for _, s := range summaries {
+			b.WriteString(s + "\n")
+		}
+		b.WriteString("\n")
+	}
+
+	// Section 2: Structural anchors (must align)
+	if len(anchors) > 0 {
+		b.WriteString("═══ 本章结构节点（必须与以上事件在时间线上对齐）═══\n")
+		for i, a := range anchors {
+			b.WriteString(fmt.Sprintf("  %d. %s\n", i+1, a))
+		}
+		b.WriteString("\n")
+	}
+
+	// Section 3: Causal gaps to fill (selected, not all 330)
+	b.WriteString("═══ 需要填补的因果缝隙（最多6个）═══\n")
+	gapDescriptions := p.selectKeyGaps(npcResult.Gaps, 6)
+	for i, gd := range gapDescriptions {
+		b.WriteString(fmt.Sprintf("  缝隙%d: %s\n", i+1, gd))
+	}
+	b.WriteString("\n")
+
+	b.WriteString("输出要求：\n")
+	b.WriteString("  1. 只生成填补因果缝隙的事件，不要重复确定性事件\n")
+	b.WriteString("  2. 每个缝隙生成 1 条因果叙事事件\n")
+	b.WriteString("  3. 事件必须是水面之下的（不直接呈现在正文中）\n")
+	b.WriteString("  4. 所有事件必须与角色性格一致\n\n")
+	b.WriteString("每条用以下JSON格式输出，每行一条：\n")
+	b.WriteString(`{"event_type":"<causal_bridge|memory_update|consequence_opened>","actor_ids":["<角色ID>"],"summary":"一句话因果叙事","sensitivity":"private|secret","causes":["<上游事件ID>"],"consequences":["<下游事件ID>"]}`)
+
+	return b.String()
+}
+
+// selectKeyGaps selects up to N representative gap descriptions for the LLM prompt.
+func (p *Plugin) selectKeyGaps(gaps []map[string]interface{}, maxCount int) []string {
+	var descriptions []string
+
+	// Priority 1: inter_character gaps (most important for causal narrative)
+	// Priority 2: belief_action gaps (core belief → evening thought)
+	// Priority 3: intra_character gaps (within-character causal chains)
+	seen := make(map[string]bool)
+	priorityOrder := []string{"inter_character", "belief_action", "intra_character"}
+
+	for _, priority := range priorityOrder {
+		for _, gap := range gaps {
+			gapType, _ := gap["type"].(string)
+			if gapType != priority {
+				continue
+			}
+			desc, _ := gap["description"].(string)
+			if desc == "" || seen[desc] {
+				continue
+			}
+			seen[desc] = true
+			descriptions = append(descriptions, desc)
+			if len(descriptions) >= maxCount {
+				return descriptions
+			}
+		}
+	}
+
+	return descriptions
 }
 
 func (p *Plugin) ensureWorldEngineInitialized(ctx context.Context) (*worldEngineInitResult, error) {
@@ -550,12 +819,12 @@ func (p *Plugin) getCognitiveContext(ctx context.Context, chapterNum int) string
 // ═══════════════════════════════════════════════════════════════
 
 // parseUnderwaterEvents extracts JSON event objects from LLM output.
-func (p *Plugin) parseUnderwaterEvents(output string, chapterNum int) []map[string]interface{} {
+func (p *Plugin) parseUnderwaterEvents(ctx context.Context, output string, chapterNum int) []map[string]interface{} {
 	var events []map[string]interface{}
 
 	// Strategy 1: Try parsing the entire output as a JSON array
 	if err := json.Unmarshal([]byte(output), &events); err == nil {
-		return p.enrichEvents(events, chapterNum)
+		return p.enrichEvents(ctx, events, chapterNum)
 	}
 
 	// Strategy 2: Scan line by line for JSON objects
@@ -574,7 +843,7 @@ func (p *Plugin) parseUnderwaterEvents(output string, chapterNum int) []map[stri
 		}
 	}
 	if len(events) > 0 {
-		return p.enrichEvents(events, chapterNum)
+		return p.enrichEvents(ctx, events, chapterNum)
 	}
 
 	// Strategy 3: Extract JSON objects from mixed text
@@ -602,11 +871,11 @@ func (p *Plugin) parseUnderwaterEvents(output string, chapterNum int) []map[stri
 			}
 		}
 	}
-	return p.enrichEvents(events, chapterNum)
+	return p.enrichEvents(ctx, events, chapterNum)
 }
 
 // enrichEvents adds required fields (event_id, idempotency_key, tick) to raw events.
-func (p *Plugin) enrichEvents(raw []map[string]interface{}, chapterNum int) []map[string]interface{} {
+func (p *Plugin) enrichEvents(ctx context.Context, raw []map[string]interface{}, chapterNum int) []map[string]interface{} {
 	result := make([]map[string]interface{}, 0, len(raw))
 	for i, evt := range raw {
 		eventType, _ := evt["event_type"].(string)
@@ -625,7 +894,7 @@ func (p *Plugin) enrichEvents(raw []map[string]interface{}, chapterNum int) []ma
 			"payload": map[string]interface{}{
 				"summary":     evt["summary"],
 				"sensitivity": evt["sensitivity"],
-				"causes":      p.defaultUnderwaterCauses(chapterNum),
+				"causes":      p.defaultUnderwaterCauses(ctx, chapterNum),
 			},
 		}
 		if causes, ok := evt["causes"].([]interface{}); ok && len(causes) > 0 {
@@ -648,13 +917,88 @@ func (p *Plugin) enrichEvents(raw []map[string]interface{}, chapterNum int) []ma
 	return result
 }
 
-func (p *Plugin) defaultUnderwaterCauses(chapterNum int) []string {
+func (p *Plugin) defaultUnderwaterCauses(ctx context.Context, chapterNum int) []string {
+	// GAP-011: Try to query EventLog for prior chapter's event IDs as dynamic causes.
+	// Falls back to hardcoded strings when World Engine is unavailable.
+	if p.worldEngineDB != "" && p.worldEngineProject != "" && chapterNum > 1 {
+		snapshot, err := p.queryWorldStateSnapshot(ctx, chapterNum-1)
+		if err == nil && snapshot != nil && len(snapshot.EventLogTail) > 0 {
+			// Extract event IDs from EventLogTail entries
+			// EventLogTail format: "[tick<X> <type>] <summary>"
+			// We need the actual event IDs — use the prior chapter's known event IDs
+			var causeIDs []string
+			seen := make(map[string]bool)
+			for i := len(snapshot.EventLogTail) - 1; i >= 0 && len(causeIDs) < 5; i-- {
+				entry := snapshot.EventLogTail[i]
+				// Try to extract event ID from the log tail entry
+				// The entry format is: "[tick<N> <type>] <summary>"
+				// Generate canonical event IDs from tick info
+				if extracted := extractEventIDFromLogTail(entry); extracted != "" && !seen[extracted] {
+					seen[extracted] = true
+					causeIDs = append(causeIDs, extracted)
+				}
+			}
+			if len(causeIDs) > 0 {
+				return causeIDs
+			}
+		}
+	}
+
+	// Fallback: hardcoded chapter→cause mapping
 	switch chapterNum {
 	case 1:
 		return []string{"evt_ch01_node_01", "evt_ch01_node_02"}
 	default:
 		return []string{fmt.Sprintf("evt_uw_ch%02d_01", chapterNum-1)}
 	}
+}
+
+// extractEventIDFromLogTail attempts to extract a canonical event ID from an
+// EventLogTail entry string formatted as "[tick<N> <type>] <summary>".
+// If the entry already contains an event ID reference (e.g. "evt_..."), returns it.
+// Otherwise generates a synthetic ID from the tick and type info.
+func extractEventIDFromLogTail(entry string) string {
+	// Check for existing event ID pattern: "evt_..." anywhere in the string
+	evStart := strings.Index(entry, "evt_")
+	if evStart >= 0 {
+		// Extract the full event ID token
+		end := evStart
+		for end < len(entry) && (entry[end] == '_' || entry[end] == '-' ||
+			(entry[end] >= 'a' && entry[end] <= 'z') ||
+			(entry[end] >= 'A' && entry[end] <= 'Z') ||
+			(entry[end] >= '0' && entry[end] <= '9')) {
+			end++
+		}
+		return entry[evStart:end]
+	}
+
+	// Fallback: extract tick number from "[tick<N> ...]" pattern
+	tickStart := strings.Index(entry, "[tick")
+	if tickStart < 0 {
+		return ""
+	}
+	tickStart += len("[tick")
+	tickEnd := tickStart
+	for tickEnd < len(entry) && entry[tickEnd] >= '0' && entry[tickEnd] <= '9' {
+		tickEnd++
+	}
+	if tickEnd == tickStart {
+		return ""
+	}
+	tickNum := entry[tickStart:tickEnd]
+
+	// Extract event type from "[tick<N> <type>]" 
+	typeStart := tickEnd + 1
+	if typeStart >= len(entry) {
+		return ""
+	}
+	typeEnd := strings.Index(entry[typeStart:], "]")
+	if typeEnd < 0 {
+		return ""
+	}
+	eventType := entry[typeStart : typeStart+typeEnd]
+
+	return fmt.Sprintf("evt_uw_ch%s_%s", tickNum, eventType)
 }
 
 // commitEvents calls commit_events.py to persist underwater events to World Engine.

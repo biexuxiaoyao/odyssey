@@ -829,18 +829,23 @@ func (v *worldRulesComplianceValidator) Validate(ctx context.Context, _ quality.
 	// Graceful degradation: if World Engine is not configured, run an
 	// inline rules check and return a pass with caveat.
 	if v.p.worldEngineDB == "" || v.p.worldEngineProject == "" {
-		return v.inlineWorldRulesCheck(text, n)
+		return v.inlineWorldRulesCheck(ctx, text, n)
 	}
 
-	// Run world_rules_check.py via uv subprocess
+	// Run world_rules_check.py via uv subprocess.
+	// --text-stdin pipes chapter text for chapter-level prose validation (validate_chapter).
 	script := v.p.worldEngineProject + "/scripts/world_rules_check.py"
 	cmd := exec.CommandContext(ctx, "uv", "run", "python", script,
 		"--db", v.p.worldEngineDB,
 		"--world", zhongyaoweiWorldID,
 		"--chapter", fmt.Sprintf("%d", n),
 		"--json",
+		"--text-stdin",
 	)
 	v.p.configureWorldEngineCommand(cmd)
+
+	// Pipe chapter text to stdin so validate_chapter() runs chapter-level prose checks
+	cmd.Stdin = strings.NewReader(text)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -849,39 +854,96 @@ func (v *worldRulesComplianceValidator) Validate(ctx context.Context, _ quality.
 	if err := cmd.Run(); err != nil {
 		// Subprocess failed — degrade to inline check
 		fmt.Printf("  ⚠ world_rules_check.py failed (ch%02d): %v — degrading to inline check\n", n, err)
-		return v.inlineWorldRulesCheck(text, n)
+		return v.inlineWorldRulesCheck(ctx, text, n)
 	}
 
 	var result struct {
-		Passed     bool     `json:"passed"`
-		Score      float64  `json:"score"`
-		Violations []string `json:"violations"`
-		Warnings   []string `json:"warnings"`
+		Chapter      int     `json:"chapter"`
+		Passed       bool    `json:"passed"`
+		OverallScore float64 `json:"overall_score"`
+		EventCount   int     `json:"event_count"`
+		Rules        []struct {
+			RuleName   string `json:"rule_name"`
+			Passed     bool   `json:"passed"`
+			Active     bool   `json:"active"`
+			Violations []struct {
+				EventID    string `json:"event_id"`
+				Severity   string `json:"severity"`
+				Detail     string `json:"detail"`
+				Suggestion string `json:"suggestion"`
+			} `json:"violations"`
+		} `json:"rules"`
+		ChapterValidation *struct {
+			Passed     bool    `json:"passed"`
+			Score      float64 `json:"score"`
+			Violations []struct {
+				RuleID     string `json:"rule_id"`
+				Severity   string `json:"severity"`
+				Detail     string `json:"detail"`
+				Suggestion string `json:"suggestion"`
+			} `json:"violations"`
+			TextLength int `json:"text_length"`
+		} `json:"chapter_validation"`
 	}
 
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 		fmt.Printf("  ⚠ world_rules_check.py JSON parse (ch%02d): %v — degrading to inline check\n", n, err)
-		return v.inlineWorldRulesCheck(text, n)
+		return v.inlineWorldRulesCheck(ctx, text, n)
+	}
+
+	// Convert 0-1 overall_score to 0-100 scale
+	score := result.OverallScore * 100
+	if score > 100 {
+		score = 100
 	}
 
 	var issues []string
-	issues = append(issues, result.Violations...)
-	issues = append(issues, result.Warnings...)
+
+	// Collect event-level rule violations
+	for _, rule := range result.Rules {
+		for _, v := range rule.Violations {
+			issues = append(issues, fmt.Sprintf("[%s/%s] %s (suggestion: %s)",
+				v.Severity, rule.RuleName, v.Detail, v.Suggestion))
+		}
+	}
+
+	// Collect chapter-level validation violations from --text-stdin
+	passed := result.Passed
+	if result.ChapterValidation != nil {
+		for _, v := range result.ChapterValidation.Violations {
+			issues = append(issues, fmt.Sprintf("[chapter/%s] %s: %s (suggestion: %s)",
+				v.Severity, v.RuleID, v.Detail, v.Suggestion))
+		}
+		if !result.ChapterValidation.Passed {
+			passed = false
+		}
+	}
+
+	if score < 0 {
+		score = 0
+	}
 
 	details := map[string]interface{}{
-		"chapter": n,
-		"source":  "world_engine",
+		"chapter":       n,
+		"source":        "world_engine",
+		"overall_score": result.OverallScore,
+		"event_count":   result.EventCount,
 	}
-	if len(result.Violations) > 0 {
-		details["violations"] = result.Violations
+	if len(issues) > 0 {
+		details["issues"] = issues
 	}
-	if len(result.Warnings) > 0 {
-		details["warnings"] = result.Warnings
+	if result.ChapterValidation != nil {
+		details["chapter_validation"] = map[string]interface{}{
+			"passed":      result.ChapterValidation.Passed,
+			"score":       result.ChapterValidation.Score,
+			"text_length": result.ChapterValidation.TextLength,
+			"violations":  len(result.ChapterValidation.Violations),
+		}
 	}
 
 	severity := quality.Info
-	if !result.Passed {
-		if result.Score < 40 {
+	if !passed {
+		if score < 40 {
 			severity = quality.Error
 		} else {
 			severity = quality.Warn
@@ -889,8 +951,8 @@ func (v *worldRulesComplianceValidator) Validate(ctx context.Context, _ quality.
 	}
 
 	return quality.ValidationOutput{
-		Passed:   result.Passed,
-		Score:    result.Score,
+		Passed:   passed,
+		Score:    score,
 		Weight:   1.0,
 		Message:  fmt.Sprintf("world rules compliance: ch%02d — %d issues", n, len(issues)),
 		Details:  details,
@@ -900,35 +962,65 @@ func (v *worldRulesComplianceValidator) Validate(ctx context.Context, _ quality.
 
 // inlineWorldRulesCheck performs a lightweight inline check of world rules
 // when the World Engine subprocess is not available (graceful degradation).
-func (v *worldRulesComplianceValidator) inlineWorldRulesCheck(text string, chapterNum int) (quality.ValidationOutput, error) {
+//
+// GAP-001: Now calls 5 enhanced inline checkers (POV shift, forbidden knowledge,
+// causal references, setting consistency, character personality alignment) instead
+// of only checking NeverRevealFacts and omniscient markers.
+func (v *worldRulesComplianceValidator) inlineWorldRulesCheck(ctx context.Context, text string, chapterNum int) (quality.ValidationOutput, error) {
 	contract := BuildStoryContract(ChapterDef{Number: chapterNum})
 	var issues []string
 	score := 100.0
 
-	// Check world rules:
-	// Rule 1: 小说正文只是世界状态的只读 View
-	// Rule 2: 角色只能知道自己有渠道知道的事实
-	// Rule 3: 水下事件必须支撑水面行为，但正文不直接解释
-	// Rule 4: 角色显著行为必须能追溯到既有信念、记忆、关系或前序事件
-	// Rule 5: 药味是核心感官系统，药味浓度是亲密度和距离变化的代理变量
-
-	for _, rule := range contract.WorldRules {
-		_ = rule // rules serve as context for the inline check
+	// ── Chapter definition for context ──
+	if chapterNum <= 0 || chapterNum > len(v.p.chaptersDef) {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 1.0,
+			Message: "no chapter definition available", Severity: quality.Info,
+		}, nil
+	}
+	ch := v.p.chaptersDef[chapterNum-1]
+	povNames := povNamesForChapter(ch)
+	povSet := make(map[string]bool, len(povNames))
+	for _, name := range povNames {
+		povSet[name] = true
 	}
 
-	// Check NeverRevealFacts
-	for _, fact := range contract.NeverRevealFacts {
-		keywords := extractNeverRevealKeywords(fact)
-		for _, kw := range keywords {
-			if strings.Contains(text, kw) {
-				score -= 30
-				issues = append(issues, fmt.Sprintf("never-reveal fact leak: keyword %q from %q", kw, fact))
-				break
-			}
-		}
+	// ── GAP-001 Check 1: POV Shift ──
+	povIssues := checkPOVShift(text, povNames, povSet)
+	for _, issue := range povIssues {
+		score -= 15
+		issues = append(issues, issue)
 	}
 
-	// Check that the text doesn't contain omniscient narrator markers
+	// ── GAP-001 + GAP-008 Check 2: Forbidden Knowledge (WE-first, seeder fallback) ──
+	fkIssues := checkForbiddenKnowledge(ctx, v.p, text, contract, povNames)
+	for _, issue := range fkIssues {
+		score -= 25
+		issues = append(issues, issue)
+	}
+
+	// ── GAP-001 Check 3: Causal References (+ temporal markers) ──
+	crIssues := checkCausalReferences(text, chapterNum)
+	for _, issue := range crIssues {
+		score -= 15
+		issues = append(issues, issue)
+	}
+
+	// ── GAP-001 Check 4: Setting Consistency (+ contradictory detection) ──
+	scIssues := checkSettingConsistency(text, chapterNum, v.p.chaptersDef)
+	for _, issue := range scIssues {
+		score -= 10
+		issues = append(issues, issue)
+	}
+
+	// ── GAP-001 Check 5: Character Personality Alignment (+ trait-action verbs) ──
+	paIssues := checkCharacterPersonalityAlignment(text)
+	for _, issue := range paIssues {
+		score -= 15
+		issues = append(issues, issue)
+	}
+
+	// ── Omniscient narrator markers (supplementary check) ──
 	omniscientMarkers := []string{
 		"她永远不会知道", "他永远不会知道", "命运的安排",
 		"多年以后", "如果当时她知道",
@@ -970,4 +1062,1120 @@ func (v *worldRulesComplianceValidator) inlineWorldRulesCheck(text string, chapt
 		Details:  details,
 		Severity: severity,
 	}, nil
+}
+
+// ── Inline World Rule Check Helpers ──
+
+// checkPOVShift detects when the narration shifts away from POV characters.
+func checkPOVShift(text string, povNames []string, povSet map[string]bool) []string {
+	if len(povNames) == 0 {
+		return nil
+	}
+	var issues []string
+
+	// Non-POV inner thought patterns (Tier 1: direct mental state markers)
+	innerThoughtPatterns := []string{
+		"她觉得", "他感到", "她感到", "他觉得",
+		"心想", "心想道", "暗想", "思忖", "寻思",
+		"心里想", "心中暗想", "内心", "心底",
+	}
+
+	// Tier 2: internal-state action verbs — suggest memory/planning/awareness
+	// that only the POV character could narrate from within
+	internalStateVerbs := []string{
+		"她想起", "他想起", "她回忆", "他回忆",
+		"她计划", "他计划", "她打算", "他打算",
+		"她记得", "他记得", "她决定", "他决定",
+		"她意识到", "他意识到", "她明白", "他明白",
+		"她以为", "他以为", "她认为", "他认为",
+		"她期待", "他期待", "她渴望", "他渴望",
+		"她后悔", "他后悔", "她害怕", "他害怕",
+	}
+
+	allPatterns := append(innerThoughtPatterns, internalStateVerbs...)
+
+	// For each match, check if the subject is a non-POV character
+	for _, pat := range allPatterns {
+		patIdx := runeIndex(text, pat)
+		if patIdx < 0 {
+			continue
+		}
+		// Extract preceding context (up to 15 runes before) to find the subject
+		runes := []rune(text)
+		start := patIdx - 15
+		if start < 0 {
+			start = 0
+		}
+		contextStr := string(runes[start:patIdx])
+
+		// Check if any POV character name appears in the context
+		subjectIsPOV := false
+		for _, name := range povNames {
+			if strings.Contains(contextStr, name) {
+				subjectIsPOV = true
+				break
+			}
+		}
+
+		if !subjectIsPOV && len(contextStr) > 0 {
+			// Also check if the context contains any known non-POV character name
+			nonPOVName := findNonPOVName(contextStr, povSet)
+			if nonPOVName != "" {
+				issues = append(issues, fmt.Sprintf(
+					"POV shift: internal state verb %q attributed to non-POV character %q",
+					pat, nonPOVName))
+			} else if !isSurfaceSafeDescriptor(contextStr) {
+				issues = append(issues, fmt.Sprintf(
+					"possible POV shift: %q found near non-POV subject context %q",
+					pat, strings.TrimSpace(contextStr)))
+			}
+		}
+	}
+	return issues
+}
+
+// findNonPOVName checks if context contains any character name that is NOT in povSet.
+func findNonPOVName(context string, povSet map[string]bool) string {
+	knownNames := []string{"江辞", "宋晚", "苏念北", "沈医生", "林护士", "周老师", "陈老板"}
+	for _, name := range knownNames {
+		if strings.Contains(context, name) && !povSet[name] {
+			return name
+		}
+	}
+	return ""
+}
+
+// runeIndex returns the rune index of substr in s, or -1.
+func runeIndex(s, substr string) int {
+	byteIdx := strings.Index(s, substr)
+	if byteIdx < 0 {
+		return -1
+	}
+	return len([]rune(s[:byteIdx]))
+}
+
+// isSurfaceSafeDescriptor checks if the context surrounding an inner-thought
+// pattern is actually a surface-safe observation description.
+func isSurfaceSafeDescriptor(context string) bool {
+	safeTerms := []string{
+		"脸色", "眼神", "表情", "语气", "动作", "脚步",
+		"声音", "手势", "姿态", "嘴唇", "眉头", "手指",
+	}
+	for _, term := range safeTerms {
+		if strings.Contains(context, term) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkForbiddenKnowledge cross-references text against NeverRevealFacts and
+// character knowledge boundaries.
+//
+// GAP-008: Tries World Engine first via queryForbiddenFacts for POV characters.
+// Falls back to seedCharacterMap() only when WE is unavailable.
+//
+// GAP-001: Context window check — when a forbidden fact keyword is found,
+// examines surrounding text (±60 chars) for clustered related knowledge that
+// confirms the leak is semantic rather than coincidental.
+func checkForbiddenKnowledge(ctx context.Context, p *Plugin, text string, contract StoryContract, povNames []string) []string {
+	var issues []string
+
+	// ── POV name → WE character ID mapping ──
+	nameToWEID := map[string]string{
+		"宋晚": "song_wan", "江辞": "jiang_ci", "苏念北": "su_nianbei",
+	}
+
+	// ── GAP-008: Try World Engine first ──
+	weAvailable := p != nil && p.worldEngineDB != "" && p.worldEngineProject != ""
+	var forbiddenFromWE []ForbiddenFact
+	if weAvailable {
+		var povIDs []string
+		for _, name := range povNames {
+			if id, ok := nameToWEID[name]; ok {
+				povIDs = append(povIDs, id)
+			}
+		}
+		if len(povIDs) > 0 {
+			facts, err := p.queryForbiddenFacts(ctx, povIDs)
+			if err == nil && len(facts) > 0 {
+				forbiddenFromWE = facts
+			}
+		}
+	}
+
+	// ── Check NeverRevealFacts (globally forbidden) ──
+	for _, fact := range contract.NeverRevealFacts {
+		keywords := extractNeverRevealKeywords(fact)
+		for _, kw := range keywords {
+			idx := strings.Index(text, kw)
+			if idx < 0 {
+				continue
+			}
+			// Context window: extract ±60 runes around the match
+			runes := []rune(text)
+			ctxStart := idx
+			if ctxStart > 60 {
+				ctxStart -= 60
+			} else {
+				ctxStart = 0
+			}
+			ctxEnd := idx + len([]rune(kw)) + 60
+			if ctxEnd > len(runes) {
+				ctxEnd = len(runes)
+			}
+			contextWindow := string(runes[ctxStart:ctxEnd])
+
+			// Check if other forbidden keywords cluster in the same window
+			clusterCount := countForbiddenCluster(contextWindow, contract.NeverRevealFacts, kw)
+			if clusterCount > 0 {
+				issues = append(issues, fmt.Sprintf(
+					"never-reveal fact leak: keyword %q from %q (+%d related forbidden keywords in context window)",
+					kw, fact, clusterCount))
+			} else {
+				issues = append(issues, fmt.Sprintf(
+					"never-reveal fact leak: keyword %q from %q", kw, fact))
+			}
+			break
+		}
+	}
+
+	// ── WE-based forbidden fact check (primary data source) ──
+	if len(forbiddenFromWE) > 0 {
+		povSet := make(map[string]bool, len(povNames))
+		for _, name := range povNames {
+			povSet[name] = true
+		}
+		for _, fb := range forbiddenFromWE {
+			if !strings.Contains(text, fb.Statement) {
+				continue
+			}
+			// Check context window for clustering
+			clusterCount := countForbiddenFactCluster(text, fb.Statement, forbiddenFromWE)
+			msg := fmt.Sprintf("%s's WE-forbidden fact %q appears in text (sensitivity=%s)",
+				fb.ActorID, fb.Statement, fb.Sensitivity)
+			if clusterCount > 0 {
+				msg += fmt.Sprintf(" — %d related forbidden facts cluster nearby", clusterCount)
+			}
+			issues = append(issues, msg)
+		}
+		return issues
+	}
+
+	// ── Fallback: seedCharacterMap (when WE unavailable) ──
+	charMap := seedCharacterMap()
+	for _, povName := range povNames {
+		char, ok := charMap[povName]
+		if !ok {
+			continue
+		}
+		knownSet := make(map[string]bool)
+		for _, kf := range char.KnownFacts {
+			knownSet[kf] = true
+		}
+		for otherName, otherChar := range charMap {
+			if otherName == povName {
+				continue
+			}
+			for _, secret := range otherChar.Secrets {
+				idx := strings.Index(text, secret)
+				if idx < 0 || knownSet[secret] {
+					continue
+				}
+				// Context window: check if other secrets from same character cluster nearby
+				runes := []rune(text)
+				ctxStart := idx
+				if ctxStart > 60 {
+					ctxStart -= 60
+				} else {
+					ctxStart = 0
+				}
+				ctxEnd := idx + len([]rune(secret)) + 60
+				if ctxEnd > len(runes) {
+					ctxEnd = len(runes)
+				}
+				contextWindow := string(runes[ctxStart:ctxEnd])
+				clusterCount := countSecretCluster(contextWindow, otherChar.Secrets, secret)
+				if clusterCount > 0 {
+					issues = append(issues, fmt.Sprintf(
+						"%s appears to know %s's secret %q (+%d related secrets in context window) without documented exposure",
+						povName, otherName, secret, clusterCount))
+				} else {
+					issues = append(issues, fmt.Sprintf(
+						"%s appears to know %s's secret %q without documented exposure",
+						povName, otherName, secret))
+				}
+			}
+		}
+	}
+	return issues
+}
+
+// countForbiddenCluster counts how many OTHER NeverRevealFact keywords appear
+// in the context window around a matched keyword.
+func countForbiddenCluster(contextWindow string, allFacts []string, excludeKeyword string) int {
+	count := 0
+	for _, fact := range allFacts {
+		keywords := extractNeverRevealKeywords(fact)
+		for _, kw := range keywords {
+			if kw != excludeKeyword && strings.Contains(contextWindow, kw) {
+				count++
+				break // count each fact only once
+			}
+		}
+	}
+	return count
+}
+
+// countForbiddenFactCluster counts other ForbiddenFact statements clustered
+// near a matched statement in text.
+func countForbiddenFactCluster(text, matchedStmt string, allFacts []ForbiddenFact) int {
+	idx := strings.Index(text, matchedStmt)
+	if idx < 0 {
+		return 0
+	}
+	runes := []rune(text)
+	ctxStart := idx
+	if ctxStart > 60 {
+		ctxStart -= 60
+	} else {
+		ctxStart = 0
+	}
+	ctxEnd := idx + len([]rune(matchedStmt)) + 60
+	if ctxEnd > len(runes) {
+		ctxEnd = len(runes)
+	}
+	contextWindow := string(runes[ctxStart:ctxEnd])
+	count := 0
+	for _, fb := range allFacts {
+		if fb.Statement != matchedStmt && strings.Contains(contextWindow, fb.Statement) {
+			count++
+		}
+	}
+	return count
+}
+
+// countSecretCluster counts other secrets from the same character clustered
+// near a matched secret in a context window.
+func countSecretCluster(contextWindow string, allSecrets []string, excludeSecret string) int {
+	count := 0
+	for _, s := range allSecrets {
+		if s != excludeSecret && strings.Contains(contextWindow, s) {
+			count++
+		}
+	}
+	return count
+}
+
+// checkCausalReferences verifies that the chapter text references key details
+// that build upon prior chapter events (basic causal chain check).
+//
+// GAP-001: Also checks for temporal markers that should reference prior events
+// ("正如之前", "和上次一样", "意料之中"). If these appear without a nearby prior
+// event reference, flags them as dangling causal references.
+func checkCausalReferences(text string, chapterNum int) []string {
+	var issues []string
+	if chapterNum < 1 || chapterNum > len(AllChapters) {
+		return nil
+	}
+	ch := AllChapters[chapterNum-1]
+
+	// Check MustHitBeats / KeyDetails coverage
+	covered := countCoveredDetails(text, ch.KeyDetails)
+	if len(ch.KeyDetails) > 0 {
+		coverage := float64(covered) / float64(len(ch.KeyDetails))
+		if coverage < 0.5 {
+			issues = append(issues, fmt.Sprintf(
+				"KeyDetails coverage %.0f%% below 50%% (%d/%d details referenced in text)",
+				coverage*100, covered, len(ch.KeyDetails)))
+		}
+	}
+
+	// Check that open plot threads from prior chapters are referenced
+	var priorEventTerms []string
+	if chapterNum > 1 {
+		prevThreads := openPlotThreadsForChapter(chapterNum - 1)
+		for _, thread := range prevThreads {
+			if thread.Status == "active" || thread.Status == "progressed" {
+				if !threadReferenced(text, thread) {
+					issues = append(issues, fmt.Sprintf(
+						"active plot thread %q from prior chapter not causally connected in ch%02d text",
+						thread.Title, chapterNum))
+				}
+			}
+			// Collect thread titles and description terms as known prior event references
+			priorEventTerms = append(priorEventTerms, thread.Title)
+			descRunes := []rune(thread.Description)
+			for i := 0; i < len(descRunes)-2; i++ {
+				chunk := string(descRunes[i : i+2])
+				if !isFuncWord(chunk) {
+					priorEventTerms = append(priorEventTerms, chunk)
+				}
+			}
+		}
+		// Also collect prior chapter KeyDetails as known prior events
+		if chapterNum-2 >= 0 && chapterNum-2 < len(AllChapters) {
+			for _, kd := range AllChapters[chapterNum-2].KeyDetails {
+				priorEventTerms = append(priorEventTerms, kd)
+			}
+		}
+	}
+
+	// GAP-001: Temporal marker check
+	// Markers that imply a prior event — must have a nearby reference in text
+	temporalMarkers := []string{
+		"正如之前", "正如上次", "和上次一样", "意料之中",
+		"果然如此", "如他所料", "如她所料", "一如既往",
+		"和往常一样", "不出所料", "还记得上次",
+	}
+
+	for _, marker := range temporalMarkers {
+		markerIdx := strings.Index(text, marker)
+		if markerIdx < 0 {
+			continue
+		}
+		// ch01 has no prior events — any temporal marker is suspect
+		if chapterNum == 1 {
+			issues = append(issues, fmt.Sprintf(
+				"ch01 contains temporal marker %q implying prior events, but there is no prior chapter", marker))
+			continue
+		}
+		// For ch02+, check if any prior event term appears within ±80 runes
+		runes := []rune(text)
+		ctxStart := markerIdx
+		if ctxStart > 80 {
+			ctxStart -= 80
+		} else {
+			ctxStart = 0
+		}
+		ctxEnd := markerIdx + len([]rune(marker)) + 80
+		if ctxEnd > len(runes) {
+			ctxEnd = len(runes)
+		}
+		contextWindow := string(runes[ctxStart:ctxEnd])
+
+		hasPriorRef := false
+		for _, term := range priorEventTerms {
+			if strings.Contains(contextWindow, term) {
+				hasPriorRef = true
+				break
+			}
+		}
+		if !hasPriorRef {
+			issues = append(issues, fmt.Sprintf(
+				"temporal marker %q implies prior event but no prior event reference found in ±80 char context window", marker))
+		}
+	}
+	return issues
+}
+
+// checkSettingConsistency compares settings in chapter text against chapter
+// definitions and flags contradictions.
+func checkSettingConsistency(text string, chapterNum int, chaptersDef []ChapterDef) []string {
+	var issues []string
+	if chapterNum <= 0 || chapterNum > len(chaptersDef) {
+		return nil
+	}
+	ch := chaptersDef[chapterNum-1]
+
+	// Check time label presence
+	if ch.TimeLabel != "" {
+		timeTerms := strings.FieldsFunc(ch.TimeLabel, func(r rune) bool {
+			return r == '，' || r == ' ' || r == '年' || r == '秋' || r == '春' || r == '夏' || r == '冬'
+		})
+		for _, term := range timeTerms {
+			term = strings.TrimSpace(term)
+			if len([]rune(term)) >= 2 && !strings.Contains(text, term) {
+				// Only flag if the time label is specific enough to matter
+				if len([]rune(term)) >= 3 {
+					issues = append(issues, fmt.Sprintf(
+						"time setting %q (from TimeLabel %q) not referenced in chapter text",
+						term, ch.TimeLabel))
+				}
+				break
+			}
+		}
+	}
+
+	// Check that character states from chapter definition are reflected
+	for _, cc := range ch.Characters {
+		if cc.State != "" {
+			stateParts := strings.FieldsFunc(cc.State, func(r rune) bool {
+				return r == '，' || r == '、' || r == ' '
+			})
+			matched := 0
+			for _, part := range stateParts {
+				if len([]rune(part)) >= 2 && strings.Contains(text, part) {
+					matched++
+				}
+			}
+			if matched == 0 && len(stateParts) > 0 {
+				issues = append(issues, fmt.Sprintf(
+					"character %s state %q not reflected in chapter text",
+					cc.Name, cc.State))
+			}
+		}
+	}
+
+	// ── GAP-001: Contradictory setting detection ──
+
+	// Temperature contradictions: hot/cold in same scene without transition
+	tempPairs := [][2]string{
+		{"寒冷", "炎热"}, {"冰冷", "酷热"}, {"冷得", "热得"},
+		{"寒气", "热浪"}, {"凛冽", "闷热"},
+	}
+	for _, pair := range tempPairs {
+		idx1 := strings.Index(text, pair[0])
+		idx2 := strings.Index(text, pair[1])
+		if idx1 >= 0 && idx2 >= 0 && !hasNarrativeTransition(text, idx1, idx2) {
+			issues = append(issues, fmt.Sprintf(
+				"temperature contradiction: both %q and %q appear without narrative transition", pair[0], pair[1]))
+		}
+	}
+
+	// Lighting/time-of-day contradictions
+	lightPairs := [][2]string{
+		{"清晨", "深夜"}, {"天亮", "天黑"}, {"黎明", "黄昏"},
+		{"旭日", "夜幕"}, {"晨光", "月色"},
+	}
+	for _, pair := range lightPairs {
+		idx1 := strings.Index(text, pair[0])
+		idx2 := strings.Index(text, pair[1])
+		if idx1 >= 0 && idx2 >= 0 && !hasNarrativeTransition(text, idx1, idx2) {
+			issues = append(issues, fmt.Sprintf(
+				"lighting/time contradiction: both %q and %q appear without narrative transition", pair[0], pair[1]))
+		}
+	}
+
+	// Time-of-day progression: check for backward jumps
+	timePhases := []string{"早上", "上午", "中午", "下午", "傍晚", "晚上", "夜里", "凌晨"}
+	type timeHit struct {
+		term string
+		idx  int
+		rank int
+	}
+	var timeHits []timeHit
+	for rank, term := range timePhases {
+		idx := strings.Index(text, term)
+		if idx >= 0 {
+			timeHits = append(timeHits, timeHit{term, idx, rank})
+		}
+	}
+	for i := range timeHits {
+		for j := i + 1; j < len(timeHits); j++ {
+			if timeHits[j].idx > timeHits[i].idx && timeHits[j].rank < timeHits[i].rank {
+				if !hasNarrativeTransition(text, timeHits[i].idx, timeHits[j].idx) {
+					issues = append(issues, fmt.Sprintf(
+						"time-of-day regression: %q → %q without narrative transition",
+						timeHits[i].term, timeHits[j].term))
+				}
+			}
+		}
+	}
+
+	return issues
+}
+
+// hasNarrativeTransition checks if a time/temperature transition phrase exists
+// between two positions in text that would justify a setting change.
+func hasNarrativeTransition(text string, pos1, pos2 int) bool {
+	if pos1 > pos2 {
+		pos1, pos2 = pos2, pos1
+	}
+	segment := text[pos1:pos2]
+	transitionPhrases := []string{
+		"过了一会儿", "不久之后", "时间过去", "到了", "转眼",
+		"等到", "不知过了多久", "随后", "待", "时针",
+		"夜色降临", "天色渐", "温度渐渐", "天亮了",
+	}
+	for _, phrase := range transitionPhrases {
+		if strings.Contains(segment, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// ── Character Trait Profiles (mirrors world-engine/fixtures/zhongyaowei/character_profiles.yaml) ──
+// Data-driven trait definitions eliminate hardcoded switch statements.
+// When character_profiles.yaml changes, update these profiles to match.
+
+// traitVerbCategory groups action verbs that are inconsistent with a
+// character's personality traits, paired with a human-readable description
+// for violation messages.
+type traitVerbCategory struct {
+	CategoryDesc string   // e.g. "gentle/passive character using aggressive action"
+	Verbs        []string // action verbs inconsistent with this character
+}
+
+// characterTraitProfile mirrors the personality_traits and core_beliefs
+// from character_profiles.yaml for quality gate trait-action alignment checks.
+type characterTraitProfile struct {
+	NameCN            string              // Chinese character name
+	ForbiddenPatterns []string            // text patterns contradicting character voice
+	VerbCategories    []traitVerbCategory // action verb categories to check
+}
+
+var characterTraitProfiles = []characterTraitProfile{
+	{
+		NameCN: "江辞",
+		// personality_traits: 沉默, 站在某样东西后面, '嗯'是最高频回应, 走路慢半步
+		// core_beliefs: 我是负担, 保持距离是对别人好, 不表达就不会被拒绝
+		ForbiddenPatterns: []string{"我爱你", "我喜欢你", "和我在一起"},
+		VerbCategories: []traitVerbCategory{
+			{CategoryDesc: "gentle/passive character using aggressive action", Verbs: []string{"打", "摔", "推搡", "怒吼", "砸", "踹"}},
+			{CategoryDesc: "withdrawn character showing bold initiative", Verbs: []string{"勇敢面对", "毫不退缩", "挺身而出", "主动表白"}},
+		},
+	},
+	{
+		NameCN: "宋晚",
+		// personality_traits: 安静、素净、不争不抢, 从不追问, 回头看一眼
+		// core_beliefs: 人走了就不要追, 不期待就不会失望
+		ForbiddenPatterns: []string{"为什么不理我", "我需要你", "请不要走"},
+		VerbCategories: []traitVerbCategory{
+			{CategoryDesc: "independent character showing emotional dependence", Verbs: []string{"依赖", "离不开", "不能没有", "求你"}},
+			{CategoryDesc: "independent character using physical aggression", Verbs: []string{"打", "摔", "推搡", "扇", "踹"}},
+		},
+	},
+	{
+		NameCN: "苏念北",
+		// personality_traits: 观察者, 什么都知道但从不主动说, 说一半留一半
+		// core_beliefs: 有些事情不该由我说破, 旁观不代表不在乎
+		VerbCategories: []traitVerbCategory{
+			{CategoryDesc: "boundary-respecting observer using direct intervention", Verbs: []string{"拆穿", "当面质问", "直接干预", "毫不顾忌"}},
+		},
+	},
+}
+
+// checkCharacterPersonalityAlignment verifies that character actions in the
+// text align with their documented traits from seedCharacterMap.
+//
+// GAP-001: Also checks for action verbs inconsistent with character traits —
+// gentle characters using violence without trigger, fearful characters showing
+// bravery without catalyst.
+func checkCharacterPersonalityAlignment(text string) []string {
+	var issues []string
+	charMap := seedCharacterMap()
+
+	// Check strong beliefs for each character against text
+	for _, char := range charMap {
+		for _, belief := range char.Beliefs {
+			if belief.Strength < 0.85 {
+				continue
+			}
+			contradiction := findPersonalityContradiction(text, belief.Statement, char.Name)
+			if contradiction != "" {
+				issues = append(issues, fmt.Sprintf(
+					"%s personality contradiction: belief %q conflicts with text: %s",
+					char.Name, belief.Statement, contradiction))
+			}
+		}
+
+		// Check role-based behavior markers
+		roleIssue := checkRoleAlignment(text, char)
+		if roleIssue != "" {
+			issues = append(issues, fmt.Sprintf(
+				"%s role misalignment: %s", char.Name, roleIssue))
+		}
+
+		// GAP-001: Check trait-action verb inconsistency
+		traitIssue := checkTraitActionAlignment(text, char)
+		if traitIssue != "" {
+			issues = append(issues, fmt.Sprintf(
+				"%s trait-action misalignment: %s", char.Name, traitIssue))
+		}
+	}
+	return issues
+}
+
+// checkTraitActionAlignment checks if a character's actions in text are
+// inconsistent with their documented personality traits.
+// e.g. gentle character using violence without a visible trigger,
+// fearful character showing bravery without a narrative catalyst.
+func checkTraitActionAlignment(text string, c Character) string {
+	for _, profile := range characterTraitProfiles {
+		if profile.NameCN != c.Name {
+			continue
+		}
+		for _, cat := range profile.VerbCategories {
+			for _, verb := range cat.Verbs {
+				if strings.Contains(text, verb) && !hasTraitCatalyst(text, verb) {
+					return fmt.Sprintf("%s %q without narrative catalyst", cat.CategoryDesc, verb)
+				}
+			}
+		}
+		return "" // found matching profile, checked all categories
+	}
+	return ""
+}
+
+// hasTraitCatalyst checks if a narrative catalyst/trigger exists near an action
+// that would otherwise be inconsistent with a character's traits.
+// Looks for catalyst phrases within a ±50 char window around the action verb.
+func hasTraitCatalyst(text, actionVerb string) bool {
+	byteIdx := strings.Index(text, actionVerb)
+	if byteIdx < 0 {
+		return false
+	}
+	runes := []rune(text)
+	idx := len([]rune(text[:byteIdx])) // convert byte index to rune index
+	ctxStart := idx
+	if ctxStart > 50 {
+		ctxStart -= 50
+	} else {
+		ctxStart = 0
+	}
+	ctxEnd := idx + len([]rune(actionVerb)) + 50
+	if ctxEnd > len(runes) {
+		ctxEnd = len(runes)
+	}
+	contextWindow := string(runes[ctxStart:ctxEnd])
+
+	// Catalyst phrases: emotional triggers, external provocations, prior buildup
+	catalystPhrases := []string{
+		"忍无可忍", "忍不住", "终于", "被逼", "逼得",
+		"冲动", "失控", "愤怒", "崩溃", "绝望",
+		"不得不", "没办法", "情急之下", "顾不上了",
+		"急", "慌", "怕极了", "怒火",
+	}
+	for _, phrase := range catalystPhrases {
+		if strings.Contains(contextWindow, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+
+func findPersonalityContradiction(text, belief, charName string) string {
+	cMap := map[string]map[string]string{
+		"江辞": {
+			"我会拖慢她":     "追她",
+			"她好了就不需要我了": "表白",
+			"我是一个病人，不配拥有": "主动争取",
+		},
+		"宋晚": {
+			"人走了就不要追": "追上去",
+			"我不需要别人":   "主动靠近",
+		},
+		"苏念北": {
+			"江辞的决定是错的但我尊重他": "拆穿江辞",
+		},
+	}
+	if charPatterns, ok := cMap[charName]; ok {
+		for beliefPat, contraWord := range charPatterns {
+			if strings.Contains(belief, beliefPat) && strings.Contains(text, contraWord) {
+				return fmt.Sprintf("found %q in text while character believes %q", contraWord, beliefPat)
+			}
+		}
+	}
+	return ""
+}
+
+// checkRoleAlignment verifies that a character's actions in the text match
+// their role description, using data-driven ForbiddenPatterns from characterTraitProfiles.
+func checkRoleAlignment(text string, c Character) string {
+	for _, profile := range characterTraitProfiles {
+		if profile.NameCN != c.Name {
+			continue
+		}
+		for _, p := range profile.ForbiddenPatterns {
+			if strings.Contains(text, p) {
+				switch c.Name {
+				case "江辞":
+					return fmt.Sprintf("direct emotional expression %q violates withdrawn character", p)
+				case "宋晚":
+					return fmt.Sprintf("needy language %q contradicts independence", p)
+				}
+			}
+		}
+		return "" // found profile, checked all patterns
+	}
+	return ""
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 6. causalChainValidator
+//
+// Calls world-engine causal_check.py to validate per-chapter causal
+// chain integrity. Checks for dangling causes, orphan effects, and
+// unclosed consequences. Chapter 1 is skipped (no prior chain).
+// ═══════════════════════════════════════════════════════════════
+
+type causalChainValidator struct{ p *Plugin }
+
+func (v *causalChainValidator) Name() string { return "causal_chain" }
+
+func (v *causalChainValidator) Validate(ctx context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	n := v.p.chapterNum
+	if n <= 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 1.0,
+			Message: "chapter number not set", Severity: quality.Info,
+		}, nil
+	}
+
+	// Chapter 1 has no prior causal chain to validate
+	if n == 1 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 1.0,
+			Message: "ch01: no prior causal chain — causal check skipped", Severity: quality.Info,
+		}, nil
+	}
+
+	// Graceful degradation when World Engine is not configured
+	if v.p.worldEngineDB == "" || v.p.worldEngineProject == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 1.0,
+			Message:  "causal check skipped — World Engine not configured",
+			Severity: quality.Info,
+		}, nil
+	}
+
+	script := v.p.worldEngineProject + "/scripts/causal_check.py"
+	cmd := exec.CommandContext(ctx, "uv", "run", "python", script,
+		"--db", v.p.worldEngineDB,
+		"--world", zhongyaoweiWorldID,
+		"--chapter", fmt.Sprintf("%d", n),
+		"--json",
+	)
+	v.p.configureWorldEngineCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return quality.ValidationOutput{
+			Passed: false, Score: 30, Weight: 1.0,
+			Message:  fmt.Sprintf("causal_check.py failed: %v — stderr: %s", err, stderr.String()),
+			Severity: quality.Error,
+		}, nil
+	}
+
+	var result struct {
+		Chapter              int      `json:"chapter"`
+		Passed               bool     `json:"passed"`
+		CausalChainScore     float64  `json:"causal_chain_score"`
+		DanglingCauses       []string `json:"dangling_causes"`
+		OrphanEffects        []string `json:"orphan_effects"`
+		UnclosedConsequences []string `json:"unclosed_consequences"`
+		ChapterEventCount    int      `json:"chapter_event_count"`
+		TotalWorldEvents     int      `json:"total_world_events"`
+		Summary              string   `json:"summary"`
+	}
+
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		return quality.ValidationOutput{
+			Passed: false, Score: 20, Weight: 1.0,
+			Message:  fmt.Sprintf("causal_check.py JSON parse: %v", err),
+			Severity: quality.Error,
+		}, nil
+	}
+
+	// Evaluate: fail if score < 0.8, dangling causes exist, or orphan effects exist
+	var issues []string
+	passed := true
+	score := 100.0
+
+	if result.CausalChainScore < 0.8 {
+		passed = false
+		score -= 40
+		issues = append(issues, fmt.Sprintf("causal_chain_score %.2f below 0.8 threshold", result.CausalChainScore))
+	}
+
+	if len(result.DanglingCauses) > 0 {
+		passed = false
+		score -= float64(len(result.DanglingCauses)) * 15
+		issues = append(issues, fmt.Sprintf("%d dangling causes: %v", len(result.DanglingCauses), result.DanglingCauses))
+	}
+
+	if len(result.OrphanEffects) > 0 {
+		passed = false
+		score -= float64(len(result.OrphanEffects)) * 10
+		issues = append(issues, fmt.Sprintf("%d orphan effects: %v", len(result.OrphanEffects), result.OrphanEffects))
+	}
+
+	if len(result.UnclosedConsequences) > 0 {
+		score -= float64(len(result.UnclosedConsequences)) * 10
+		issues = append(issues, fmt.Sprintf("%d unclosed consequences: %v", len(result.UnclosedConsequences), result.UnclosedConsequences))
+	}
+
+	if score < 0 {
+		score = 0
+	}
+
+	details := map[string]interface{}{
+		"chapter":               n,
+		"causal_chain_score":    result.CausalChainScore,
+		"dangling_causes":       result.DanglingCauses,
+		"orphan_effects":        result.OrphanEffects,
+		"unclosed_consequences": result.UnclosedConsequences,
+		"chapter_event_count":   result.ChapterEventCount,
+		"total_world_events":    result.TotalWorldEvents,
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+
+	severity := quality.Info
+	if !passed {
+		if score < 40 {
+			severity = quality.Error
+		} else {
+			severity = quality.Warn
+		}
+	}
+
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   1.0,
+		Message:  fmt.Sprintf("causal chain: ch%02d — score=%.2f, %d issues", n, result.CausalChainScore, len(issues)),
+		Details:  details,
+		Severity: severity,
+	}, nil
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 7. semanticOverlapValidator
+//
+// Lightweight heuristic-based semantic analysis. Checks chapter text
+// for contradictions that keyword matching would miss:
+//   - Rapid sentiment polarity shifts within short windows
+//     (positive→negative jump within 3 sentences)
+//   - Contradictory statements about the same subject
+//     (e.g. "江辞 温暖" followed by "江辞 冰冷" without transition)
+//
+// This is NOT an LLM call — it uses term classification and
+// sliding-window detection. Results are Warning severity since
+// heuristics may produce false positives with literary prose.
+// ═══════════════════════════════════════════════════════════════
+
+type semanticOverlapValidator struct{ p *Plugin }
+
+func (v *semanticOverlapValidator) Name() string { return "semantic_overlap" }
+
+func (v *semanticOverlapValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+
+	n := v.p.chapterNum
+
+	sentences := splitChineseSentences(text)
+	if len(sentences) < 3 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message:  fmt.Sprintf("semantic overlap: ch%02d — %d sentences (too few)", n, len(sentences)),
+			Severity: quality.Info,
+		}, nil
+	}
+
+	var issues []string
+	score := 100.0
+
+	// ── Check 1: rapid sentiment shifts ──
+	sentimentIssues := detectSentimentShifts(sentences, 3)
+	for _, issue := range sentimentIssues {
+		score -= 10
+		issues = append(issues, issue)
+	}
+
+	// ── Check 2: contradictory statements about same subject ──
+	contradictionIssues := detectSubjectContradictions(sentences, 3)
+	for _, issue := range contradictionIssues {
+		score -= 15
+		issues = append(issues, issue)
+	}
+
+	passed := len(issues) == 0
+	if score < 0 {
+		score = 0
+	}
+
+	details := map[string]interface{}{
+		"chapter":        n,
+		"sentence_count": len(sentences),
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+
+	severity := quality.Info
+	if !passed {
+		severity = quality.Warn
+	}
+
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   0.5,
+		Message:  fmt.Sprintf("semantic overlap: ch%02d — %d possible semantic issues", n, len(issues)),
+		Details:  details,
+		Severity: severity,
+	}, nil
+}
+
+// ── Semantic Overlap Helpers ──
+
+// splitChineseSentences splits Chinese text into sentences using Chinese
+// and universal sentence-ending punctuation.
+func splitChineseSentences(text string) []string {
+	sep := func(r rune) bool {
+		return r == '。' || r == '！' || r == '？' || r == '；' || r == '\n'
+	}
+	parts := strings.FieldsFunc(text, sep)
+	var sentences []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if len([]rune(p)) >= 4 {
+			sentences = append(sentences, p)
+		}
+	}
+	return sentences
+}
+
+// positiveSentimentTerms and negativeSentimentTerms hold Chinese sentiment
+// terms for heuristic polarity classification.
+var (
+	positiveSentimentTerms = []string{
+		"温暖", "幸福", "开心", "快乐", "微笑", "安心", "满足", "欣喜",
+		"温柔", "平静", "释然", "感激", "期待", "希望", "勇气", "亲近",
+		"好转", "坦诚", "主动", "靠近", "信任",
+	}
+	negativeSentimentTerms = []string{
+		"痛苦", "悲伤", "绝望", "愤怒", "恐惧", "冷漠", "失落", "焦虑",
+		"无助", "孤独", "压抑", "苦涩", "哀伤", "窒息", "沉", "疏远",
+		"恶化", "隐瞒", "被动", "远离", "怀疑", "冰冷",
+	}
+)
+
+// classifySentiment returns 1 for positive, -1 for negative, 0 for neutral.
+func classifySentiment(sentence string) int {
+	pos, neg := 0, 0
+	for _, term := range positiveSentimentTerms {
+		if strings.Contains(sentence, term) {
+			pos++
+		}
+	}
+	for _, term := range negativeSentimentTerms {
+		if strings.Contains(sentence, term) {
+			neg++
+		}
+	}
+	if pos > neg {
+		return 1
+	}
+	if neg > pos {
+		return -1
+	}
+	return 0
+}
+
+// detectSentimentShifts finds rapid sentiment polarity changes within a
+// sliding window of N sentences. Returns issues for each detected shift.
+func detectSentimentShifts(sentences []string, window int) []string {
+	var issues []string
+	for i := 0; i < len(sentences)-1; i++ {
+		curr := classifySentiment(sentences[i])
+		if curr == 0 {
+			continue
+		}
+		end := i + window
+		if end > len(sentences) {
+			end = len(sentences)
+		}
+		for j := i + 1; j < end; j++ {
+			next := classifySentiment(sentences[j])
+			if next != 0 && next != curr {
+				issues = append(issues, fmt.Sprintf(
+					"rapid sentiment shift: sentence %d (%s) → sentence %d (%s) within %d-sentence window",
+					i+1, trimSentimentSample(sentences[i]), j+1, trimSentimentSample(sentences[j]), window))
+				break // one issue per anchor sentence
+			}
+		}
+	}
+	return issues
+}
+
+// subjectTerms lists named entities and concept keywords tracked for
+// contradictory-statement detection.
+var subjectTerms = []string{
+	"江辞", "宋晚", "苏念北", "沈医生", "林护士",
+	"药", "病", "医院", "学校", "家",
+}
+
+// detectSubjectContradictions finds contradictory statements about the
+// same subject within a sliding window of sentences.
+func detectSubjectContradictions(sentences []string, window int) []string {
+	var issues []string
+	for i := 0; i < len(sentences)-1; i++ {
+		subjects := findSubjects(sentences[i])
+		if len(subjects) == 0 {
+			continue
+		}
+		end := i + window
+		if end > len(sentences) {
+			end = len(sentences)
+		}
+		for j := i + 1; j < end; j++ {
+			otherSubjects := findSubjects(sentences[j])
+			for _, subj := range subjects {
+				for _, otherSubj := range otherSubjects {
+					if subj == otherSubj && hasContradictoryPredicate(sentences[i], sentences[j]) {
+						issues = append(issues, fmt.Sprintf(
+							"contradictory statements about %q: s%d %q vs s%d %q",
+							subj, i+1, trimSentimentSample(sentences[i]),
+							j+1, trimSentimentSample(sentences[j])))
+						goto nextSentence
+					}
+				}
+			}
+		nextSentence:
+		}
+	}
+	return issues
+}
+
+func findSubjects(sentence string) []string {
+	var found []string
+	for _, subj := range subjectTerms {
+		if strings.Contains(sentence, subj) {
+			found = append(found, subj)
+		}
+	}
+	return found
+}
+
+// contradictoryPredicatePairs defines term pairs that are semantically
+// opposites when applied to the same subject.
+var contradictoryPredicatePairs = [][2]string{
+	{"温暖", "冰冷"}, {"亲近", "疏远"}, {"靠近", "远离"},
+	{"好转", "恶化"}, {"希望", "绝望"}, {"信任", "怀疑"},
+	{"坦诚", "隐瞒"}, {"主动", "被动"},
+}
+
+func hasContradictoryPredicate(s1, s2 string) bool {
+	for _, pair := range contradictoryPredicatePairs {
+		if strings.Contains(s1, pair[0]) && strings.Contains(s2, pair[1]) {
+			return true
+		}
+		if strings.Contains(s1, pair[1]) && strings.Contains(s2, pair[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+func trimSentimentSample(s string) string {
+	runes := []rune(s)
+	if len(runes) > 20 {
+		return string(runes[:20]) + "..."
+	}
+	return s
 }
