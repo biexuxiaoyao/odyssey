@@ -8,6 +8,57 @@ import (
 
 const zhongyaoweiWorldID = "zhongyaowei_world"
 
+const MAX_PROMPT_TOKENS = 96000
+
+type promptPriority int
+
+const (
+	priorityCritical promptPriority = iota
+	priorityHigh
+	priorityMedium
+	priorityLow
+)
+
+type promptSection struct {
+	name     string
+	content  string
+	priority promptPriority
+}
+
+// estimateTokens returns a rough token count for mixed Chinese/English text.
+// Chinese chars: ~1 token per 1.5 chars; ASCII: ~1 token per 4 chars.
+func estimateTokens(text string) int {
+	var chinese, ascii, other int
+	for _, r := range text {
+		if r >= 0x4e00 && r <= 0x9fff {
+			chinese++
+		} else if r < 128 {
+			ascii++
+		} else {
+			other++
+		}
+	}
+	return chinese*2/3 + ascii/4 + other/2
+}
+
+// truncateToTokenBudget truncates text to fit within maxTokens using binary search.
+func truncateToTokenBudget(text string, maxTokens int) string {
+	runes := []rune(text)
+	lo, hi := 0, len(runes)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if estimateTokens(string(runes[:mid])) <= maxTokens {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	if lo >= len(runes) {
+		return text
+	}
+	return string(runes[:lo]) + "\n[本节因 Token 预算限制已截断，剩余内容已省略]\n"
+}
+
 // StoryContract is the executable story boundary for one chapter.
 // It is derived from existing chapter, seeder, and world-engine fixtures rather
 // than maintained as a fourth source of truth.
@@ -173,96 +224,229 @@ func (p *Plugin) buildChapterRenderPackage(n int, summaries string) ChapterRende
 
 func (pkg ChapterRenderPackage) Prompt() string {
 	var b strings.Builder
-	b.WriteString(BuildChapterPrompt(pkg.Chapter))
+	usedTokens := 0
 
-	if pkg.PreviousSummary != "" {
-		b.WriteString("\n=== 前文提要 ===\n")
-		b.WriteString(pkg.PreviousSummary)
-		b.WriteString("\n")
-	}
-	if pkg.PreviousText != "" {
-		b.WriteString(pkg.PreviousText)
-	}
-
-	b.WriteString("\n=== StoryContract：主线与世界规则 ===\n")
-	b.WriteString(fmt.Sprintf("- 世界：%s\n", pkg.Contract.Title))
-	b.WriteString(fmt.Sprintf("- 主线：%s\n", pkg.Contract.Mainline))
-	if pkg.Contract.VolumeGoal != "" {
-		b.WriteString(fmt.Sprintf("- 卷目标：%s\n", pkg.Contract.VolumeGoal))
-	}
-	if pkg.Contract.ChapterGoal != "" {
-		b.WriteString(fmt.Sprintf("- 本章目标：%s\n", pkg.Contract.ChapterGoal))
-	}
-	writeBulletSection(&b, "世界规则", pkg.Contract.WorldRules)
-	writeBulletSection(&b, "永不揭示", pkg.Contract.NeverRevealFacts)
-
-	if len(pkg.Contract.ActiveThreads) > 0 {
-		b.WriteString("\n当前情节线状态：\n")
-		for _, thread := range pkg.Contract.ActiveThreads {
-			b.WriteString(fmt.Sprintf("- %s：%s。%s\n", thread.Title, statusLabel(thread.Status), thread.Description))
+	sections := pkg.buildPromptSections()
+	for _, sec := range sections {
+		if sec.content == "" {
+			continue
 		}
-	}
-	if len(pkg.Contract.RelevantGoals) > 0 {
-		b.WriteString("\n相关叙事目标：\n")
-		for _, goal := range pkg.Contract.RelevantGoals {
-			b.WriteString(fmt.Sprintf("- %s：%s\n", goal.Title, goal.Description))
-		}
-	}
-	if len(pkg.Contract.RelevantObjects) > 0 {
-		b.WriteString("\n相关物件轨迹：\n")
-		for _, obj := range pkg.Contract.RelevantObjects {
-			b.WriteString(fmt.Sprintf("- %s：%s；状态=%s；意义=%s\n", obj.Name, obj.Description, obj.Status, obj.Significance))
-		}
-	}
+		secTokens := estimateTokens(sec.content)
 
-	b.WriteString("\n=== WorldStateSnapshot：本章世界快照 ===\n")
-	if len(pkg.Snapshot.InitializationIssues) > 0 {
-		b.WriteString("初始化告警：\n")
-		for _, issue := range pkg.Snapshot.InitializationIssues {
-			b.WriteString(fmt.Sprintf("- %s\n", issue))
+		if usedTokens+secTokens <= MAX_PROMPT_TOKENS {
+			b.WriteString(sec.content)
+			usedTokens += secTokens
+			continue
 		}
-	}
-	if len(pkg.Snapshot.CharacterStates) > 0 {
-		b.WriteString("角色当前状态：\n")
-		for _, ch := range pkg.Snapshot.CharacterStates {
-			b.WriteString(fmt.Sprintf("- %s：mood=%s；beliefs=%s；goals=%s\n",
-				ch.Name, ch.Mood, compactBeliefs(ch.Beliefs), strings.Join(ch.Goals, " / ")))
+
+		switch sec.priority {
+		case priorityCritical:
+			b.WriteString(sec.content)
+			usedTokens += secTokens
+		case priorityHigh:
+			remaining := MAX_PROMPT_TOKENS - usedTokens
+			if remaining > 100 {
+				truncated := truncateToTokenBudget(sec.content, remaining)
+				b.WriteString(truncated)
+				usedTokens = MAX_PROMPT_TOKENS
+			}
+		case priorityMedium:
+			remaining := MAX_PROMPT_TOKENS - usedTokens
+			if remaining > 50 {
+				truncated := truncateToTokenBudget(sec.content, remaining)
+				b.WriteString(truncated)
+				usedTokens = MAX_PROMPT_TOKENS
+			}
+		case priorityLow:
+			// skip entirely when over budget
 		}
-	}
-	writeBulletSection(&b, "POV 已知事实", pkg.Snapshot.KnownFacts)
-	if len(pkg.Snapshot.ForbiddenFacts) > 0 {
-		b.WriteString("\nPOV 禁止知道/禁止直写事实：\n")
-		for _, fact := range pkg.Snapshot.ForbiddenFacts {
-			b.WriteString(fmt.Sprintf("- [%s] %s\n", fact.Sensitivity, fact.Statement))
-		}
-	}
-	writeBulletSection(&b, "水下世界事件（正文不直接解释，但要塑造水面表现）", pkg.Snapshot.RecentUnderwater)
-	writeBulletSection(&b, "未闭合后果", pkg.Snapshot.OpenConsequences)
-
-	b.WriteString("\n=== 渲染指令 ===\n")
-	b.WriteString("- 只写读者能看到的水面内容；水下动机通过动作、距离、沉默、物件和气味留下痕迹。\n")
-	b.WriteString("- 不要把水下摘要改写成解释性旁白，不要替非 POV 角色直接剖白。\n")
-	b.WriteString("- 若正文需要显著行为，必须能在 StoryContract 或 WorldStateSnapshot 中找到根因。\n")
-
-	// ── 1. NPC 时间线：非POV角色在本章窗口内的经历 ──
-	npcTimeline := buildNPCTimelineSection(pkg)
-	if npcTimeline != "" {
-		b.WriteString(npcTimeline)
-	}
-
-	// ── 2. 因果上下文：本章活跃的因果链 ──
-	causalSection := buildCausalContextSection(pkg)
-	if causalSection != "" {
-		b.WriteString(causalSection)
-	}
-
-	// ── 3. 世界规则提醒：标注本章关键度 ──
-	rulesSection := buildWorldRulesSection(pkg)
-	if rulesSection != "" {
-		b.WriteString(rulesSection)
 	}
 
 	return b.String()
+}
+
+// buildPromptSections constructs each prompt section independently with a
+// priority tag. Sections are returned in the original document order so the
+// output is identical to the prior implementation when under the token budget.
+func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
+	var sections []promptSection
+
+	// CRITICAL: Chapter definition
+	sections = append(sections, promptSection{
+		name: "ChapterPrompt", content: BuildChapterPrompt(pkg.Chapter), priority: priorityCritical,
+	})
+
+	// MEDIUM: 前文提要
+	if pkg.PreviousSummary != "" {
+		var sb strings.Builder
+		sb.WriteString("\n=== 前文提要 ===\n")
+		sb.WriteString(pkg.PreviousSummary)
+		sb.WriteString("\n")
+		sections = append(sections, promptSection{
+			name: "PreviousSummary", content: sb.String(), priority: priorityMedium,
+		})
+	}
+
+	// LOW: 前文正文
+	if pkg.PreviousText != "" {
+		sections = append(sections, promptSection{
+			name: "PreviousText", content: pkg.PreviousText, priority: priorityLow,
+		})
+	}
+
+	// CRITICAL: StoryContract core (header + world info + world rules + never reveal)
+	var contractBuilder strings.Builder
+	contractBuilder.WriteString("\n=== StoryContract：主线与世界规则 ===\n")
+	contractBuilder.WriteString(fmt.Sprintf("- 世界：%s\n", pkg.Contract.Title))
+	contractBuilder.WriteString(fmt.Sprintf("- 主线：%s\n", pkg.Contract.Mainline))
+	if pkg.Contract.VolumeGoal != "" {
+		contractBuilder.WriteString(fmt.Sprintf("- 卷目标：%s\n", pkg.Contract.VolumeGoal))
+	}
+	if pkg.Contract.ChapterGoal != "" {
+		contractBuilder.WriteString(fmt.Sprintf("- 本章目标：%s\n", pkg.Contract.ChapterGoal))
+	}
+	writeBulletSection(&contractBuilder, "世界规则", pkg.Contract.WorldRules)
+	writeBulletSection(&contractBuilder, "永不揭示", pkg.Contract.NeverRevealFacts)
+	sections = append(sections, promptSection{
+		name: "StoryContractCore", content: contractBuilder.String(), priority: priorityCritical,
+	})
+
+	// MEDIUM: ActiveThreads
+	if len(pkg.Contract.ActiveThreads) > 0 {
+		var sb strings.Builder
+		sb.WriteString("\n当前情节线状态：\n")
+		for _, thread := range pkg.Contract.ActiveThreads {
+			sb.WriteString(fmt.Sprintf("- %s：%s。%s\n", thread.Title, statusLabel(thread.Status), thread.Description))
+		}
+		sections = append(sections, promptSection{
+			name: "ActiveThreads", content: sb.String(), priority: priorityMedium,
+		})
+	}
+
+	// MEDIUM: RelevantGoals
+	if len(pkg.Contract.RelevantGoals) > 0 {
+		var sb strings.Builder
+		sb.WriteString("\n相关叙事目标：\n")
+		for _, goal := range pkg.Contract.RelevantGoals {
+			sb.WriteString(fmt.Sprintf("- %s：%s\n", goal.Title, goal.Description))
+		}
+		sections = append(sections, promptSection{
+			name: "RelevantGoals", content: sb.String(), priority: priorityMedium,
+		})
+	}
+
+	// MEDIUM: RelevantObjects
+	if len(pkg.Contract.RelevantObjects) > 0 {
+		var sb strings.Builder
+		sb.WriteString("\n相关物件轨迹：\n")
+		for _, obj := range pkg.Contract.RelevantObjects {
+			sb.WriteString(fmt.Sprintf("- %s：%s；状态=%s；意义=%s\n", obj.Name, obj.Description, obj.Status, obj.Significance))
+		}
+		sections = append(sections, promptSection{
+			name: "RelevantObjects", content: sb.String(), priority: priorityMedium,
+		})
+	}
+
+	// MEDIUM: WorldStateSnapshot header + initialization issues
+	var snapshotHeader strings.Builder
+	snapshotHeader.WriteString("\n=== WorldStateSnapshot：本章世界快照 ===\n")
+	if len(pkg.Snapshot.InitializationIssues) > 0 {
+		snapshotHeader.WriteString("初始化告警：\n")
+		for _, issue := range pkg.Snapshot.InitializationIssues {
+			snapshotHeader.WriteString(fmt.Sprintf("- %s\n", issue))
+		}
+	}
+	sections = append(sections, promptSection{
+		name: "WorldStateHeader", content: snapshotHeader.String(), priority: priorityMedium,
+	})
+
+	// LOW: CharacterStates details
+	if len(pkg.Snapshot.CharacterStates) > 0 {
+		var sb strings.Builder
+		sb.WriteString("角色当前状态：\n")
+		for _, ch := range pkg.Snapshot.CharacterStates {
+			sb.WriteString(fmt.Sprintf("- %s：mood=%s；beliefs=%s；goals=%s\n",
+				ch.Name, ch.Mood, compactBeliefs(ch.Beliefs), strings.Join(ch.Goals, " / ")))
+		}
+		sections = append(sections, promptSection{
+			name: "CharacterStates", content: sb.String(), priority: priorityLow,
+		})
+	}
+
+	// HIGH: KnownFacts
+	var knownFactsBuilder strings.Builder
+	writeBulletSection(&knownFactsBuilder, "POV 已知事实", pkg.Snapshot.KnownFacts)
+	if knownFactsBuilder.Len() > 0 {
+		sections = append(sections, promptSection{
+			name: "KnownFacts", content: knownFactsBuilder.String(), priority: priorityHigh,
+		})
+	}
+
+	// HIGH: ForbiddenFacts
+	if len(pkg.Snapshot.ForbiddenFacts) > 0 {
+		var sb strings.Builder
+		sb.WriteString("\nPOV 禁止知道/禁止直写事实：\n")
+		for _, fact := range pkg.Snapshot.ForbiddenFacts {
+			sb.WriteString(fmt.Sprintf("- [%s] %s\n", fact.Sensitivity, fact.Statement))
+		}
+		sections = append(sections, promptSection{
+			name: "ForbiddenFacts", content: sb.String(), priority: priorityHigh,
+		})
+	}
+
+	// LOW: Underwater events list
+	var underwaterBuilder strings.Builder
+	writeBulletSection(&underwaterBuilder, "水下世界事件（正文不直接解释，但要塑造水面表现）", pkg.Snapshot.RecentUnderwater)
+	if underwaterBuilder.Len() > 0 {
+		sections = append(sections, promptSection{
+			name: "UnderwaterEvents", content: underwaterBuilder.String(), priority: priorityLow,
+		})
+	}
+
+	// LOW: OpenConsequences
+	var consequencesBuilder strings.Builder
+	writeBulletSection(&consequencesBuilder, "未闭合后果", pkg.Snapshot.OpenConsequences)
+	if consequencesBuilder.Len() > 0 {
+		sections = append(sections, promptSection{
+			name: "OpenConsequences", content: consequencesBuilder.String(), priority: priorityLow,
+		})
+	}
+
+	// CRITICAL: 渲染指令
+	var renderBuilder strings.Builder
+	renderBuilder.WriteString("\n=== 渲染指令 ===\n")
+	renderBuilder.WriteString("- 只写读者能看到的水面内容；水下动机通过动作、距离、沉默、物件和气味留下痕迹。\n")
+	renderBuilder.WriteString("- 不要把水下摘要改写成解释性旁白，不要替非 POV 角色直接剖白。\n")
+	renderBuilder.WriteString("- 若正文需要显著行为，必须能在 StoryContract 或 WorldStateSnapshot 中找到根因。\n")
+	sections = append(sections, promptSection{
+		name: "RenderInstructions", content: renderBuilder.String(), priority: priorityCritical,
+	})
+
+	// HIGH: NPC时间线
+	npcTimeline := buildNPCTimelineSection(pkg)
+	if npcTimeline != "" {
+		sections = append(sections, promptSection{
+			name: "NPCTimeline", content: npcTimeline, priority: priorityHigh,
+		})
+	}
+
+	// HIGH: 因果上下文
+	causalSection := buildCausalContextSection(pkg)
+	if causalSection != "" {
+		sections = append(sections, promptSection{
+			name: "CausalContext", content: causalSection, priority: priorityHigh,
+		})
+	}
+
+	// MEDIUM: 世界规则提醒
+	rulesSection := buildWorldRulesSection(pkg)
+	if rulesSection != "" {
+		sections = append(sections, promptSection{
+			name: "WorldRulesReminder", content: rulesSection, priority: priorityMedium,
+		})
+	}
+
+	return sections
 }
 
 // buildNPCTimelineSection formats non-POV character experiences from the

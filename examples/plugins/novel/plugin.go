@@ -100,6 +100,12 @@ type Plugin struct {
 	// Retry tracking for quality gate failures
 	retryCount int
 	maxRetries int
+
+	// 品质门是否通过（由 executeEnhanced 设置，processChapterOutput 消费）
+	qualityGatePassed bool
+
+	// 上一次运行的任务 ID（供 ReDriveFlaggedChapters 使用）
+	lastTaskID string
 }
 
 func NewPlugin() *Plugin {
@@ -202,14 +208,115 @@ func stateName(n int, chapterMode bool) string {
 
 func (p *Plugin) Execute(ctx context.Context, ec plugins.ExecutionContext) error {
 	if ec.State == "outline" {
-		time.Sleep(time.Duration(1+rand.Intn(3)) * time.Millisecond)
-		return nil
+		if !p.enhanced || len(p.chaptersDef) == 0 {
+			time.Sleep(time.Duration(1+rand.Intn(3)) * time.Millisecond)
+			return nil
+		}
+		return p.executeOutlinePreValidation(ctx, ec)
 	}
 
 	if p.enhanced {
 		return p.executeEnhanced(ctx, ec)
 	}
 	return p.executeLegacy(ctx, ec)
+}
+
+// executeOutlinePreValidation performs StoryContract pre-validation during the
+// outline phase before any chapter generation begins. It audits every chapter
+// definition for required fields (KeyDetails, POV, MustHitBeats, ForbiddenMoves)
+// and stores a structured audit report as an artifact.
+func (p *Plugin) executeOutlinePreValidation(ctx context.Context, ec plugins.ExecutionContext) error {
+	type chapterAudit struct {
+		Chapter int      `json:"chapter"`
+		Title   string   `json:"title"`
+		POV     string   `json:"pov"`
+		Issues  []string `json:"issues"`
+	}
+
+	type storyContractAudit struct {
+		Passed   bool           `json:"passed"`
+		Summary  string         `json:"summary"`
+		Chapters []chapterAudit `json:"chapters"`
+	}
+
+	var report storyContractAudit
+	report.Passed = true
+	var totalIssues int
+
+	for i, ch := range p.chaptersDef {
+		n := i + 1
+		audit := chapterAudit{Chapter: n, Title: ch.Title, POV: ch.POV}
+		contract := BuildStoryContract(ch)
+
+		// Check 1: KeyDetails must be non-empty
+		if len(ch.KeyDetails) == 0 {
+			audit.Issues = append(audit.Issues, "KeyDetails is empty — chapter has no structural anchors")
+		}
+
+		// Check 2: POV character mapping must exist
+		povIDs := p.povForChapter(n)
+		if len(povIDs) == 0 {
+			audit.Issues = append(audit.Issues, fmt.Sprintf("no POV character mapping for %q", ch.POV))
+		}
+
+		// Check 3: MustHitBeats must be defined
+		if len(contract.MustHitBeats) == 0 {
+			audit.Issues = append(audit.Issues, "MustHitBeats is empty — no required beats defined")
+		}
+
+		// Check 4: ForbiddenMoves must be defined
+		if len(contract.ForbiddenMoves) == 0 {
+			audit.Issues = append(audit.Issues, "ForbiddenMoves is empty — no constraints defined")
+		}
+
+		if len(audit.Issues) > 0 {
+			report.Passed = false
+			totalIssues += len(audit.Issues)
+		}
+		report.Chapters = append(report.Chapters, audit)
+	}
+
+	if report.Passed {
+		report.Summary = fmt.Sprintf("StoryContract pre-validation passed: all %d chapters have complete framework definitions", len(p.chaptersDef))
+	} else {
+		report.Summary = fmt.Sprintf("StoryContract pre-validation FAILED: %d issues across chapters", totalIssues)
+	}
+
+	// Store audit report as artifact
+	if p.artifactStore != nil {
+		reportJSON, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal story contract audit: %w", err)
+		}
+		art := artifact.Artifact{
+			ID:        p.artifactStore.NewID(),
+			TaskID:    ec.TaskID,
+			Type:      artifact.TypeDocument,
+			Name:      "story_contract_audit.json",
+			Path:      "audit/story_contract_audit.json",
+			SizeBytes: int64(len(reportJSON)),
+			Metadata: map[string]interface{}{
+				"passed":  report.Passed,
+				"summary": report.Summary,
+			},
+		}
+		if err := p.artifactStore.Create(ctx, art); err != nil {
+			return fmt.Errorf("store story contract audit: %w", err)
+		}
+	}
+
+	fmt.Printf("  📋 outline phase: StoryContract pre-validation — %s\n", report.Summary)
+	if !report.Passed {
+		for _, ch := range report.Chapters {
+			if len(ch.Issues) > 0 {
+				for _, issue := range ch.Issues {
+					fmt.Printf("    · ch%02d %q: %s\n", ch.Chapter, ch.Title, issue)
+				}
+			}
+		}
+	}
+
+	return nil
 }
 
 func (p *Plugin) executeLegacy(_ context.Context, ec plugins.ExecutionContext) error {
@@ -253,6 +360,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 
 	var text string
 	var err error
+	var gatePassed bool
 	currentPrompt := prompt
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		text, err = p.llm.Generate(ctx, currentPrompt)
@@ -271,15 +379,12 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 		// ── 品质门自检：运行所有已注册的校验器 ──
 		var validationResults []quality.ValidationOutput
 
-		chValidator := &chapterValidator{p: p}
-		if chResult, chErr := chValidator.Validate(ctx, quality.ValidationInput{}); chErr == nil {
-			validationResults = append(validationResults, chResult)
-		}
+		validators := p.buildValidators()
 
-		if p.worldEngineDB != "" && p.worldEngineProject != "" {
-			epValidator := &epistemicValidator{p: p}
-			if epResult, epErr := epValidator.Validate(ctx, quality.ValidationInput{}); epErr == nil {
-				validationResults = append(validationResults, epResult)
+		for _, v := range validators {
+			result, err := v.Validate(ctx, quality.ValidationInput{})
+			if err == nil {
+				validationResults = append(validationResults, result)
 			}
 		}
 
@@ -291,6 +396,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 			}
 		}
 		if allPassed {
+			gatePassed = true
 			break
 		}
 
@@ -303,6 +409,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 		}
 	}
 
+	p.qualityGatePassed = gatePassed
 	p.chapterText = text
 	p.chapters = append(p.chapters, text)
 	p.wordCount += len(wordSplit(text))
@@ -457,6 +564,28 @@ func (p *Plugin) ChapterTexts() []string { return p.chapters }
 // WireUp registers novel-specific hooks and validators with the IntegratedRuntime.
 // When enhanced mode is active and chapter definitions are provided, it also seeds
 // initial knowledge.
+// buildValidators returns all validators for this plugin.
+// This is the single source of truth — WireUp registers them and executeEnhanced
+// runs them during generation retries. Add new validators here only.
+func (p *Plugin) buildValidators() []quality.Validator {
+	validators := []quality.Validator{
+		&chapterValidator{p: p},
+		&structuralComplianceValidator{p: p},
+		&characterConsistencyValidator{p: p},
+		&continuityValidator{p: p},
+		&sensorialConsistencyValidator{p: p},
+		&semanticOverlapValidator{p: p},
+		&worldRulesComplianceValidator{p: p},
+	}
+	if p.worldEngineDB != "" {
+		validators = append(validators,
+			&epistemicValidator{p: p},
+			&causalChainValidator{p: p},
+		)
+	}
+	return validators
+}
+
 func (p *Plugin) WireUp(rt NovelRuntime) error {
 	if !p.enhanced {
 		return nil
@@ -492,31 +621,10 @@ func (p *Plugin) WireUp(rt NovelRuntime) error {
 		return fmt.Errorf("register completed hook: %w", err)
 	}
 
-	if err := rt.RegisterValidator(&chapterValidator{p: p}); err != nil {
-		return fmt.Errorf("register chapter_output validator: %w", err)
-	}
-
-	// Register World Engine causal chain validator
-	if p.worldEngineDB != "" {
-		if err := rt.RegisterValidator(&epistemicValidator{p: p}); err != nil {
-			return fmt.Errorf("register epistemic validator: %w", err)
+	for _, v := range p.buildValidators() {
+		if err := rt.RegisterValidator(v); err != nil {
+			return fmt.Errorf("register %s validator: %w", v.Name(), err)
 		}
-	}
-
-	if err := rt.RegisterValidator(&structuralComplianceValidator{p: p}); err != nil {
-		return fmt.Errorf("register structural_compliance validator: %w", err)
-	}
-	if err := rt.RegisterValidator(&characterConsistencyValidator{p: p}); err != nil {
-		return fmt.Errorf("register character_consistency validator: %w", err)
-	}
-	if err := rt.RegisterValidator(&continuityValidator{p: p}); err != nil {
-		return fmt.Errorf("register continuity validator: %w", err)
-	}
-	if err := rt.RegisterValidator(&sensorialConsistencyValidator{p: p}); err != nil {
-		return fmt.Errorf("register sensorial_consistency validator: %w", err)
-	}
-	if err := rt.RegisterValidator(&worldRulesComplianceValidator{p: p}); err != nil {
-		return fmt.Errorf("register world_rules_compliance validator: %w", err)
 	}
 
 	return nil
@@ -842,6 +950,23 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 	// Generate chapter summary for context injection in future chapters
 	summary := p.generateChapterSummary(chapterNum, text)
 	p.chapterSummaries = append(p.chapterSummaries, summary)
+
+	// 记录任务 ID（供 ReDriveFlaggedChapters 使用）
+	p.lastTaskID = input.TaskID
+
+	// ── 章节闭环报告（Enhanced 模式）──
+	if p.enhanced {
+		closureReport := p.generateChapterClosure(ctx, chapterNum, p.qualityGatePassed)
+		if err := p.storeClosureReport(ctx, input.TaskID, closureReport); err != nil {
+			fmt.Printf("  ⚠ closure report ch%02d: %v\n", chapterNum, err)
+		} else {
+			fmt.Printf("  📊 ch%02d 闭环: score=%.2f, advanced=%d, stalled=%d, gates=%v\n",
+				chapterNum, closureReport.ClosureScore,
+				len(closureReport.PlotThreadsAdvanced),
+				len(closureReport.PlotThreadsStalled),
+				closureReport.QualityGatePassed)
+		}
+	}
 
 	// Produce knowledge writes from chapter definition
 	var writes []fsm.KnowledgeWrite

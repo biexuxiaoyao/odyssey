@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
@@ -211,7 +213,7 @@ func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
 	report.UnresolvedForeshadowing = foreshadowingGaps
 
 	// ── 2. Plot threads: resolved_chapter ≤ 25 but status != resolved ──
-	threadGaps := collectPlotThreadGaps()
+	threadGaps := p.collectPlotThreadGaps()
 	report.UnresolvedThreads = threadGaps
 
 	// ── 3. Orphaned objects: trajectory_type = "伏笔回收" 且未闭合 ──
@@ -291,18 +293,8 @@ func collectForeshadowingGaps() []ForeshadowingGap {
 	return gaps
 }
 
-func collectPlotThreadGaps() []PlotThreadGap {
-	// Resolved chapters match the knowledge seeder definitions.
-	threadResolved := map[string]int{
-		"药味联结":  22,
-		"江辞的退缩": 9,
-		"宋晚的不追问": 20,
-		"苏念北的契约": 24,
-		"车站错过":   24,
-		"婚礼的雨":   24,
-		"药盒误信":   24,
-		"米兰味道":   22,
-	}
+func (p *Plugin) collectPlotThreadGaps() []PlotThreadGap {
+	threadResolved := p.loadPlotThreadConfig()
 
 	type entry struct {
 		introduced int
@@ -341,6 +333,116 @@ func collectPlotThreadGaps() []PlotThreadGap {
 	}
 	sort.Slice(gaps, func(i, j int) bool { return gaps[i].ResolvedChapter < gaps[j].ResolvedChapter })
 	return gaps
+}
+
+// ── Shared plot thread config (YAML) ─────────────────────────────
+
+// plotThreadYAMLEntry represents one entry in plot_threads.yaml.
+type plotThreadYAMLEntry struct {
+	GoID              string
+	ResolutionChapter int
+}
+
+// loadPlotThreadConfig reads plot_threads.yaml if available, falling back
+// to the hardcoded map for backward compatibility.
+func (p *Plugin) loadPlotThreadConfig() map[string]int {
+	if p.worldEngineProject != "" {
+		yamlPath := p.worldEngineProject + "/fixtures/zhongyaowei/plot_threads.yaml"
+		if threads, err := loadPlotThreadsYAML(yamlPath); err == nil {
+			return threads
+		}
+	}
+
+	// Fallback: hardcoded map matching the knowledge seeder definitions.
+	return map[string]int{
+		"药味联结":   22,
+		"江辞的退缩":  9,
+		"宋晚的不追问": 20,
+		"苏念北的契约": 24,
+		"车站错过":    24,
+		"婚礼的雨":    24,
+		"药盒误信":    24,
+		"米兰味道":    22,
+	}
+}
+
+// loadPlotThreadsYAML reads and parses plot_threads.yaml, returning a
+// map of go_id → resolution_chapter. Only entries with a non-empty go_id
+// are included.
+func loadPlotThreadsYAML(path string) (map[string]int, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	entries, err := parsePlotThreadsYAML(data)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make(map[string]int, len(entries))
+	for _, e := range entries {
+		if e.GoID != "" && e.ResolutionChapter > 0 {
+			result[e.GoID] = e.ResolutionChapter
+		}
+	}
+	return result, nil
+}
+
+// parsePlotThreadsYAML is a minimal YAML subset parser for the
+// plot_threads.yaml structure. The project has zero external dependencies
+// so we avoid gopkg.in/yaml.v3.
+func parsePlotThreadsYAML(data []byte) ([]plotThreadYAMLEntry, error) {
+	lines := strings.Split(string(data), "\n")
+	var entries []plotThreadYAMLEntry
+	var cur *plotThreadYAMLEntry
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		// New list entry starts with "- "
+		if strings.HasPrefix(trimmed, "- ") {
+			if cur != nil {
+				entries = append(entries, *cur)
+			}
+			cur = &plotThreadYAMLEntry{}
+			setPlotThreadField(cur, strings.TrimPrefix(trimmed, "- "))
+			continue
+		}
+
+		if cur != nil {
+			setPlotThreadField(cur, trimmed)
+		}
+	}
+
+	if cur != nil {
+		entries = append(entries, *cur)
+	}
+	return entries, nil
+}
+
+func setPlotThreadField(e *plotThreadYAMLEntry, kv string) {
+	colon := strings.Index(kv, ":")
+	if colon < 0 {
+		return
+	}
+	key := strings.TrimSpace(kv[:colon])
+	val := strings.TrimSpace(kv[colon+1:])
+	val = strings.Trim(val, "\"'")
+
+	switch key {
+	case "go_id":
+		if val != "null" {
+			e.GoID = val
+		}
+	case "resolution_chapter":
+		if val != "null" {
+			e.ResolutionChapter, _ = strconv.Atoi(val)
+		}
+	}
 }
 
 func collectObjectGaps() []ObjectGap {
