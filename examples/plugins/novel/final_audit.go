@@ -72,9 +72,23 @@ func (p *Plugin) buildAuditRewritePlan(report *FinalAuditReport) *AuditRewritePl
 		}
 	}
 	for _, f := range report.NovelClosureFindings {
-		if f.Chapter > 0 {
-			chapterIssues[f.Chapter] = append(chapterIssues[f.Chapter],
-				fmt.Sprintf("[%s] %s", f.Severity, f.Description))
+		if !novelClosureFindingBlocks(f) {
+			continue
+		}
+		ch := f.Chapter
+		if ch <= 0 {
+			ch = p.finalAuditFallbackChapter()
+		}
+		if ch > 0 {
+			chapterIssues[ch] = append(chapterIssues[ch],
+				fmt.Sprintf("novel closure finding [%s]: %s", f.Severity, f.Description))
+		}
+	}
+	for _, gap := range report.KeyDetailCoverageGaps {
+		if gap.Chapter > 0 {
+			chapterIssues[gap.Chapter] = append(chapterIssues[gap.Chapter],
+				fmt.Sprintf("KeyDetails coverage %.0f%% below 60%% (%d/%d covered)",
+					gap.Coverage*100, gap.Covered, gap.Total))
 		}
 	}
 
@@ -136,17 +150,29 @@ type FinalAuditReport struct {
 	// Novel closure check findings
 	NovelClosureFindings []NovelClosureFinding `json:"novel_closure_findings,omitempty"`
 
+	// Generated chapter coverage findings
+	KeyDetailCoverageGaps []KeyDetailCoverageGap `json:"key_detail_coverage_gaps,omitempty"`
+
 	Passed  bool   `json:"passed"`
 	Summary string `json:"summary"`
 }
 
+type KeyDetailCoverageGap struct {
+	Chapter  int      `json:"chapter"`
+	Title    string   `json:"title"`
+	Covered  int      `json:"covered"`
+	Total    int      `json:"total"`
+	Coverage float64  `json:"coverage"`
+	Missing  []string `json:"missing"`
+}
+
 // CognitiveClosureGap represents an unclosed cognitive gap between characters.
 type CognitiveClosureGap struct {
-	GapID       string `json:"gap_id"`
-	Description string `json:"description"`
-	CharacterA  string `json:"character_a"`
-	CharacterB  string `json:"character_b"`
-	ExpectedClosureChapter int `json:"expected_closure_chapter"`
+	GapID                  string `json:"gap_id"`
+	Description            string `json:"description"`
+	CharacterA             string `json:"character_a"`
+	CharacterB             string `json:"character_b"`
+	ExpectedClosureChapter int    `json:"expected_closure_chapter"`
 }
 
 // NeverRevealFactLeak represents a never-reveal fact that leaked into chapter text.
@@ -237,20 +263,105 @@ func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
 		report.NeverRevealFactLeaks = neverRevealLeaks
 	}
 
-	// ── Summary ──
-	issueCount := len(report.UnresolvedForeshadowing) + len(report.UnresolvedThreads) + len(report.OrphanedObjects) +
-		len(report.CognitiveClosureGaps) + len(report.NeverRevealFactLeaks)
+	// ── 7. Generated text vs KeyDetails coverage ──
+	report.KeyDetailCoverageGaps = p.collectKeyDetailCoverageGaps()
+
+	report.recalculateStatus()
+
+	return report, knowledgeWrites
+}
+
+func (r *FinalAuditReport) recalculateStatus() {
+	issueCount := len(r.UnresolvedForeshadowing) + len(r.UnresolvedThreads) + len(r.OrphanedObjects) +
+		len(r.CognitiveClosureGaps) + len(r.NeverRevealFactLeaks) + len(r.KeyDetailCoverageGaps) +
+		countBlockingNovelClosureFindings(r.NovelClosureFindings)
 	driftedCount := 0
-	for _, gd := range report.DriftedGoals {
+	for _, gd := range r.DriftedGoals {
 		if gd.DriftStatus != "on_track" {
 			driftedCount++
 		}
 	}
-	report.Passed = issueCount == 0
-	report.Summary = fmt.Sprintf("Audit complete: %d unresolved items, %d drifted goals",
+	r.Passed = issueCount == 0
+	r.Summary = fmt.Sprintf("Audit complete: %d unresolved items, %d drifted goals",
 		issueCount, driftedCount)
+}
 
-	return report, knowledgeWrites
+func (p *Plugin) collectKeyDetailCoverageGaps() []KeyDetailCoverageGap {
+	if len(p.chapters) == 0 {
+		return nil
+	}
+	defs := p.chaptersDef
+	if len(defs) == 0 {
+		defs = AllChapters
+	}
+
+	var gaps []KeyDetailCoverageGap
+	for i, text := range p.chapters {
+		if i >= len(defs) || strings.TrimSpace(text) == "" {
+			continue
+		}
+		ch := defs[i]
+		if len(ch.KeyDetails) == 0 {
+			continue
+		}
+		covered := countCoveredDetails(text, ch.KeyDetails)
+		coverage := float64(covered) / float64(len(ch.KeyDetails))
+		if coverage >= 0.6 {
+			continue
+		}
+		gaps = append(gaps, KeyDetailCoverageGap{
+			Chapter:  ch.Number,
+			Title:    ch.Title,
+			Covered:  covered,
+			Total:    len(ch.KeyDetails),
+			Coverage: coverage,
+			Missing:  missingKeyDetails(text, ch.KeyDetails),
+		})
+	}
+	return gaps
+}
+
+func countBlockingNovelClosureFindings(findings []NovelClosureFinding) int {
+	count := 0
+	for _, finding := range findings {
+		if novelClosureFindingBlocks(finding) {
+			count++
+		}
+	}
+	return count
+}
+
+func novelClosureFindingBlocks(finding NovelClosureFinding) bool {
+	severity := strings.ToLower(strings.TrimSpace(finding.Severity))
+	switch severity {
+	case "error", "warn", "warning":
+		return strings.TrimSpace(finding.Description) != ""
+	default:
+		return false
+	}
+}
+
+func (p *Plugin) finalAuditFallbackChapter() int {
+	if p.chapterCount > 0 {
+		return p.chapterCount
+	}
+	if len(p.chaptersDef) > 0 {
+		return len(p.chaptersDef)
+	}
+	if len(p.chapters) > 0 {
+		return len(p.chapters)
+	}
+	return len(AllChapters)
+}
+
+func missingKeyDetails(text string, details []string) []string {
+	var missing []string
+	for _, detail := range details {
+		if !keyDetailPresent(text, detail) {
+			missing = append(missing, detail)
+		}
+	}
+	return missing
 }
 
 // ── Gap collectors ──────────────────────────────────────────────
@@ -359,10 +470,10 @@ func (p *Plugin) loadPlotThreadConfig() map[string]int {
 		"江辞的退缩":  9,
 		"宋晚的不追问": 20,
 		"苏念北的契约": 24,
-		"车站错过":    24,
-		"婚礼的雨":    24,
-		"药盒误信":    24,
-		"米兰味道":    22,
+		"车站错过":   24,
+		"婚礼的雨":   24,
+		"药盒误信":   24,
+		"米兰味道":   22,
 	}
 }
 
@@ -717,12 +828,12 @@ func (p *Plugin) isCognitiveGapClosedInline(gapID string, expectedChapter int) b
 	text := p.chapters[idx]
 
 	closureKeywords := map[string][]string{
-		"cg_song_letter":         {"信", "信封", "药方", "十六岁", "调的方子"},
-		"cg_song_prescription":   {"药方", "调", "她的体质", "加减"},
-		"cg_song_station":        {"车站", "柱子", "送她", "候车室"},
-		"cg_song_wedding":        {"婚礼", "酒店", "红包", "街对面", "淋雨"},
-		"cg_song_medicine_box":   {"药盒", "没拆", "六年", "署名"},
-		"cg_jiang_medicine_box":  {"药盒", "没拆", "六年"},
+		"cg_song_letter":        {"信", "信封", "药方", "十六岁", "调的方子"},
+		"cg_song_prescription":  {"药方", "调", "她的体质", "加减"},
+		"cg_song_station":       {"车站", "柱子", "送她", "候车室"},
+		"cg_song_wedding":       {"婚礼", "酒店", "红包", "街对面", "淋雨"},
+		"cg_song_medicine_box":  {"药盒", "没拆", "六年", "署名"},
+		"cg_jiang_medicine_box": {"药盒", "没拆", "六年"},
 	}
 
 	keywords, ok := closureKeywords[gapID]
