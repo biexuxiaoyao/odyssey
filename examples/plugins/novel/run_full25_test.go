@@ -76,16 +76,55 @@ func TestRunFull25RealLLM(t *testing.T) {
 		t.Logf("=== ch%02d %s ===", ch, chapterTitles[ch])
 
 		pkg := p.buildChapterRenderPackage(ch, "")
-		prompt := pkg.Prompt()
+		basePrompt := pkg.Prompt()
 		cogCtx := p.getCognitiveContext(ctx, ch)
 		if cogCtx != "" {
-			prompt += "\n\n=== 认知约束 ===\n" + cogCtx
+			basePrompt += "\n\n=== 认知约束 ===\n" + cogCtx
 		}
 
-		chCtx, chCancel := context.WithTimeout(ctx, 120*time.Second)
+		// ── 分段生成逻辑 ──
+		wordTarget := pkg.Contract.WordTarget
+		segments := SegmentCount(wordTarget)
+		wordsPerSeg := WordsPerSegment(wordTarget, segments)
+
+		var text string
+		var err error
 		start := time.Now()
-		text, err := llm.Generate(chCtx, prompt)
-		chCancel()
+
+		if segments <= 1 {
+			// 单段生成
+			chCtx, chCancel := context.WithTimeout(ctx, 120*time.Second)
+			text, err = llm.Generate(chCtx, basePrompt)
+			chCancel()
+		} else {
+			// 分段生成：逐段调 LLM 后合并
+			t.Logf("  📦 分段生成 — %d字目标，拆为%d段", wordTarget, segments)
+			var sb strings.Builder
+			for seg := 1; seg <= segments; seg++ {
+				segPrompt := pkg.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1])
+
+				segCtx, segCancel := context.WithTimeout(ctx, 120*time.Second)
+				segText, segErr := llm.Generate(segCtx, segPrompt)
+				segCancel()
+
+				if segErr != nil {
+					err = segErr
+					break
+				}
+
+				sb.WriteString(segText)
+				if seg < segments {
+					sb.WriteString("\n\n")
+				}
+
+				segWords := len([]rune(strings.ReplaceAll(segText, " ", "")))
+				t.Logf("  ✅ ch%02d 第%d/%d段: %d字", ch, seg, segments, segWords)
+			}
+			if err == nil {
+				text = sb.String()
+			}
+		}
+
 		elapsed := time.Since(start).Round(time.Second)
 
 		if err != nil {

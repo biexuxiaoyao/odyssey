@@ -68,6 +68,7 @@ type StoryContract struct {
 	Mainline         string
 	VolumeGoal       string
 	ChapterGoal      string
+	WordTarget       int
 	MustHitBeats     []string
 	ForbiddenMoves   []string
 	ActiveThreads    []PlotThread
@@ -111,6 +112,7 @@ func BuildStoryContract(ch ChapterDef) StoryContract {
 		Title:          "病怏怏的中药味",
 		Mainline:       "药味联结 -> 退缩 -> 错过 -> 回响 -> 闭合",
 		ChapterGoal:    ch.EmotionalTarget,
+		WordTarget:     ch.WordTarget,
 		MustHitBeats:   append([]string(nil), ch.KeyDetails...),
 		ForbiddenMoves: append([]string(nil), ch.Constraints...),
 		WorldRules: []string{
@@ -275,6 +277,13 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	sections = append(sections, promptSection{
 		name: "ChapterPrompt", content: BuildChapterPrompt(pkg.Chapter), priority: priorityCritical,
 	})
+
+	// CRITICAL: Word target injection
+	if pkg.Contract.WordTarget > 0 {
+		sections = append(sections, promptSection{
+			name: "WordTarget", content: fmt.Sprintf("\n=== 字数目标 ===\n本章目标字数：%d字\n", pkg.Contract.WordTarget), priority: priorityCritical,
+		})
+	}
 
 	// MEDIUM: 前文提要
 	if pkg.PreviousSummary != "" {
@@ -750,4 +759,66 @@ func containsString(values []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// ── Segmented generation helpers ──
+
+// SegmentCount returns how many segments a chapter should be split into
+// based on its WordTarget. Chapters with target <= 6000 are generated
+// in one pass (1 segment); chapters > 6000 and <= 12000 in 2 segments;
+// chapters > 12000 in 3 segments.
+func SegmentCount(wordTarget int) int {
+	if wordTarget <= 6000 {
+		return 1
+	}
+	if wordTarget <= 12000 {
+		return 2
+	}
+	return 3
+}
+
+// WordsPerSegment distributes the total word target evenly across segments,
+// giving the first segment any remainder.
+func WordsPerSegment(wordTarget, segmentCount int) []int {
+	if segmentCount <= 1 {
+		return []int{wordTarget}
+	}
+	base := wordTarget / segmentCount
+	remainder := wordTarget % segmentCount
+	words := make([]int, segmentCount)
+	for i := range words {
+		words[i] = base
+		if i == 0 {
+			words[i] += remainder
+		}
+	}
+	return words
+}
+
+// BuildSegmentPrompt appends segment-specific instructions to the base prompt.
+// segment is 1-indexed; wordsForSegment is the target word count for this segment.
+func (pkg ChapterRenderPackage) BuildSegmentPrompt(basePrompt string, segment, totalSegments, wordsForSegment int) string {
+	var b strings.Builder
+	b.WriteString(basePrompt)
+
+	b.WriteString(fmt.Sprintf("\n\n=== 分段写作指令 ===\n"))
+	b.WriteString(fmt.Sprintf("本章「%s」因字数目标较高（%d字），分%d段生成。\n",
+		pkg.Chapter.Title, pkg.Contract.WordTarget, totalSegments))
+	b.WriteString(fmt.Sprintf("这是第%d段 / 共%d段，本段目标字数：约%d字。\n",
+		segment, totalSegments, wordsForSegment))
+
+	switch {
+	case segment == 1 && totalSegments > 1:
+		b.WriteString("请写出本章的开场部分：建立场景、引入角色状态、展开本章的第一个情感节拍。\n")
+		b.WriteString("段末可留下自然的叙事钩子（未完成的事件或悬念），以便下一段承接。\n")
+	case segment == totalSegments && totalSegments > 1:
+		b.WriteString("请写出本章的收尾部分：回收前面展开的情节线，完成本章的情感弧线。\n")
+		b.WriteString("段首应自然承接上一段结束时的状态（角色位置、情绪、时间）。\n")
+	default:
+		b.WriteString("请写出本章的中间部分：推进情节、深化角色互动、发展情感线索。\n")
+		b.WriteString("段首承接上一段结束时的状态，段末为下一段留下自然的过渡。\n")
+	}
+
+	b.WriteString(fmt.Sprintf("\n请仅输出本段正文（约%d字），不要添加章节标题或其他标记。\n", wordsForSegment))
+	return b.String()
 }

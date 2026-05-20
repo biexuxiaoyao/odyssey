@@ -1258,7 +1258,7 @@ func TestNovelPlugin_Ch01RealLLM(t *testing.T) {
 	})
 
 	// 180s total timeout — shared by WE init, cognitive context, and LLM gen.
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
 	defer cancel()
 
 	// ── World Engine initialization ──────────────────────────────
@@ -1300,10 +1300,10 @@ func TestNovelPlugin_Ch01RealLLM(t *testing.T) {
 	t.Logf("generating ch01「两个保温杯」(~12000 words) via %s…", llm.model)
 	genStart := time.Now()
 
-	// Derive a 100s child context from the parent 180s timeout.
-	// If parent has < 100s remaining, use the full remaining time.
+	// Derive a 300s child context from the parent 600s timeout.
+	// If parent has < 300s remaining, use the full remaining time.
 	deadline, ok := ctx.Deadline()
-	genTimeout := 100 * time.Second
+	genTimeout := 300 * time.Second
 	if ok {
 		remaining := time.Until(deadline)
 		if remaining > 0 && remaining < genTimeout {

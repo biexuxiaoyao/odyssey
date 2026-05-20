@@ -337,19 +337,41 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	n := parseChapterNum(ec.State)
 
 	// ── 获取 prompt（在 EnterHook 中已组装 ChapterRenderPackage）──
-	var prompt string
+	var basePrompt string
 	if p.renderPackage != nil {
-		prompt = p.renderPackage.Prompt()
+		basePrompt = p.renderPackage.Prompt()
 	} else {
 		// 恢复场景 fallback：renderPackage 未组装时从 chaptersDef 构建
 		summaries := p.buildSummariesString()
-		prompt = p.buildPromptForChapter(n, summaries)
+		basePrompt = p.buildPromptForChapter(n, summaries)
 	}
 
 	// ── 注入水下世界的认知上下文 ──
 	cognitiveCtx := p.getCognitiveContext(ctx, n)
 	if cognitiveCtx != "" {
-		prompt += "\n\n=== 认知约束（角色知道/不知道的边界）===\n" + cognitiveCtx
+		basePrompt += "\n\n=== 认知约束（角色知道/不知道的边界）===\n" + cognitiveCtx
+	}
+
+	// ── 分段生成逻辑：仅在非Mock LLM时生效 ──
+	wordTarget := 0
+	if p.renderPackage != nil {
+		wordTarget = p.renderPackage.Contract.WordTarget
+	} else if n > 0 && n <= len(p.chaptersDef) {
+		wordTarget = p.chaptersDef[n-1].WordTarget
+	}
+	if wordTarget <= 0 {
+		wordTarget = p.wordsPerBatch
+	}
+
+	_, isMock := p.llm.(*MockLLM)
+	segments := 1
+	if !isMock {
+		segments = SegmentCount(wordTarget)
+	}
+	wordsPerSeg := WordsPerSegment(wordTarget, segments)
+
+	if segments > 1 {
+		fmt.Printf("  📦 ch%02d: 分段生成 — %d字目标，拆为%d段\n", n, wordTarget, segments)
 	}
 
 	// ── LLM 生成正文 + 品质门重试 ──
@@ -361,26 +383,83 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	var text string
 	var err error
 	var gatePassed bool
-	currentPrompt := prompt
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		text, err = p.llm.Generate(ctx, currentPrompt)
-		if err != nil {
-			return fmt.Errorf("llm generate at %s: %w", ec.State, err)
+
+	if segments == 1 {
+		// 单段生成（原始路径）
+		currentPrompt := basePrompt
+		for attempt := 0; attempt < maxAttempts; attempt++ {
+			text, err = p.llm.Generate(ctx, currentPrompt)
+			if err != nil {
+				return fmt.Errorf("llm generate at %s: %w", ec.State, err)
+			}
+
+			p.chapterText = text
+			p.chapterNum = n
+
+			// 最后一轮不检查，直接使用
+			if attempt >= maxAttempts-1 {
+				break
+			}
+
+			// ── 品质门自检：运行所有已注册的校验器 ──
+			var validationResults []quality.ValidationOutput
+
+			validators := p.buildValidators()
+
+			for _, v := range validators {
+				result, err := v.Validate(ctx, quality.ValidationInput{})
+				if err == nil {
+					validationResults = append(validationResults, result)
+				}
+			}
+
+			allPassed := true
+			for _, r := range validationResults {
+				if !r.Passed {
+					allPassed = false
+					break
+				}
+			}
+			if allPassed {
+				gatePassed = true
+				break
+			}
+
+			// 生成修正指令并注入到下一轮 prompt
+			feedback := buildRetryFeedback(validationResults)
+			if feedback != "" {
+				currentPrompt = basePrompt + feedback
+				fmt.Printf("  🔄 ch%02d: quality gate failed (attempt %d/%d), retrying with rewrite guidance\n",
+					n, attempt+1, maxAttempts)
+			}
+		}
+	} else {
+		// 分段生成：逐段调用 LLM 后合并
+		var sb strings.Builder
+		for seg := 1; seg <= segments; seg++ {
+			segPrompt := p.renderPackage.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1])
+
+			segText, segErr := p.llm.Generate(ctx, segPrompt)
+			if segErr != nil {
+				return fmt.Errorf("llm generate segment %d/%d at %s: %w", seg, segments, ec.State, segErr)
+			}
+
+			sb.WriteString(segText)
+			if seg < segments {
+				sb.WriteString("\n\n")
+			}
+
+			segWords := len([]rune(strings.ReplaceAll(segText, " ", "")))
+			fmt.Printf("  ✅ ch%02d 第%d/%d段: %d字\n", n, seg, segments, segWords)
 		}
 
+		text = sb.String()
 		p.chapterText = text
 		p.chapterNum = n
 
-		// 最后一轮不检查，直接使用
-		if attempt >= maxAttempts-1 {
-			break
-		}
-
-		// ── 品质门自检：运行所有已注册的校验器 ──
+		// 分段生成后运行品质门自检
 		var validationResults []quality.ValidationOutput
-
 		validators := p.buildValidators()
-
 		for _, v := range validators {
 			result, err := v.Validate(ctx, quality.ValidationInput{})
 			if err == nil {
@@ -397,15 +476,28 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 		}
 		if allPassed {
 			gatePassed = true
-			break
-		}
-
-		// 生成修正指令并注入到下一轮 prompt
-		feedback := buildRetryFeedback(validationResults)
-		if feedback != "" {
-			currentPrompt = prompt + feedback
-			fmt.Printf("  🔄 ch%02d: quality gate failed (attempt %d/%d), retrying with rewrite guidance\n",
-				n, attempt+1, maxAttempts)
+		} else {
+			// 生成修正指令并重试一次（整章重写，不再分段）
+			feedback := buildRetryFeedback(validationResults)
+			if feedback != "" {
+				retryPrompt := basePrompt + feedback
+				retryText, retryErr := p.llm.Generate(ctx, retryPrompt)
+				if retryErr == nil {
+					text = retryText
+					p.chapterText = text
+					// 再次检查
+					allPassed2 := true
+					for _, v := range validators {
+						result, err := v.Validate(ctx, quality.ValidationInput{})
+						if err == nil && !result.Passed {
+							allPassed2 = false
+							break
+						}
+					}
+					gatePassed = allPassed2
+				}
+				fmt.Printf("  🔄 ch%02d: quality gate failed after segmented generation, retrying as single pass\n", n)
+			}
 		}
 	}
 
@@ -647,7 +739,24 @@ func (v *chapterValidator) Validate(_ context.Context, input quality.ValidationI
 
 	words := wordSplit(text)
 	wordCount := len(words)
-	minWords := v.p.wordsPerBatch / 10
+
+	// 从章节定义获取 WordTarget，计算最小字数门槛（WordTarget * 0.7）
+	// Mock LLM 模式下跳过字数检查
+	_, isMock := v.p.llm.(*MockLLM)
+	if isMock {
+		return quality.ValidationOutput{Passed: true, Score: 100, Weight: 1.0,
+			Message: "mock LLM: skipping word count check", Severity: quality.Info}, nil
+	}
+
+	wordTarget := 0
+	n := v.p.chapterNum
+	if len(v.p.chaptersDef) > 0 && n > 0 && n <= len(v.p.chaptersDef) {
+		wordTarget = v.p.chaptersDef[n-1].WordTarget
+	}
+	if wordTarget <= 0 {
+		wordTarget = v.p.wordsPerBatch
+	}
+	minWords := int(float64(wordTarget) * 0.7)
 
 	if wordCount < minWords {
 		return quality.ValidationOutput{
@@ -658,7 +767,6 @@ func (v *chapterValidator) Validate(_ context.Context, input quality.ValidationI
 	}
 
 	// Fix 1: KeyDetails coverage check
-	n := v.p.chapterNum
 	if len(v.p.chaptersDef) > 0 && n > 0 && n <= len(v.p.chaptersDef) {
 		details := v.p.chaptersDef[n-1].KeyDetails
 		if len(details) > 0 {
