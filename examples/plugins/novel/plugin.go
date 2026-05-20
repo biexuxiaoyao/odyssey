@@ -947,6 +947,7 @@ func (p *Plugin) completedHook() fsm.Hook {
 			// and update NarrativeGoal.DriftStatus.
 			report, auditWrites := p.runFinalAudit()
 			report.NovelClosureFindings = closureFindings
+			report.recalculateStatus()
 
 			// Store audit report as artifact.
 			if p.artifactStore != nil {
@@ -961,6 +962,7 @@ func (p *Plugin) completedHook() fsm.Hook {
 					Metadata: map[string]interface{}{
 						"passed":  report.Passed,
 						"summary": report.Summary,
+						"payload": string(reportJSON),
 					},
 				}
 				if err := p.artifactStore.Create(ctx, art); err != nil {
@@ -982,6 +984,7 @@ func (p *Plugin) completedHook() fsm.Hook {
 							Metadata: map[string]interface{}{
 								"chapters_to_rewrite": len(rewritePlan.ChaptersToRewrite),
 								"summary":             rewritePlan.Summary,
+								"payload":             string(planJSON),
 							},
 						}
 						if err := p.artifactStore.Create(ctx, planArt); err != nil {

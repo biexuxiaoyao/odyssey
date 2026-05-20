@@ -113,9 +113,16 @@ func (p *Plugin) loadAuditRewritePlan(ctx context.Context, taskID string) (*Audi
 
 			// Artifact 的 payload 存在 Metadata 中（因为 artifact store 是 metadata-only）
 			if payload, ok := full.Metadata["payload"]; ok {
-				if payloadBytes, ok := payload.([]byte); ok {
+				switch payload := payload.(type) {
+				case []byte:
 					var plan AuditRewritePlan
-					if err := json.Unmarshal(payloadBytes, &plan); err != nil {
+					if err := json.Unmarshal(payload, &plan); err != nil {
+						return nil, fmt.Errorf("unmarshal rewrite plan: %w", err)
+					}
+					return &plan, nil
+				case string:
+					var plan AuditRewritePlan
+					if err := json.Unmarshal([]byte(payload), &plan); err != nil {
 						return nil, fmt.Errorf("unmarshal rewrite plan: %w", err)
 					}
 					return &plan, nil

@@ -17,6 +17,17 @@ func BuildChapterPrompt(ch ChapterDef) string {
 	b.WriteString(fmt.Sprintf("气味浓度：%.2f（0=没有，1=强烈）\n", ch.ScentLevel))
 	b.WriteString(fmt.Sprintf("情感目标：%s\n\n", ch.EmotionalTarget))
 
+	if strings.Contains(ch.POV, "+") {
+		b.WriteString("=== 双视角段落标记 ===\n")
+		for _, pov := range strings.Split(ch.POV, "+") {
+			pov = strings.TrimSpace(pov)
+			if pov != "" {
+				b.WriteString(fmt.Sprintf("- 切换到%s时，必须用【%s视角】单独起行标记。\n", pov, pov))
+			}
+		}
+		b.WriteString("- 每个视角段落只能写该角色有渠道知道的事实；其他角色的秘密只能以动作、沉默、距离呈现。\n\n")
+	}
+
 	// Characters
 	b.WriteString("=== 出场人物 ===\n")
 	for _, cc := range ch.Characters {

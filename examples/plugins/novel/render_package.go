@@ -166,9 +166,18 @@ func BuildStoryContract(ch ChapterDef) StoryContract {
 func (p *Plugin) buildWorldStateSnapshot(chapterNum int) WorldStateSnapshot {
 	// Prefer World Engine snapshot when available.
 	if weSnap, _ := p.queryWorldStateSnapshot(context.Background(), chapterNum); weSnap != nil {
-		weSnap.CharacterStates = charactersForChapter(chapterNum)
-		weSnap.OpenPlotThreads = openPlotThreadsForChapter(chapterNum)
-		weSnap.RelevantObjects = objectsForChapter(chapterNum)
+		if len(weSnap.CharacterStates) == 0 {
+			weSnap.CharacterStates = charactersForChapter(chapterNum)
+		}
+		if len(weSnap.OpenPlotThreads) == 0 {
+			weSnap.OpenPlotThreads = openPlotThreadsForChapter(chapterNum)
+		}
+		if len(weSnap.RelevantObjects) == 0 {
+			weSnap.RelevantObjects = objectsForChapter(chapterNum)
+		}
+		if len(weSnap.OpenConsequences) == 0 {
+			weSnap.OpenConsequences = openConsequencesForChapter(chapterNum)
+		}
 		return *weSnap
 	}
 
