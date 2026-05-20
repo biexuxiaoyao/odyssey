@@ -2,6 +2,7 @@ package novel
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/odyssey-ai/odyssey/internal/artifact"
 	"github.com/odyssey-ai/odyssey/internal/audit"
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
@@ -1116,6 +1118,77 @@ func TestNovelPlugin_WorldEngineInitializationSeedsCh01(t *testing.T) {
 	}
 }
 
+func TestNovelPlugin_WorldStateSnapshotPrefersWorldEngineFacts(t *testing.T) {
+	project := testWorldEngineProject(t)
+	dbPath := filepath.Join(t.TempDir(), "world.db")
+
+	p := NewPluginWithConfig(Config{
+		Enhanced:           true,
+		Chapters:           AllChapters,
+		WorldEngineDB:      dbPath,
+		WorldEngineProject: project,
+	})
+	if _, err := p.ensureWorldEngineInitialized(context.Background()); err != nil {
+		t.Fatalf("ensure world engine initialized: %v", err)
+	}
+
+	pkg := p.buildChapterRenderPackage(1, "")
+	if !pkg.Snapshot.WorldInitialized {
+		t.Fatalf("expected initialized World Engine snapshot, issues: %v", pkg.Snapshot.InitializationIssues)
+	}
+
+	var songWan *Character
+	for i := range pkg.Snapshot.CharacterStates {
+		if pkg.Snapshot.CharacterStates[i].Name == "宋晚" {
+			songWan = &pkg.Snapshot.CharacterStates[i]
+			break
+		}
+	}
+	if songWan == nil {
+		t.Fatalf("expected Song Wan in World Engine character states: %+v", pkg.Snapshot.CharacterStates)
+	}
+	if songWan.Role != "protagonist" {
+		t.Fatalf("expected World Engine profile role, got %q", songWan.Role)
+	}
+	if len(songWan.Beliefs) == 0 || !strings.Contains(songWan.Beliefs[0].Statement, "人走了就不要追") {
+		t.Fatalf("expected World Engine core beliefs, got %+v", songWan.Beliefs)
+	}
+	if !containsString(songWan.KnownFacts, "身上中药苦味正在消失") {
+		t.Fatalf("expected World Engine sensory anchor in known facts, got %+v", songWan.KnownFacts)
+	}
+
+	if len(pkg.Snapshot.OpenPlotThreads) == 0 {
+		t.Fatal("expected open plot threads from World Engine snapshot")
+	}
+	hasScentThread := false
+	for _, thread := range pkg.Snapshot.OpenPlotThreads {
+		if thread.Title == "药味联结" {
+			hasScentThread = true
+			break
+		}
+	}
+	if !hasScentThread {
+		t.Fatalf("expected World Engine plot thread 药味联结, got %+v", pkg.Snapshot.OpenPlotThreads)
+	}
+
+	if len(pkg.Snapshot.RelevantObjects) == 0 {
+		t.Fatal("expected relevant objects from World Engine snapshot")
+	}
+	hasThermos := false
+	for _, obj := range pkg.Snapshot.RelevantObjects {
+		if obj.Name == "深蓝色保温杯" {
+			hasThermos = true
+			if obj.Significance == "" {
+				t.Fatalf("expected World Engine event-derived object significance, got %+v", obj)
+			}
+			break
+		}
+	}
+	if !hasThermos {
+		t.Fatalf("expected World Engine object 深蓝色保温杯, got %+v", pkg.Snapshot.RelevantObjects)
+	}
+}
+
 func testWorldEngineProject(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("uv"); err != nil {
@@ -1173,6 +1246,66 @@ func TestNovelPlugin_DualPOV_ForbiddenCheck(t *testing.T) {
 	t.Logf("dual POV check: chapter 4=%v, chapter 1=%v, chapter 10=%v", ids, ids2, ids3)
 }
 
+func TestBuildChapterPrompt_DualPOVRequiresSectionMarkers(t *testing.T) {
+	prompt := BuildChapterPrompt(AllChapters[3])
+
+	for _, want := range []string{
+		"=== 双视角段落标记 ===",
+		"【宋晚视角】",
+		"【江辞视角】",
+		"每个视角段落只能写该角色有渠道知道的事实",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("dual POV prompt missing %q\nprompt:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestNovelPlugin_ForbiddenFactsRespectDualPOVSections(t *testing.T) {
+	p := &Plugin{chaptersDef: AllChapters}
+	forbidden := []ForbiddenFact{
+		{
+			FactID:      "song-secret",
+			Statement:   "宋晚记得信是写给她的",
+			Sensitivity: "secret",
+			ActorID:     "song_wan",
+		},
+	}
+	povIDs := []string{"song_wan", "jiang_ci"}
+
+	violations, warnings := p.checkForbiddenInText("【江辞视角】\n宋晚记得信是写给她的。", forbidden, povIDs)
+	if len(violations) != 0 {
+		t.Fatalf("expected Jiang Ci section not to violate Song Wan forbidden fact, got %v", violations)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("expected marked other-POV section not to warn, got %v", warnings)
+	}
+
+	violations, warnings = p.checkForbiddenInText("【宋晚视角】\n宋晚记得信是写给她的。", forbidden, povIDs)
+	if len(violations) != 1 {
+		t.Fatalf("expected Song Wan section violation, got violations=%v warnings=%v", violations, warnings)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("expected no warning for marked violating section, got %v", warnings)
+	}
+
+	violations, warnings = p.checkForbiddenInText("冬天很静。宋晚记得信是写给她的。", forbidden, povIDs)
+	if len(violations) != 0 {
+		t.Fatalf("expected unmarked dual-POV text to avoid hard violation, got %v", violations)
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("expected unmarked dual-POV text warning, got %v", warnings)
+	}
+
+	violations, warnings = p.checkForbiddenInText("冬天很静。宋晚记得信是写给她的。", forbidden, []string{"song_wan"})
+	if len(violations) != 1 {
+		t.Fatalf("expected single-POV unmarked text violation, got violations=%v warnings=%v", violations, warnings)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("expected no warning for single-POV violation, got %v", warnings)
+	}
+}
+
 func TestNovelPlugin_FinalAudit(t *testing.T) {
 	p := &Plugin{}
 
@@ -1204,6 +1337,134 @@ func TestNovelPlugin_FinalAudit(t *testing.T) {
 		t.Error("expected non-nil knowledge writes from final audit")
 	}
 	t.Logf("knowledge writes from audit: %d", len(writes))
+}
+
+func TestNovelPlugin_FinalAuditFlagsKeyDetailCoverageGaps(t *testing.T) {
+	p := &Plugin{
+		chaptersDef: AllChapters,
+		chapters:    []string{"完全无关正文。"},
+	}
+
+	report, _ := p.runFinalAudit()
+	if report == nil {
+		t.Fatal("expected non-nil final audit report")
+	}
+	if len(report.KeyDetailCoverageGaps) == 0 {
+		t.Fatalf("expected key detail coverage gaps, got report: %+v", report)
+	}
+
+	gap := report.KeyDetailCoverageGaps[0]
+	if gap.Chapter != 1 {
+		t.Fatalf("expected chapter 1 gap, got chapter %d", gap.Chapter)
+	}
+	if gap.Coverage >= 0.6 {
+		t.Fatalf("expected coverage below threshold, got %.2f", gap.Coverage)
+	}
+	if len(gap.Missing) == 0 {
+		t.Fatal("expected missing KeyDetails to be listed")
+	}
+
+	plan := p.buildAuditRewritePlan(report)
+	if plan == nil {
+		t.Fatal("expected audit rewrite plan for KeyDetails coverage gap")
+	}
+	if len(plan.ChaptersToRewrite) == 0 || plan.ChaptersToRewrite[0].ChapterNum != 1 {
+		t.Fatalf("expected chapter 1 rewrite item, got %+v", plan.ChaptersToRewrite)
+	}
+	if !strings.Contains(plan.ChaptersToRewrite[0].RewriteFeedback, "Ensure all KeyDetails are covered") {
+		t.Fatalf("expected rewrite feedback to mention KeyDetails, got: %s", plan.ChaptersToRewrite[0].RewriteFeedback)
+	}
+}
+
+func TestNovelPlugin_NovelClosureFindingsAffectAuditStatusAndRewritePlan(t *testing.T) {
+	p := &Plugin{
+		chapterCount:  25,
+		chaptersDef:   AllChapters,
+		chapters:      make([]string, 25),
+		wordsPerBatch: 100,
+	}
+	report := &FinalAuditReport{
+		Passed:  true,
+		Summary: "clean before closure",
+		NovelClosureFindings: []NovelClosureFinding{
+			{Severity: "info", Description: "diagnostic only", Chapter: 1},
+			{Severity: "error", Description: "closure graph has dangling cause"},
+			{Severity: "warn", Description: "thread did not resolve", Chapter: 12},
+		},
+	}
+
+	report.recalculateStatus()
+	if report.Passed {
+		t.Fatalf("expected blocking novel closure findings to fail audit, got summary: %s", report.Summary)
+	}
+	if !strings.Contains(report.Summary, "2 unresolved items") {
+		t.Fatalf("expected 2 blocking closure findings in summary, got %q", report.Summary)
+	}
+
+	plan := p.buildAuditRewritePlan(report)
+	if plan == nil {
+		t.Fatal("expected rewrite plan for blocking novel closure findings")
+	}
+	if len(plan.ChaptersToRewrite) != 2 {
+		t.Fatalf("expected two rewrite chapters, got %+v", plan.ChaptersToRewrite)
+	}
+	if plan.ChaptersToRewrite[0].ChapterNum != 12 || plan.ChaptersToRewrite[1].ChapterNum != 25 {
+		t.Fatalf("expected chapter-specific and fallback chapter rewrite items, got %+v", plan.ChaptersToRewrite)
+	}
+}
+
+func TestNovelPlugin_LoadAuditRewritePlanFromArtifactPayload(t *testing.T) {
+	ctx := context.Background()
+	store := artifact.NewMemoryStore()
+	p := &Plugin{
+		artifactStore: store,
+		lastTaskID:    "task-closure",
+		chaptersDef:   AllChapters,
+	}
+
+	original := &AuditRewritePlan{
+		ChaptersToRewrite: []ChapterRewriteItem{
+			{
+				ChapterNum:      25,
+				IssuesFound:     []string{"novel closure finding [error]: closure graph has dangling cause"},
+				RewriteFeedback: "Chapter 25 rewrite required.",
+			},
+		},
+		Summary: "1 chapters flagged for rewrite with 1 total issues",
+	}
+	payload, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(ctx, artifact.Artifact{
+		ID:        store.NewID(),
+		TaskID:    p.lastTaskID,
+		Type:      artifact.TypeDocument,
+		Name:      "audit_rewrite_plan.json",
+		Path:      "audit/audit_rewrite_plan.json",
+		SizeBytes: int64(len(payload)),
+		Metadata: map[string]interface{}{
+			"chapters_to_rewrite": len(original.ChaptersToRewrite),
+			"summary":             original.Summary,
+			"payload":             string(payload),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := p.loadAuditRewritePlan(ctx, p.lastTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded == nil {
+		t.Fatal("expected rewrite plan loaded from payload")
+	}
+	if loaded.Summary != original.Summary {
+		t.Fatalf("expected summary %q, got %q", original.Summary, loaded.Summary)
+	}
+	if len(loaded.ChaptersToRewrite) != 1 || loaded.ChaptersToRewrite[0].ChapterNum != 25 {
+		t.Fatalf("unexpected rewrite plan loaded: %+v", loaded)
+	}
 }
 
 // TestNovelPlugin_Ch01RealLLM generates chapter 1 of「病怏怏的中药味」using a
@@ -1242,6 +1503,8 @@ func TestNovelPlugin_Ch01RealLLM(t *testing.T) {
 		filepath.Join(project, "scripts", "init_zhongyaowei.py"),
 		"--db", dbPath,
 	)
+	seedCmd.Dir = project
+	seedCmd.Env = append(os.Environ(), "UV_CACHE_DIR="+filepath.Join(project, ".cache", "uv"))
 	seedOut, err := seedCmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("seed world engine: %v\noutput: %s", err, string(seedOut))

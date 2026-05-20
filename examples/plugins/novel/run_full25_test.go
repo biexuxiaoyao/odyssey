@@ -37,6 +37,8 @@ func TestRunFull25RealLLM(t *testing.T) {
 		filepath.Join(project, "scripts", "init_zhongyaowei.py"),
 		"--db", dbPath,
 	)
+	seedCmd.Dir = project
+	seedCmd.Env = append(os.Environ(), "UV_CACHE_DIR="+filepath.Join(project, ".cache", "uv"))
 	if out, err := seedCmd.CombinedOutput(); err != nil {
 		t.Fatalf("seed: %v\n%s", err, string(out))
 	}
