@@ -403,6 +403,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	var text string
 	var err error
 	var gatePassed bool
+	var lastFailedCount int // P2: track for warn on exhaustion
 
 	if segments == 1 {
 		// 单段生成（原始路径）
@@ -446,13 +447,27 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 				break
 			}
 
-			// 生成修正指令并注入到下一轮 prompt
-			feedback := buildRetryFeedback(validationResults)
-			if feedback != "" {
-				currentPrompt = basePrompt + feedback
-				fmt.Printf("  🔄 ch%02d: quality gate failed (attempt %d/%d), retrying with rewrite guidance\n",
-					n, attempt+1, maxAttempts)
+			// P2: 生成修正指令并注入到下一轮 prompt（只最近一轮，不累积历史）
+			lastFailedCount = countFailedResults(validationResults)
+			fbPkg := BuildFeedbackPackage(validationResults, text, n)
+			if fbPkg != nil {
+				// Inject feedback into render package for the next prompt build
+				if p.renderPackage != nil {
+					p.renderPackage.FeedbackPrompt = fbPkg.RewritePrompt
+				}
+				currentPrompt = basePrompt + fbPkg.RewritePrompt
+				// P2: 局部重试时附加上下文段落摘要
+				if fbPkg.TargetSegment != "" {
+					currentPrompt += "\n\n" + fbPkg.TargetSegment
+				}
+				fmt.Printf("  🔄 ch%02d: quality gate failed (attempt %d/%d), types=%v, retrying with rewrite guidance\n",
+					n, attempt+1, maxAttempts, fbPkg.ViolationTypes)
 			}
+		}
+		// P2: retries exhausted — warn, don't silently discard
+		if !gatePassed {
+			fmt.Printf("  ⚠ ch%02d: maxRetries (%d) exhausted, %d validators failed on last attempt — accepting as-is\n",
+				n, p.maxRetries, lastFailedCount)
 		}
 	} else {
 		// 分段生成：逐段调用 LLM 后合并
@@ -500,10 +515,19 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 		if allPassed {
 			gatePassed = true
 		} else {
-			// 生成修正指令并重试一次（整章重写，不再分段）
-			feedback := buildRetryFeedback(validationResults)
-			if feedback != "" {
-				retryPrompt := basePrompt + feedback
+			// P2: 生成修正指令并重试一次（整章重写，不再分段）
+			// 附加上下文段落摘要供 LLM 聚焦重写范围
+			lastFailedCount = countFailedResults(validationResults)
+			fbPkg := BuildFeedbackPackage(validationResults, text, n)
+			if fbPkg != nil {
+				if p.renderPackage != nil {
+					p.renderPackage.FeedbackPrompt = fbPkg.RewritePrompt
+				}
+				// 附加 TargetSegment 上下文段落摘要
+				retryPrompt := basePrompt + fbPkg.RewritePrompt
+				if fbPkg.TargetSegment != "" {
+					retryPrompt += "\n\n" + fbPkg.TargetSegment
+				}
 				retryText, retryErr := p.llm.Generate(ctx, retryPrompt)
 				if retryErr == nil {
 					text = retryText
@@ -518,8 +542,12 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 						}
 					}
 					gatePassed = allPassed2
+					if !gatePassed {
+						fmt.Printf("  ⚠ ch%02d: segmented retry still failed — accepting as-is\n", n)
+					}
 				}
-				fmt.Printf("  🔄 ch%02d: quality gate failed after segmented generation, retrying as single pass\n", n)
+				fmt.Printf("  🔄 ch%02d: quality gate failed after segmented generation, retrying as single pass, types=%v\n",
+					n, fbPkg.ViolationTypes)
 			}
 		}
 	}
@@ -945,7 +973,7 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 			pkg := p.buildChapterRenderPackage(n, summaries)
 			p.renderPackage = &pkg
 			p.retryCount = 0
-			p.maxRetries = 2
+			p.maxRetries = 3 // P2: maxGlobalRetries=3, exhaust emits warn
 
 			return fsm.HookOutput{Success: true}, nil
 		},
@@ -1276,6 +1304,17 @@ func wordSplit(s string) []string {
 		}
 	}
 	return make([]string, count)
+}
+
+// countFailedResults returns the count of failed validation outputs.
+func countFailedResults(results []quality.ValidationOutput) int {
+	count := 0
+	for _, r := range results {
+		if !r.Passed {
+			count++
+		}
+	}
+	return count
 }
 
 func mergeContext(base map[string]interface{}, add map[string]interface{}) map[string]interface{} {

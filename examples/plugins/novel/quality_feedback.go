@@ -15,6 +15,14 @@ type QualityFeedback struct {
 	RewritePrompt    string // actionable instruction for the LLM
 }
 
+// FeedbackPackage bundles correction guidance for a single retry round.
+// Only the most recent round's feedback is injected; no history accumulation.
+type FeedbackPackage struct {
+	RewritePrompt  string   // full rewrite instruction text (Chinese)
+	TargetSegment  string   // context paragraph summary for the LLM to focus on
+	ViolationTypes []string // distinct violation categories found (e.g. "epistemic", "structural")
+}
+
 // buildRewriteInstruction analyzes a single violation's Details map and the
 // violation message string to compose a specific, actionable rewrite instruction
 // in Chinese. Unlike the old generic templates, this produces guidance tailored
@@ -428,6 +436,188 @@ func buildRetryFeedback(results []quality.ValidationOutput) string {
 	b.WriteString("请逐一解决上述问题后重写本章正文。不要简单重试相同内容——必须根据具体修正要求进行实质性重写。")
 
 	return b.String()
+}
+
+// ═══════════════════════════════════════════════════════════════
+// BuildFeedbackPackage — structured retry feedback entry point
+//
+// Takes validation results from a quality gate run, collects failures,
+// and produces a FeedbackPackage with:
+//   - RewritePrompt: full Chinese rewrite instruction (via buildRetryFeedback)
+//   - TargetSegment: context paragraph summary of the failed chapter text
+//   - ViolationTypes: distinct violation categories for logging/triage
+//
+// Returns nil when all validations passed (no failures).
+// ═══════════════════════════════════════════════════════════════
+
+func BuildFeedbackPackage(results []quality.ValidationOutput, chapterText string, chapterNum int) *FeedbackPackage {
+	var failures []quality.ValidationOutput
+	for _, r := range results {
+		if !r.Passed {
+			failures = append(failures, r)
+		}
+	}
+	if len(failures) == 0 {
+		return nil
+	}
+
+	prompt := buildRetryFeedback(results)
+	violationTypes := collectViolationTypes(failures)
+	targetSegment := buildTargetContextSummary(chapterText, chapterNum)
+
+	return &FeedbackPackage{
+		RewritePrompt:  prompt,
+		TargetSegment:  targetSegment,
+		ViolationTypes: violationTypes,
+	}
+}
+
+// collectViolationTypes extracts distinct violation category labels from
+// failed validations. Categories are derived from gate names and message
+// content to produce a concise triage summary.
+func collectViolationTypes(failures []quality.ValidationOutput) []string {
+	seen := make(map[string]bool)
+	var types []string
+
+	// Map gate-specific messages to canonical violation types
+	typePatterns := map[string]string{
+		"word":           "字数不足",
+		"KeyDetails":     "关键细节缺失",
+		"forbidden":      "禁止情节",
+		"belief":         "信念矛盾",
+		"personality":    "性格矛盾",
+		"voice":          "语气不符",
+		"role":           "角色错位",
+		"POV":            "POV越界",
+		"plot thread":    "情节线断裂",
+		"causal":         "因果链断裂",
+		"dangling":       "悬空原因",
+		"orphan":         "孤立后果",
+		"unclosed":       "未闭合后果",
+		"scent":          "药味感官",
+		"time":           "时间不连续",
+		"mood":           "情绪突变",
+		"bridging":       "衔接薄弱",
+		"omniscient":     "全知叙述",
+		"never-reveal":   "禁止揭示",
+		"world rule":     "世界规则",
+		"sentiment":      "情感突兀",
+		"contradictory":  "语义矛盾",
+		"beat":           "节拍不符",
+		"mono":           "物哀缺失",
+		"relationship":   "关系越界",
+		"misperception":  "误解提前解除",
+		"reader":         "读者知识泄露",
+		"irony":          "反讽泄露",
+		"somatic":        "躯体标记缺失",
+		"stale":          "细节过期",
+		"segment":        "分段断裂",
+		"semantic":       "禁止语义",
+		"keyword":        "禁止关键词",
+		"MustHitBeats":   "关键节拍缺失",
+		"chapter goal":   "章目标未达成",
+	}
+
+	for _, f := range failures {
+		msgLower := f.Message
+		matched := false
+		for pattern, label := range typePatterns {
+			if len(pattern) >= 3 && containsFold(msgLower, pattern) {
+				if !seen[label] {
+					seen[label] = true
+					types = append(types, label)
+				}
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			// Derive from gate name embedded in message (e.g. "structural compliance: ch02 — 2 issues")
+			label := deriveTypeFromMessage(f.Message)
+			if label != "" && !seen[label] {
+				seen[label] = true
+				types = append(types, label)
+			}
+		}
+	}
+	return types
+}
+
+// buildTargetContextSummary extracts key context paragraphs from the failed
+// chapter text, providing the LLM with a focused window to rewrite.
+func buildTargetContextSummary(chapterText string, chapterNum int) string {
+	if chapterText == "" {
+		return fmt.Sprintf("第%d章（无已有正文）", chapterNum)
+	}
+
+	runes := []rune(chapterText)
+	// Take first ~120 runes (opening), middle ~120 runes, and last ~120 runes (closing)
+	// to give the LLM a balanced context snapshot.
+	var parts []string
+
+	// Opening
+	openEnd := 120
+	if openEnd > len(runes) {
+		openEnd = len(runes)
+	}
+	parts = append(parts, fmt.Sprintf("【章首】%s", string(runes[:openEnd])))
+
+	// Middle (if text is long enough)
+	if len(runes) > 300 {
+		midStart := len(runes)/2 - 60
+		midEnd := midStart + 120
+		if midEnd > len(runes) {
+			midEnd = len(runes)
+		}
+		parts = append(parts, fmt.Sprintf("【章中】%s", string(runes[midStart:midEnd])))
+	}
+
+	// Closing
+	if len(runes) > 120 {
+		closeStart := len(runes) - 120
+		if closeStart < 0 {
+			closeStart = 0
+		}
+		parts = append(parts, fmt.Sprintf("【章末】%s", string(runes[closeStart:])))
+	}
+
+	return fmt.Sprintf("第%d章正文摘要（供重写参考）：\n%s", chapterNum, strings.Join(parts, "\n"))
+}
+
+// containsFold is a simple case-insensitive contains for ASCII; for Chinese
+// it's equivalent to strings.Contains since Chinese has no case.
+func containsFold(s, substr string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
+}
+
+// deriveTypeFromMessage extracts a violation type label from a validator
+// message string (e.g. "structural compliance: ch02 — 2 issues" → "结构合规").
+func deriveTypeFromMessage(msg string) string {
+	prefixes := map[string]string{
+		"structural compliance": "结构合规",
+		"character consistency": "角色一致",
+		"continuity":            "连续性",
+		"sensorial consistency": "感官一致",
+		"world rules":           "世界规则",
+		"semantic overlap":      "语义重叠",
+		"beat type":             "节拍类型",
+		"relationship":          "关系图",
+		"reader knowledge":      "读者知识",
+		"meta-belief":           "元信念",
+		"somatic markers":       "躯体标记",
+		"stale detail":          "细节过期",
+		"segment continuity":    "分段衔接",
+		"mono-no-aware":         "物哀",
+		"dramatic irony":        "戏剧反讽",
+		"causal chain":          "因果链",
+	}
+	msgLower := strings.ToLower(msg)
+	for prefix, label := range prefixes {
+		if strings.HasPrefix(msgLower, prefix) {
+			return label
+		}
+	}
+	return ""
 }
 
 // ── buildRetryFeedback helpers ──

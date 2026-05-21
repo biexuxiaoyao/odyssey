@@ -110,6 +110,7 @@ type ChapterRenderPackage struct {
 	PreviousSummary string
 	PreviousText    string
 	DramaticIrony   string
+	FeedbackPrompt  string // P2: latest-round correction prompt (no history accumulation)
 }
 
 func BuildStoryContract(ch ChapterDef) StoryContract {
@@ -553,6 +554,15 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	if constraintContent != "" {
 		sections = append(sections, promptSection{
 			name: "WorldRulesConstraint", content: constraintContent, priority: priorityCritical,
+		})
+	}
+
+	// CRITICAL: Feedback prompt (P2 — 校验→注入反馈回路)
+	// Only the most recent round's feedback is injected; history is NOT accumulated
+	// to prevent prompt bloat across retry rounds.
+	if pkg.FeedbackPrompt != "" {
+		sections = append(sections, promptSection{
+			name: "FeedbackPrompt", content: pkg.FeedbackPrompt, priority: priorityCritical,
 		})
 	}
 
