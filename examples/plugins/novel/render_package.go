@@ -109,6 +109,7 @@ type ChapterRenderPackage struct {
 	CharacterPairs  []CharacterPair
 	PreviousSummary string
 	PreviousText    string
+	DramaticIrony   string
 }
 
 func BuildStoryContract(ch ChapterDef) StoryContract {
@@ -243,7 +244,7 @@ func (p *Plugin) buildChapterRenderPackage(n int, summaries string) ChapterRende
 		}
 	}
 
-	return ChapterRenderPackage{
+	pkg := ChapterRenderPackage{
 		Chapter:         ch,
 		Contract:        BuildStoryContract(ch),
 		Snapshot:        p.buildWorldStateSnapshot(n),
@@ -251,6 +252,16 @@ func (p *Plugin) buildChapterRenderPackage(n int, summaries string) ChapterRende
 		PreviousSummary: summaries,
 		PreviousText:    p.previousChapterContextText(n),
 	}
+
+	// 计算戏剧反讽
+	if len(p.chaptersDef) > 0 && n > 0 && n <= len(p.chaptersDef) {
+		povIDs := []string{ch.POV}
+		if snap := p.buildReaderKnowledgeSnapshot(n, povIDs); snap != nil && !snap.isEmpty() {
+			pkg.DramaticIrony = buildDramaticIronySection(snap)
+		}
+	}
+
+	return pkg
 }
 
 func (pkg ChapterRenderPackage) Prompt() string {
@@ -337,6 +348,13 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	if pkg.PreviousText != "" {
 		sections = append(sections, promptSection{
 			name: "PreviousText", content: pkg.PreviousText, priority: priorityMedium,
+		})
+	}
+
+	// MEDIUM: 戏剧反讽
+	if pkg.DramaticIrony != "" {
+		sections = append(sections, promptSection{
+			name: "DramaticIrony", content: pkg.DramaticIrony, priority: priorityMedium,
 		})
 	}
 

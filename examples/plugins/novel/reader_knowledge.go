@@ -182,6 +182,23 @@ func DefaultSomaticMarkers() []SomaticMarker {
 	}
 }
 
+// buildDramaticIronySection renders the dramatic irony prompt section,
+// highlighting ReaderOnlyFacts that create tension.
+func buildDramaticIronySection(snap *ReaderKnowledgeSnapshot) string {
+	if snap == nil || len(snap.ReaderOnlyFacts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 戏剧反讽（读者知道但当前POV不知道）===\n")
+	for _, fact := range snap.ReaderOnlyFacts {
+		b.WriteString(fmt.Sprintf("- 读者知道「%s」，但%s不知道\n", fact, snap.POVCharacter))
+	}
+	if snap.IronyScore > 0 {
+		b.WriteString(fmt.Sprintf("反讽强度：%.2f\n", snap.IronyScore))
+	}
+	return b.String()
+}
+
 // buildSomaticMarkerSection renders the somatic marker prompt section.
 func buildSomaticMarkerSection() string {
 	markers := DefaultSomaticMarkers()
