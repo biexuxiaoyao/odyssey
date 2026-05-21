@@ -63,6 +63,11 @@ type Config struct {
 	PreGateMinPassRate  float64
 	PostGateMinScore    float64
 	PostGateMinPassRate float64
+
+	// MaxReDriveRounds controls the maximum number of audit→rewrite→re-audit
+	// cycles after the final audit. If still failing after these rounds,
+	// remaining issues are logged and the pipeline completes. Default 2.
+	MaxReDriveRounds int
 }
 
 // Plugin is the Odyssey novel writer plugin.
@@ -101,6 +106,9 @@ type Plugin struct {
 	retryCount int
 	maxRetries int
 
+	// Auto-re-drive rounds limit (from Config.MaxReDriveRounds, default 2)
+	maxReDriveRounds int
+
 	// 品质门是否通过（由 executeEnhanced 设置，processChapterOutput 消费）
 	qualityGatePassed bool
 
@@ -138,6 +146,10 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		chaptersDef:        cfg.Chapters,
 		worldEngineDB:      cfg.WorldEngineDB,
 		worldEngineProject: cfg.WorldEngineProject,
+		maxReDriveRounds:   cfg.MaxReDriveRounds,
+	}
+	if p.maxReDriveRounds <= 0 {
+		p.maxReDriveRounds = 2
 	}
 	plugins.Register(p)
 	return p
@@ -668,6 +680,9 @@ func (p *Plugin) buildValidators() []quality.Validator {
 		&sensorialConsistencyValidator{p: p},
 		&semanticOverlapValidator{p: p},
 		&worldRulesComplianceValidator{p: p},
+		&beatTypeValidator{p: p},
+		&relationshipValidator{p: p},
+		&readerKnowledgeValidator{p: p},
 	}
 	if p.worldEngineDB != "" {
 		validators = append(validators,
@@ -948,6 +963,53 @@ func (p *Plugin) completedHook() fsm.Hook {
 			report, auditWrites := p.runFinalAudit()
 			report.NovelClosureFindings = closureFindings
 			report.recalculateStatus()
+
+			// ── Auto re-drive loop ────────────────────────────
+			// If the final audit finds issues, automatically re-generate
+			// flagged chapters and re-audit, up to maxReDriveRounds.
+			maxRounds := p.maxReDriveRounds
+			if maxRounds <= 0 {
+				maxRounds = 2
+			}
+
+			beforeIssues := countReportIssues(report)
+			for round := 0; round < maxRounds && !report.Passed; round++ {
+				rewritePlan := p.buildAuditRewritePlan(report)
+				if rewritePlan == nil || len(rewritePlan.ChaptersToRewrite) == 0 {
+					break
+				}
+
+				beforeChapters := len(rewritePlan.ChaptersToRewrite)
+				fmt.Printf("  🔄 Final audit found %d issues across %d chapters, auto-triggering re-drive (round %d/%d)...\n",
+					beforeIssues, beforeChapters, round+1, maxRounds)
+
+				if err := p.executeReDrive(ctx, rewritePlan); err != nil {
+					fmt.Printf("  ⚠ Re-drive round %d failed: %v\n", round+1, err)
+					break
+				}
+
+				// Re-run audit after re-drive.
+				report, auditWrites = p.runFinalAudit()
+				report.NovelClosureFindings = closureFindings
+				report.recalculateStatus()
+
+				afterIssues := countReportIssues(report)
+				delta := afterIssues - beforeIssues
+				fmt.Printf("  📊 Re-drive round %d: %d → %d issues (Δ%+d)\n",
+					round+1, beforeIssues, afterIssues, delta)
+
+				if report.Passed {
+					fmt.Printf("  ✅ All issues resolved after re-drive round %d\n", round+1)
+					break
+				}
+				beforeIssues = afterIssues
+			}
+
+			if !report.Passed {
+				fmt.Printf("  ⚠ Max re-drive rounds (%d) reached. %d issues remain unresolved.\n",
+					maxRounds, countReportIssues(report))
+				logRemainingAuditIssues(report)
+			}
 
 			// Store audit report as artifact.
 			if p.artifactStore != nil {

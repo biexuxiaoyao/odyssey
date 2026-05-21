@@ -28,7 +28,17 @@ func (p *Plugin) ReDriveFlaggedChapters(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("load audit rewrite plan: %w", err)
 	}
-	if plan == nil {
+
+	return p.executeReDrive(ctx, plan)
+}
+
+// executeReDrive regenerates chapters listed in an AuditRewritePlan.
+// Unlike ReDriveFlaggedChapters, it accepts the plan directly instead of
+// loading it from the artifact store — this avoids duplicate-name issues
+// when multiple rounds of re-drive store successive plans under the same
+// artifact path.
+func (p *Plugin) executeReDrive(ctx context.Context, plan *AuditRewritePlan) error {
+	if plan == nil || len(plan.ChaptersToRewrite) == 0 {
 		fmt.Println("  ✅ 所有章节无违规，无需重生成")
 		return nil
 	}

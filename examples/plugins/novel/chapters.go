@@ -17,6 +17,8 @@ type ChapterDef struct {
 	Constraints     []string // forbidden sentences / traps
 	JayChouSong     string   // song name, empty if none
 	JayChouUsage    string   // how the song appears
+	BeatType        string   `json:"beat_type,omitempty"`    // 情感节拍类型
+	MonoNoAware     string   `json:"mono_no_aware,omitempty"` // 物哀瞬间描述
 
 	// Knowledge entities present in this chapter
 	Characters    []ChapterChar
@@ -87,6 +89,7 @@ var AllChapters = []ChapterDef{
 		Foreshadowing: []ChapterShadow{
 			{Description: "保温杯在第22章米兰广场作为路人随机物品重现", PlantedChapter: 1, PayoffChapter: 22, Status: "planted"},
 		},
+		BeatType: "meeting", MonoNoAware: "两个保温杯冒着热气，这是苦的，但还有人一起苦",
 	},
 
 	{
@@ -117,6 +120,7 @@ var AllChapters = []ChapterDef{
 		Foreshadowing: []ChapterShadow{
 			{Description: "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上", PlantedChapter: 2, PayoffChapter: 21, Status: "planted"},
 		},
+		BeatType: "resonance", MonoNoAware: "他绕了路，她没说破——雨里的宝塔路比平时长",
 	},
 
 	{
@@ -150,6 +154,7 @@ var AllChapters = []ChapterDef{
 			{Title: "江辞的退缩", Status: "introduced"},
 		},
 		JayChouSong: "黑色幽默", JayChouUsage: "江辞在房间放盗版磁带，她不知道他在听什么",
+		BeatType: "undercurrent", MonoNoAware: "同款砂锅同款缺口——命运早就在两个厨房里同时煮着苦味",
 	},
 
 	{
@@ -177,6 +182,7 @@ var AllChapters = []ChapterDef{
 			{Title: "药味联结", Status: "active"},
 			{Title: "江辞的退缩", Status: "active"},
 		},
+		BeatType: "warmth", MonoNoAware: "七天准备三个字，说出来的时候梧桐叶正好掉在他肩上",
 	},
 
 	{
@@ -209,6 +215,7 @@ var AllChapters = []ChapterDef{
 		Foreshadowing: []ChapterShadow{
 			{Description: "日记本在第24章到宋晚手上，她摸到被划破的纸痕但永远不会知道写的是什么", PlantedChapter: 5, PayoffChapter: 24, Status: "planted"},
 		},
+		BeatType: "first_retreat", MonoNoAware: "毕业照上他没看镜头，她不知道他在看她",
 	},
 
 	{
@@ -241,6 +248,7 @@ var AllChapters = []ChapterDef{
 		Foreshadowing: []ChapterShadow{
 			{Description: "信封药方在第23章重读——她终于看清背面是他为她调的方子", PlantedChapter: 6, PayoffChapter: 23, Status: "planted"},
 		},
+		BeatType: "undercurrent", MonoNoAware: "一封信压在抽屉最底层，正面是意大利，背面是她不知道的药方",
 	},
 
 	{
@@ -272,6 +280,7 @@ var AllChapters = []ChapterDef{
 			{Title: "宋晚的不追问", Status: "active"},
 		},
 		JayChouSong: "回到过去", JayChouUsage: "课间操广播站放，他在走廊尽头远远看见她和新同学下楼",
+		BeatType: "first_retreat", MonoNoAware: "同一栋楼，他在楼上她在楼下——课间操只有七分钟，不够从七班走到三班",
 	},
 
 	{
@@ -304,6 +313,7 @@ var AllChapters = []ChapterDef{
 			{Title: "药味联结", Status: "progressed"},
 		},
 		JayChouSong: "晴天", JayChouUsage: "广播站放《晴天》，他把窗关了——他是被一首歌砸中的，不是自己去听的",
+		BeatType: "decisive_miss", MonoNoAware: "药味散了，她没问为什么——风里只剩洗发水的味道",
 	},
 
 	{
@@ -336,6 +346,7 @@ var AllChapters = []ChapterDef{
 			{Title: "宋晚的不追问", Status: "progressed"},
 		},
 		JayChouSong: "安静", JayChouUsage: "日记本上那句歌词——第24章她认出是因为高中广播站同一天放过",
+		BeatType: "second_retreat", MonoNoAware: "日记本合上的动作很轻，像合上一扇不打算再开的门",
 	},
 
 	{
@@ -365,6 +376,7 @@ var AllChapters = []ChapterDef{
 			{Title: "苏念北的契约", Status: "introduced"},
 		},
 		JayChouSong: "以父之名", JayChouUsage: "江辞在听——'他不是在听歌，是用更大的声音盖住脑子里的声音'",
+		BeatType: "undercurrent", MonoNoAware: "苏念北拔掉耳机说'打球'——这是江辞有生以来第一次有人对他的决定说'打球'",
 	},
 
 	{
@@ -389,6 +401,7 @@ var AllChapters = []ChapterDef{
 			{Name: "江辞", State: "在走廊尽头靠着栏杆，没看到她或者假装没看到", POV: false},
 		},
 		JayChouSong: "搁浅", JayChouUsage: "那天晚上他在宿舍听——'我只能永远读着对白 / 读着我给你的伤害'",
+		BeatType: "pretend_normal", MonoNoAware: "走廊五十米，谁都没有走过去——从五米到五十米，时间把距离拉长了十倍",
 	},
 
 	{
@@ -416,6 +429,7 @@ var AllChapters = []ChapterDef{
 			{Title: "车站错过", Status: "introduced"},
 		},
 		JayChouSong: "轨迹", JayChouUsage: "便利店在放，路过的，不是听的——'我会发着呆然后忘记你'——他没做到",
+		BeatType: "separate_lives", MonoNoAware: "柱子后面的人没走到窗前——她回头的那一眼，是真的在等他",
 	},
 
 	// ═══════════════════════════════════════════════════════
@@ -450,6 +464,7 @@ var AllChapters = []ChapterDef{
 			{Title: "宋晚的不追问", Status: "progressed"},
 		},
 		JayChouSong: "七里香", JayChouUsage: "室友在放，整层楼跟着唱，她没有——身体比意识诚实",
+		BeatType: "separate_lives", MonoNoAware: "保温杯收进行李箱最下面，室友问是什么，她说'以前用的'",
 	},
 
 	{
@@ -477,6 +492,7 @@ var AllChapters = []ChapterDef{
 			{Name: "林晓", State: "急诊室护士，初中同学——认出了孤独", POV: false},
 		},
 		JayChouSong: "世界末日", JayChouUsage: "输液室里手机在播——'想哭来试探自己麻痹了没'——他关了屏幕",
+		BeatType: "separate_lives", MonoNoAware: "急诊室的钟永远停在凌晨三点——他每次去看都是凌晨三点",
 	},
 
 	{
@@ -508,6 +524,7 @@ var AllChapters = []ChapterDef{
 			{Title: "苏念北的契约", Status: "progressed"},
 		},
 		JayChouSong: "借口", JayChouUsage: "床上mp3正在充电，屏幕显示最近播放——'请不要把分手当作你的请求'",
+		BeatType: "undercurrent", MonoNoAware: "照片夹在书里四年，像素很差，背影的校服皱了一角",
 	},
 
 	{
@@ -535,6 +552,7 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "普通的一天，路过中药房，站了一秒，走了，没想起来", POV: true},
 		},
 		JayChouSong: "东风破", JayChouUsage: "路边音像店在放——'岁月在墙上剥落看见小时候'——她没有往音像店方向看",
+		BeatType: "look_back", MonoNoAware: "路过中药房站了一秒，什么也没想起来——隔壁奶茶店的甜味盖住了一切",
 	},
 
 	{
@@ -558,6 +576,7 @@ var AllChapters = []ChapterDef{
 			{Name: "江辞", State: "在县中学教初二物理，下课走宝塔路，低头走没看梧桐树", POV: true},
 		},
 		JayChouSong: "一路向北", JayChouUsage: "大巴车上有人放——'我一路向北离开有你的季节'——讽刺的是她一路向北回到了有他的地方",
+		BeatType: "separate_lives", MonoNoAware: "两个人走同一条路，隔了几个小时，隔了各自不知道的几年",
 	},
 
 	{
@@ -589,6 +608,7 @@ var AllChapters = []ChapterDef{
 			{Title: "苏念北的契约", Status: "progressed"},
 		},
 		JayChouSong: "说好的幸福呢", JayChouUsage: "酒店里传出音乐——新人在放。他没听到。雨太大了。",
+		BeatType: "decisive_miss", MonoNoAware: "他在酒店对面淋雨——和初二那年一样没带伞，但这次没人递伞给他",
 	},
 
 	{
@@ -617,6 +637,7 @@ var AllChapters = []ChapterDef{
 			{Title: "药盒误信", Status: "introduced"},
 		},
 		JayChouSong: "不能说的秘密", JayChouUsage: "只用歌名——歌名本身就是全书主题",
+		BeatType: "separate_lives", MonoNoAware: "药盒放了六年没拆——他以为是苏念北送的，她没署名",
 	},
 
 	{
@@ -650,6 +671,7 @@ var AllChapters = []ChapterDef{
 			{Description: "身体记忆——右手按胸口在第25章做最后一次（已经不疼了）", PlantedChapter: 20, PayoffChapter: 25, Status: "planted"},
 		},
 		JayChouSong: "珊瑚海", JayChouUsage: "手机自动播放——'海鸟跟鱼相爱 / 只是一场意外'——她按了暂停",
+		BeatType: "look_back", MonoNoAware: "隔壁煮药的味道穿过隔断墙——她的手先于意识按住了胸口",
 	},
 
 	{
@@ -685,6 +707,7 @@ var AllChapters = []ChapterDef{
 			{Title: "婚礼的雨", Status: "progressed"},
 		},
 		JayChouSong: "夜曲", JayChouUsage: "花的断断续续的声音——'为你弹奏肖邦的夜曲 / 纪念我死去的爱情'——录音机吃带子，他花了四十分钟绕回去",
+		BeatType: "second_retreat", MonoNoAware: "歪骨伞撑开又合上，放在墙角——一个她以后也不会看见的地方",
 	},
 
 	// ═══════════════════════════════════════════════════════
@@ -725,6 +748,7 @@ var AllChapters = []ChapterDef{
 		PlotThreads: []ChapterThread{
 			{Title: "米兰味道", Status: "introduced"},
 		},
+		BeatType: "look_back", MonoNoAware: "米兰广场上她转了三圈，喊了一声没人应答的名字——味道来自路人拧开的保温杯",
 	},
 
 	{
@@ -761,6 +785,7 @@ var AllChapters = []ChapterDef{
 			{Title: "药盒误信", Status: "progressed"},
 		},
 		JayChouSong: "开不了口", JayChouUsage: "只用歌名——不是哪句歌词——'开不了口'四个字是他一生的判词，也是她的",
+		BeatType: "release", MonoNoAware: "砂锅还在煤气灶上，灶是凉的——母亲停止煎药的那个早晨",
 	},
 
 	{
@@ -802,6 +827,7 @@ var AllChapters = []ChapterDef{
 			{Title: "药盒误信", Status: "resolved"},
 		},
 		JayChouSong: "安静", JayChouUsage: "日记本上的歌词——她认出是因为高中广播站同一天放过——'我会学着放弃你 / 是因为我太爱你'",
+		BeatType: "release", MonoNoAware: "'你哪怕问过我一次呢'——方向盘前，一个人，雨刮器动了一下",
 	},
 
 	{
@@ -833,5 +859,6 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "回到宝塔路，看到两个少年像当年的他们，做了最后一次按胸口的动作，回家，看天气预报，翻身——故事结束", POV: true},
 		},
 		JayChouSong: "稻香", JayChouUsage: "小女孩书包上挂件在放——'回家吧回到最初的美好'——但她回不去了——他也回不去了",
+		BeatType: "release", MonoNoAware: "空气里什么味道都没有——安静得像一段音乐结束以后那几秒钟",
 	},
 }

@@ -884,13 +884,6 @@ func (p *Plugin) getCognitiveContext(ctx context.Context, chapterNum int) string
 		}
 	}
 
-	// Append recent underwater events for author awareness (Fix #2)
-	underwaterEvents := p.getRecentUnderwaterEvents(chapterNum)
-	if underwaterEvents != "" {
-		b.WriteString("\n=== 水下世界（正文不直接写但作者应该知道）===\n")
-		b.WriteString(underwaterEvents)
-	}
-
 	return b.String()
 }
 
