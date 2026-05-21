@@ -1623,3 +1623,98 @@ func firstNChars(s string, n int) string {
 	}
 	return string(runes[:n])
 }
+
+// TestNovelPlugin_WithRealWorldEngineDB verifies that the novel plugin
+// correctly integrates with the actual pre-seeded World Engine database.
+// Unlike other WE tests that use a temp DB initialized from scratch,
+// this test uses the real database at ~/Projects/active/ai/world-engine/data/zhongyaowei.db.
+func TestNovelPlugin_WithRealWorldEngineDB(t *testing.T) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	realDB := filepath.Join(homeDir, "Projects/active/ai/world-engine/data/zhongyaowei.db")
+	if _, err := os.Stat(realDB); err != nil {
+		t.Skip("real WE database not found:", realDB)
+	}
+
+	project := testWorldEngineProject(t)
+	ctx := context.Background()
+
+	p := NewPluginWithConfig(Config{
+		Enhanced:           true,
+		Chapters:           AllChapters,
+		WorldEngineDB:      realDB,
+		WorldEngineProject: project,
+		MaxReDriveRounds:   0,
+	})
+
+	// 1. Verify WE-dependent validators are registered
+	validators := p.buildValidators()
+	nameMap := make(map[string]bool)
+	for _, v := range validators {
+		nameMap[v.Name()] = true
+	}
+	for _, name := range []string{"world_engine_epistemic", "causal_chain"} {
+		if !nameMap[name] {
+			t.Fatalf("WE-dependent validator %q not registered when worldEngineDB=%q", name, realDB)
+		}
+	}
+
+	// 2. World Engine check
+	check, err := p.checkWorldEngineInitialized(ctx)
+	if err != nil {
+		t.Fatalf("check WE: %v", err)
+	}
+	if check == nil || !check.OK || check.WorldID != "zhongyaowei_world" {
+		t.Fatalf("WE not initialized with real DB: %#v", check)
+	}
+
+	// 3. Render snapshot — real character states and objects
+	p.chapterNum = 1
+	pkg := p.buildChapterRenderPackage(1, "")
+	if !pkg.Snapshot.WorldInitialized {
+		t.Fatal("expected WorldInitialized=true with real DB")
+	}
+	if len(pkg.Snapshot.CharacterStates) == 0 {
+		t.Fatal("expected character states from real WE DB")
+	}
+	foundSongWan := false
+	foundJiangCi := false
+	for _, c := range pkg.Snapshot.CharacterStates {
+		if c.Name == "宋晚" {
+			foundSongWan = true
+		}
+		if c.Name == "江辞" {
+			foundJiangCi = true
+		}
+	}
+	if !foundSongWan || !foundJiangCi {
+		t.Fatalf("expected 宋晚+江辞 in WE character states, got %d chars", len(pkg.Snapshot.CharacterStates))
+	}
+	if len(pkg.Snapshot.RelevantObjects) == 0 {
+		t.Fatal("expected objects from real WE DB (e.g. 保温杯)")
+	}
+	if len(pkg.Snapshot.OpenPlotThreads) == 0 {
+		t.Fatal("expected open plot threads from real WE DB")
+	}
+
+	// 4. epistemicValidator runs without crashing
+	p.chapterText = "宋晚端起保温杯喝了一口热水。江辞没有说话。"
+	v := &epistemicValidator{p: p}
+	result, err := v.Validate(ctx, quality.ValidationInput{})
+	if err != nil {
+		t.Fatalf("epistemic validate: %v", err)
+	}
+	_ = result
+
+	// 5. Novel closure check runs without crashing
+	closureFindings := p.checkNovelClosure(ctx)
+	_ = closureFindings
+
+	// 6. Final audit runs with WE enabled — doesn't crash
+	report, _ := p.runFinalAudit()
+	if report == nil {
+		t.Fatal("expected non-nil final audit report")
+	}
+}
