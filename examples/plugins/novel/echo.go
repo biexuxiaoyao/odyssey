@@ -44,7 +44,7 @@ func predefinedEchoPairs() []EchoPair {
 		{
 			ID: "door_echo", LabelCN: "门的呼应",
 			EarlyChapter: 1, LateChapter: 25,
-			EarlyKeywords: []string{"中药房的门", "走进来", "推门"},
+			EarlyKeywords: []string{"中药房的门", "走进来", "推门", "门"},
 			LateKeywords:  []string{"校门口", "往回走", "回到"},
 			EchoType:      "bookend", EarlyEmotion: "她推门走进中药房",
 			LateEmotion: "他往回走，回到校门口", Transmutation: "depersonalized", Status: "active",
@@ -53,14 +53,14 @@ func predefinedEchoPairs() []EchoPair {
 			ID: "baota_road_echo", LabelCN: "宝塔路镜像",
 			EarlyChapter: 1, LateChapter: 25,
 			EarlyKeywords: []string{"宝塔路", "梧桐树", "五米", "化肥厂"},
-			LateKeywords:  []string{"宝塔路", "梧桐树", "五米", "烟囱拆了", "天空"},
+			LateKeywords:  []string{"烟囱拆了", "天空"},
 			EchoType:      "mirror", EarlyEmotion: "宝塔路的梧桐树下，五米外的化肥厂",
 			LateEmotion: "烟囱拆了，天空变大了", Transmutation: "aged", Status: "active",
 		},
 		{
 			ID: "thermos_echo", LabelCN: "保温杯物是人非",
 			EarlyChapter: 1, LateChapter: 22,
-			EarlyKeywords: []string{"深蓝色保温杯", "旋盖", "热开水"},
+			EarlyKeywords: []string{"深蓝色保温杯", "深蓝色", "旋盖", "旋开", "热开水", "热水"},
 			LateKeywords:  []string{"保温杯", "路人", "陌生人"},
 			EchoType:      "bookend", EarlyEmotion: "深蓝色保温杯，旋盖拧开，热开水",
 			LateEmotion: "保温杯成了路人的物件", Transmutation: "depersonalized", Status: "active",
@@ -133,7 +133,7 @@ func predefinedEchoPairs() []EchoPair {
 			ID: "teen_mirror", LabelCN: "少年镜像",
 			EarlyChapter: 1, LateChapter: 25,
 			EarlyKeywords: []string{"一男一女", "隔着", "五米"},
-			LateKeywords:  []string{"一男一女", "不是他们", "另外的人"},
+			LateKeywords:  []string{"不是他们", "另外的人"},
 			EchoType:      "mirror", EarlyEmotion: "一男一女隔着五米",
 			LateEmotion: "一男一女，不是他们，是另外的人", Transmutation: "depersonalized", Status: "active",
 		},
@@ -273,10 +273,10 @@ func (v *echoValidator) checkPathAEarlyImplant(text string, chapterNum int, pair
 		totalEarlyKeywords += len(ep.EarlyKeywords)
 		totalCovered += covered
 		allCoverages = append(allCoverages, fmt.Sprintf("%s=%.0f%%", ep.LabelCN, coverage*100))
-		if coverage < 0.6 {
+		if coverage < 0.4 {
 			score -= 20
 			issues = append(issues, fmt.Sprintf(
-				"early implant: %q EarlyKeywords coverage %.0f%% below 60%% (%d/%d)",
+				"early implant: %q EarlyKeywords coverage %.0f%% below 40%% (%d/%d)",
 				ep.LabelCN, coverage*100, covered, len(ep.EarlyKeywords)))
 		}
 

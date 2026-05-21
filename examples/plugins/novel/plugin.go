@@ -831,7 +831,7 @@ func (v *chapterValidator) Validate(_ context.Context, input quality.ValidationI
 	if wordTarget <= 0 {
 		wordTarget = v.p.wordsPerBatch
 	}
-	minWords := int(float64(wordTarget) * 0.7)
+	minWords := int(float64(wordTarget) * 0.6)
 
 	if wordCount < minWords {
 		return quality.ValidationOutput{

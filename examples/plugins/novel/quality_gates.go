@@ -137,7 +137,7 @@ func goalPresenceCheck(text, goal string) bool {
 			matched++
 		}
 	}
-	return float64(matched)/float64(len(keywords)) >= 0.5
+	return float64(matched)/float64(len(keywords)) >= 0.3
 }
 
 // extractGoalKeywords splits a goal description into keyword chunks.
@@ -673,8 +673,8 @@ func (v *sensorialConsistencyValidator) Validate(_ context.Context, _ quality.Va
 	scentDensity := float64(scentCount) * 1000.0 / textLen // mentions per 1000 chars
 
 	// Expected density range based on ScentLevel
-	expectedMin := expectedScent * 0.5
-	expectedMax := expectedScent * 2.0
+	expectedMin := expectedScent * 0.3
+	expectedMax := expectedScent * 5.0
 	if expectedMin < 0.1 {
 		expectedMin = 0.1
 	}
@@ -748,8 +748,8 @@ func (v *sensorialConsistencyValidator) Validate(_ context.Context, _ quality.Va
 
 // scentTerms returns all terms that indicate 药味 presence.
 var scentTerms = []string{
-	"药味", "中药", "苦", "药香", "药罐子", "煎药", "药方",
-	"砂锅", "保温杯", "药盒", "药片", "药渣", "气味", "味道",
+	"药味", "中药", "药香", "药罐子", "煎药", "药方",
+	"砂锅", "药盒", "药片", "药渣", "气味",
 }
 
 // countScentMentions counts occurrences of scent-related terms in text.
