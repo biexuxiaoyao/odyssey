@@ -114,13 +114,20 @@ type Plugin struct {
 
 	// 上一次运行的任务 ID（供 ReDriveFlaggedChapters 使用）
 	lastTaskID string
+
+	// A3: 跨章 KeyDetails 追踪
+	keyDetailTracker *CrossChapterKeyDetailTracker
+
+	// A1: 分段生成文本（供 segmentContinuityValidator 使用）
+	segmentTexts []string
 }
 
 func NewPlugin() *Plugin {
 	p := &Plugin{
-		batchCount:    DefaultBatchCount,
-		wordsPerBatch: DefaultWordsPerBatch,
-		llm:           NewMockLLM(),
+		batchCount:        DefaultBatchCount,
+		wordsPerBatch:     DefaultWordsPerBatch,
+		llm:               NewMockLLM(),
+		keyDetailTracker:  NewCrossChapterKeyDetailTracker(),
 	}
 	plugins.Register(p)
 	return p
@@ -147,6 +154,7 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		worldEngineDB:      cfg.WorldEngineDB,
 		worldEngineProject: cfg.WorldEngineProject,
 		maxReDriveRounds:   cfg.MaxReDriveRounds,
+		keyDetailTracker:   NewCrossChapterKeyDetailTracker(),
 	}
 	if p.maxReDriveRounds <= 0 {
 		p.maxReDriveRounds = 2
@@ -398,6 +406,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 
 	if segments == 1 {
 		// 单段生成（原始路径）
+		p.segmentTexts = nil // reset for current chapter
 		currentPrompt := basePrompt
 		for attempt := 0; attempt < maxAttempts; attempt++ {
 			text, err = p.llm.Generate(ctx, currentPrompt)
@@ -448,6 +457,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	} else {
 		// 分段生成：逐段调用 LLM 后合并
 		var sb strings.Builder
+		p.segmentTexts = nil // reset for current chapter
 		for seg := 1; seg <= segments; seg++ {
 			segPrompt := p.renderPackage.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1])
 
@@ -456,6 +466,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 				return fmt.Errorf("llm generate segment %d/%d at %s: %w", seg, segments, ec.State, segErr)
 			}
 
+			p.segmentTexts = append(p.segmentTexts, segText)
 			sb.WriteString(segText)
 			if seg < segments {
 				sb.WriteString("\n\n")
@@ -698,6 +709,8 @@ func (p *Plugin) buildValidators() []quality.Validator {
 		&relationshipValidator{p: p},
 		&readerKnowledgeValidator{p: p},
 		&somaticMarkerConsistencyValidator{p: p},
+		&staleDetailValidator{p: p},
+		&segmentContinuityValidator{p: p},
 	}
 	if p.worldEngineDB != "" {
 		validators = append(validators,

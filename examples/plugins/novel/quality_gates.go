@@ -105,6 +105,15 @@ func (v *structuralComplianceValidator) Validate(_ context.Context, _ quality.Va
 		}
 	}
 
+	// A3: record covered KeyDetails for cross-chapter tracking
+	if v.p.keyDetailTracker != nil {
+		for _, detail := range contract.MustHitBeats {
+			if keyDetailPresent(text, detail) {
+				v.p.keyDetailTracker.Record(detail, n)
+			}
+		}
+	}
+
 	return quality.ValidationOutput{
 		Passed:   passed,
 		Score:    score,
@@ -3174,4 +3183,274 @@ func extractSomaticKeywords(m SomaticMarker) []string {
 		return kw
 	}
 	return []string{m.Description}
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 12. staleDetailValidator (A3 — 跨章 KeyDetails 追踪)
+//
+// Uses CrossChapterKeyDetailTracker to detect KeyDetails that have
+// not appeared in the text for more than maxGap consecutive chapters.
+// FailureAction=Warn: stale details are flagged but don't block.
+// ═══════════════════════════════════════════════════════════════
+
+const defaultStaleDetailMaxGap = 5
+
+type staleDetailValidator struct{ p *Plugin }
+
+func (v *staleDetailValidator) Name() string { return "stale_detail" }
+
+func (v *staleDetailValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	n := v.p.chapterNum
+	if n <= 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.3,
+			Message: "chapter number not set", Severity: quality.Info,
+		}, nil
+	}
+
+	if v.p.keyDetailTracker == nil {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.3,
+			Message: "tracker not initialized", Severity: quality.Info,
+		}, nil
+	}
+
+	// Skip early chapters — not enough history for stale detection
+	if n <= defaultStaleDetailMaxGap {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.3,
+			Message: fmt.Sprintf("ch%02d: too early for stale detection (need > %d chapters)", n, defaultStaleDetailMaxGap),
+			Severity: quality.Info,
+		}, nil
+	}
+
+	staleDetails := v.p.keyDetailTracker.GetStale(n, defaultStaleDetailMaxGap)
+	if len(staleDetails) == 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.3,
+			Message: fmt.Sprintf("stale detail: ch%02d — no stale details", n),
+			Severity: quality.Info,
+		}, nil
+	}
+
+	// Stale details found — Warn, don't block
+	var issues []string
+	for _, detail := range staleDetails {
+		issues = append(issues, fmt.Sprintf("stale KeyDetail not referenced for > %d chapters: %q", defaultStaleDetailMaxGap, detail))
+	}
+
+	return quality.ValidationOutput{
+		Passed:   false,
+		Score:    70,
+		Weight:   0.3,
+		Message:  fmt.Sprintf("stale detail: ch%02d — %d details stale (>%d chapters)", n, len(staleDetails), defaultStaleDetailMaxGap),
+		Details:  map[string]interface{}{"chapter": n, "stale_details": staleDetails},
+		Severity: quality.Warn,
+	}, nil
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 13. segmentContinuityValidator (A1 — 分段衔接验证)
+//
+// When a chapter is generated in multiple segments, checks that
+// adjacent segments don't have abrupt breaks:
+//   - Topic jump: no shared content terms between segment end and start
+//   - Dialogue interruption: segment ends with dialogue but next starts unrelated
+//   - Scene mutation: location/time change without transition
+//
+// FailureAction=Warn: continuity issues are flagged but don't block.
+// ═══════════════════════════════════════════════════════════════
+
+type segmentContinuityValidator struct{ p *Plugin }
+
+func (v *segmentContinuityValidator) Name() string { return "segment_continuity" }
+
+func (v *segmentContinuityValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	segTexts := v.p.segmentTexts
+	n := v.p.chapterNum
+
+	if len(segTexts) <= 1 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.4,
+			Message:  fmt.Sprintf("segment continuity: ch%02d — single segment, skip", n),
+			Severity: quality.Info,
+		}, nil
+	}
+
+	var issues []string
+	score := 100.0
+
+	for i := 0; i < len(segTexts)-1; i++ {
+		segEnd := lastNRunes(segTexts[i], 120)
+		segStart := firstNRunes(segTexts[i+1], 120)
+
+		// Check 1: shared terms bridging
+		if !hasSharedTerms(segEnd, segStart) {
+			score -= 20
+			issues = append(issues, fmt.Sprintf(
+				"weak segment bridge: seg%d→seg%d — no shared content terms between segment end and start",
+				i+1, i+2))
+		}
+
+		// Check 2: dialogue continuity
+		if endsWithDialogue(segTexts[i]) && !startsWithDialogueContext(segTexts[i+1]) {
+			score -= 15
+			issues = append(issues, fmt.Sprintf(
+				"dialogue interruption: seg%d ends with dialogue, seg%d starts without dialogue context",
+				i+1, i+2))
+		}
+
+		// Check 3: abrupt scene change
+		if hasSceneJump(segEnd, segStart) {
+			score -= 15
+			issues = append(issues, fmt.Sprintf(
+				"abrupt scene change: seg%d→seg%d — location/time shift without transition phrase",
+				i+1, i+2))
+		}
+	}
+
+	passed := len(issues) == 0
+	if score < 0 {
+		score = 0
+	}
+
+	severity := quality.Info
+	if !passed {
+		severity = quality.Warn
+	}
+
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   0.4,
+		Message:  fmt.Sprintf("segment continuity: ch%02d — %d segments, %d issues", n, len(segTexts), len(issues)),
+		Details:  map[string]interface{}{"chapter": n, "segments": len(segTexts), "issues": issues},
+		Severity: severity,
+	}, nil
+}
+
+// endsWithDialogue checks if a segment ends with dialogue markers.
+func endsWithDialogue(text string) bool {
+	runes := []rune(text)
+	if len(runes) < 10 {
+		return false
+	}
+	tail := string(runes[len(runes)-30:])
+	dialogueMarkers := []string{"\"", "\"", "「", "」", "：", "说", "问", "道", "喊"}
+	for _, m := range dialogueMarkers {
+		if strings.Contains(tail, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// startsWithDialogueContext checks if a segment start continues dialogue context.
+func startsWithDialogueContext(text string) bool {
+	runes := []rune(text)
+	if len(runes) < 10 {
+		return false
+	}
+	head := string(runes[:min(30, len(runes))])
+	continuityMarkers := []string{"\"", "\"", "「", "」", "说", "问", "道", "答", "接着", "然后", "继续"}
+	for _, m := range continuityMarkers {
+		if strings.Contains(head, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasSceneJump detects abrupt location/time changes between two text fragments.
+func hasSceneJump(prevEnding, nextOpening string) bool {
+	// Location change markers in prev ending vs next opening
+	prevLocations := extractLocationTerms(prevEnding)
+	nextLocations := extractLocationTerms(nextOpening)
+
+	if len(prevLocations) > 0 && len(nextLocations) > 0 {
+		hasOverlap := false
+		for _, pl := range prevLocations {
+			for _, nl := range nextLocations {
+				if pl == nl || strings.Contains(pl, nl) || strings.Contains(nl, pl) {
+					hasOverlap = true
+					break
+				}
+			}
+			if hasOverlap {
+				break
+			}
+		}
+		if !hasOverlap && !hasTransitionPhrase(prevEnding) {
+			return true
+		}
+	}
+
+	// Time jump: different time-of-day without transition
+	prevTimes := extractTimeTerms(prevEnding)
+	nextTimes := extractTimeTerms(nextOpening)
+	if len(prevTimes) > 0 && len(nextTimes) > 0 {
+		hasOverlap := false
+		for _, pt := range prevTimes {
+			for _, nt := range nextTimes {
+				if pt == nt {
+					hasOverlap = true
+					break
+				}
+			}
+			if hasOverlap {
+				break
+			}
+		}
+		if !hasOverlap && !hasTransitionPhrase(prevEnding) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// extractLocationTerms returns location-related terms from text.
+func extractLocationTerms(text string) []string {
+	locationTerms := []string{
+		"教室", "走廊", "操场", "宝塔路", "家", "医院", "宿舍",
+		"图书馆", "车站", "酒店", "广场", "教堂", "药房", "出租屋",
+		"三班", "七班", "校门口", "客运站", "输液室", "米兰",
+	}
+	var found []string
+	for _, term := range locationTerms {
+		if strings.Contains(text, term) {
+			found = append(found, term)
+		}
+	}
+	return found
+}
+
+// extractTimeTerms returns time-related terms from text.
+func extractTimeTerms(text string) []string {
+	timeTerms := []string{
+		"早上", "上午", "中午", "下午", "傍晚", "晚上", "夜里", "凌晨",
+		"第二天", "那天", "第三天", "几个月后", "同一个月",
+	}
+	var found []string
+	for _, term := range timeTerms {
+		if strings.Contains(text, term) {
+			found = append(found, term)
+		}
+	}
+	return found
+}
+
+// hasTransitionPhrase checks if text contains a narrative transition phrase.
+func hasTransitionPhrase(text string) bool {
+	phrases := []string{
+		"过了一会儿", "不久之后", "时间过去", "到了", "转眼",
+		"等到", "不知过了多久", "随后", "待", "时针",
+		"夜色降临", "天色渐", "天亮了", "与此同时", "另一边",
+	}
+	for _, phrase := range phrases {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
 }
