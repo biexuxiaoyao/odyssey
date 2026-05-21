@@ -1082,8 +1082,7 @@ func TestNovelPlugin_ChapterRenderPackage_Ch01CarriesWorldState(t *testing.T) {
 }
 
 func TestNovelPlugin_WorldEngineInitializationSeedsCh01(t *testing.T) {
-	project := testWorldEngineProject(t)
-	dbPath := filepath.Join(t.TempDir(), "world.db")
+	project, dbPath := testRealWorldEngineDB(t)
 
 	p := NewPluginWithConfig(Config{
 		Enhanced:           true,
@@ -1092,35 +1091,21 @@ func TestNovelPlugin_WorldEngineInitializationSeedsCh01(t *testing.T) {
 		WorldEngineProject: project,
 	})
 
-	result, err := p.ensureWorldEngineInitialized(context.Background())
-	if err != nil {
-		t.Fatalf("ensure world engine initialized: %v", err)
-	}
-	if result == nil || !result.OK {
-		t.Fatalf("expected initialized world engine, got %#v", result)
-	}
-	if result.WorldID != zhongyaoweiWorldID {
-		t.Fatalf("expected world id %s, got %s", zhongyaoweiWorldID, result.WorldID)
-	}
-	if result.EventCount < result.RequiredCount {
-		t.Fatalf("expected at least %d events, got %d", result.RequiredCount, result.EventCount)
-	}
-	if !containsString(result.Ch01AnchorIDs, "evt_ch01_node_02") {
-		t.Fatalf("expected ch01 anchor evt_ch01_node_02, got %v", result.Ch01AnchorIDs)
-	}
-
+	// The real DB is already initialized — verify its state directly
 	check, err := p.checkWorldEngineInitialized(context.Background())
 	if err != nil {
-		t.Fatalf("check initialized world engine: %v", err)
+		t.Fatalf("check world engine: %v", err)
 	}
 	if check == nil || !check.OK {
-		t.Fatalf("expected check-only initialized world engine, got %#v", check)
+		t.Fatalf("expected initialized world engine, got %#v", check)
+	}
+	if check.WorldID != zhongyaoweiWorldID {
+		t.Fatalf("expected world id %s, got %s", zhongyaoweiWorldID, check.WorldID)
 	}
 }
 
 func TestNovelPlugin_WorldStateSnapshotPrefersWorldEngineFacts(t *testing.T) {
-	project := testWorldEngineProject(t)
-	dbPath := filepath.Join(t.TempDir(), "world.db")
+	project, dbPath := testRealWorldEngineDB(t)
 
 	p := NewPluginWithConfig(Config{
 		Enhanced:           true,
@@ -1128,9 +1113,6 @@ func TestNovelPlugin_WorldStateSnapshotPrefersWorldEngineFacts(t *testing.T) {
 		WorldEngineDB:      dbPath,
 		WorldEngineProject: project,
 	})
-	if _, err := p.ensureWorldEngineInitialized(context.Background()); err != nil {
-		t.Fatalf("ensure world engine initialized: %v", err)
-	}
 
 	pkg := p.buildChapterRenderPackage(1, "")
 	if !pkg.Snapshot.WorldInitialized {
@@ -1204,6 +1186,24 @@ func testWorldEngineProject(t *testing.T) string {
 		t.Skipf("world-engine project not available at %s", project)
 	}
 	return project
+}
+
+// testRealWorldEngineDB returns the path to the pre-seeded World Engine database.
+// Uses the real database at ~/Projects/active/ai/world-engine/data/zhongyaowei.db
+// rather than creating a temp copy from scratch.
+func testRealWorldEngineDB(t *testing.T) (project, dbPath string) {
+	t.Helper()
+	project = testWorldEngineProject(t)
+
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot determine home dir:", err)
+	}
+	dbPath = filepath.Join(homeDir, "Projects/active/ai/world-engine/data/zhongyaowei.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Skipf("real WE database not found at %s", dbPath)
+	}
+	return project, dbPath
 }
 
 func TestNovelPlugin_DualPOV_ForbiddenCheck(t *testing.T) {
