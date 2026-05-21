@@ -2,6 +2,7 @@ package novel
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
@@ -23,6 +24,8 @@ func SeedNovelKnowledge(ctx context.Context, mgr *knowledge.Manager, taskID stri
 	writes = append(writes, seedForeshadowing()...)
 	// --- Narrative goals ---
 	writes = append(writes, seedNarrativeGoals()...)
+	// --- Meta beliefs ---
+	writes = append(writes, seedMetaBeliefs()...)
 	// --- World facts ---
 	writes = append(writes, seedWorldFacts()...)
 
@@ -397,6 +400,20 @@ func seedNarrativeGoals() []knowledge.Write {
 	var writes []knowledge.Write
 	for _, g := range NarrativeGoals() {
 		writes = append(writes, NewNarrativeGoal(g))
+	}
+	return writes
+}
+
+func seedMetaBeliefs() []knowledge.Write {
+	pairs := DefaultCharacterPairs()
+	var writes []knowledge.Write
+	for _, pair := range pairs {
+		payload, _ := json.Marshal(pair)
+		writes = append(writes, knowledge.Write{
+			EntityType: "character_pair",
+			EntityID:   pair.CharacterA + "-" + pair.CharacterB,
+			Payload:    payload,
+		})
 	}
 	return writes
 }

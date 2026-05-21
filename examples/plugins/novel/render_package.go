@@ -94,6 +94,10 @@ type WorldStateSnapshot struct {
 	EventLogTail         []string
 	WorldInitialized     bool
 	InitializationIssues []string
+	// T2: Pre-generation constraint injections from world rules engine
+	WorldRulesConstraints []string
+	// T4: Reader knowledge curve snapshot
+	ReaderKnowledge *ReaderKnowledgeSnapshot
 }
 
 // ChapterRenderPackage is the only object the renderer should need in order
@@ -102,6 +106,7 @@ type ChapterRenderPackage struct {
 	Chapter         ChapterDef
 	Contract        StoryContract
 	Snapshot        WorldStateSnapshot
+	CharacterPairs  []CharacterPair
 	PreviousSummary string
 	PreviousText    string
 }
@@ -178,14 +183,22 @@ func (p *Plugin) buildWorldStateSnapshot(chapterNum int) WorldStateSnapshot {
 		if len(weSnap.OpenConsequences) == 0 {
 			weSnap.OpenConsequences = openConsequencesForChapter(chapterNum)
 		}
+		// T2: Compute world rules constraints from World Engine data
+		povIDs := p.povForChapter(chapterNum)
+		p.computeWorldRulesConstraints(chapterNum, povIDs, weSnap)
+		// T4: Compute reader knowledge if not already populated
+		if weSnap.ReaderKnowledge == nil {
+			weSnap.ReaderKnowledge = p.buildReaderKnowledgeSnapshot(chapterNum, povIDs)
+		}
 		return *weSnap
 	}
 
 	// Fallback: seeder-derived logic when World Engine is unavailable.
+	povIDs := p.povForChapter(chapterNum)
 	snapshot := WorldStateSnapshot{
 		WorldID:          zhongyaoweiWorldID,
 		Chapter:          chapterNum,
-		POVCharacterIDs:  p.povForChapter(chapterNum),
+		POVCharacterIDs:  povIDs,
 		RecentUnderwater: append([]string(nil), p.underwaterEventDescs...),
 	}
 
@@ -201,6 +214,12 @@ func (p *Plugin) buildWorldStateSnapshot(chapterNum int) WorldStateSnapshot {
 			}
 		}
 	}
+
+	// T2: Compute world rules constraints inline (mirrors world_rules.py)
+	p.computeWorldRulesConstraints(chapterNum, povIDs, &snapshot)
+
+	// T4: Compute reader knowledge snapshot
+	snapshot.ReaderKnowledge = p.buildReaderKnowledgeSnapshot(chapterNum, povIDs)
 
 	if len(snapshot.RecentUnderwater) == 0 {
 		snapshot.InitializationIssues = append(snapshot.InitializationIssues, "no underwater events available for this chapter window")
@@ -228,6 +247,7 @@ func (p *Plugin) buildChapterRenderPackage(n int, summaries string) ChapterRende
 		Chapter:         ch,
 		Contract:        BuildStoryContract(ch),
 		Snapshot:        p.buildWorldStateSnapshot(n),
+		CharacterPairs:  DefaultCharacterPairs(),
 		PreviousSummary: summaries,
 		PreviousText:    p.previousChapterContextText(n),
 	}
@@ -291,6 +311,14 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	if pkg.Contract.WordTarget > 0 {
 		sections = append(sections, promptSection{
 			name: "WordTarget", content: fmt.Sprintf("\n=== 字数目标 ===\n本章目标字数：%d字\n", pkg.Contract.WordTarget), priority: priorityCritical,
+		})
+	}
+
+	// CRITICAL: BeatType + MonoNoAware (T3 — 情感节拍与物哀)
+	beatMonoContent := buildBeatTypeMonoNoAwareSection(pkg)
+	if beatMonoContent != "" {
+		sections = append(sections, promptSection{
+			name: "BeatTypeMonoNoAware", content: beatMonoContent, priority: priorityCritical,
 		})
 	}
 
@@ -378,6 +406,22 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 		name: "WorldStateHeader", content: snapshotHeader.String(), priority: priorityMedium,
 	})
 
+	// MEDIUM: RelationshipBidirectional (T5 — 关系图双向感知)
+	relContent := buildRelationshipBidirectionalSection(pkg)
+	if relContent != "" {
+		sections = append(sections, promptSection{
+			name: "RelationshipBidirectional", content: relContent, priority: priorityMedium,
+		})
+	}
+
+	// MEDIUM: 角色双向感知 (T6 — meta-belief injection)
+	bidirContent := buildBidirectionalSection(pkg.CharacterPairs)
+	if bidirContent != "" {
+		sections = append(sections, promptSection{
+			name: "BidirectionalPerception", content: bidirContent, priority: priorityMedium,
+		})
+	}
+
 	// LOW: CharacterStates details
 	if len(pkg.Snapshot.CharacterStates) > 0 {
 		var sb strings.Builder
@@ -412,12 +456,26 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 		})
 	}
 
-	// LOW: Underwater events list
-	var underwaterBuilder strings.Builder
-	writeBulletSection(&underwaterBuilder, "水下世界事件（正文不直接解释，但要塑造水面表现）", pkg.Snapshot.RecentUnderwater)
-	if underwaterBuilder.Len() > 0 {
+	// HIGH: ReaderKnowledgeCurve (T4 — 读者知识曲线，SLOT E)
+	readerKnowledgeContent := buildReaderKnowledgeSection(pkg)
+	if readerKnowledgeContent != "" {
 		sections = append(sections, promptSection{
-			name: "UnderwaterEvents", content: underwaterBuilder.String(), priority: priorityLow,
+			name: "ReaderKnowledgeCurve", content: readerKnowledgeContent, priority: priorityHigh,
+		})
+	}
+
+	// MEDIUM: 水下世界（作者应知晓但不直接写入正文的背景）
+	if len(pkg.Snapshot.RecentUnderwater) > 0 {
+		var underwaterBuilder strings.Builder
+		underwaterBuilder.WriteString("\n=== 水下世界（作者应知晓但不直接写入正文的背景） ===\n")
+		for _, event := range pkg.Snapshot.RecentUnderwater {
+			if strings.TrimSpace(event) == "" {
+				continue
+			}
+			underwaterBuilder.WriteString(fmt.Sprintf("- %s\n", event))
+		}
+		sections = append(sections, promptSection{
+			name: "UnderwaterEvents", content: underwaterBuilder.String(), priority: priorityMedium,
 		})
 	}
 
@@ -461,6 +519,14 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	if rulesSection != "" {
 		sections = append(sections, promptSection{
 			name: "WorldRulesReminder", content: rulesSection, priority: priorityMedium,
+		})
+	}
+
+	// CRITICAL: WorldRulesConstraint (T2 — 世界规则约束注入，SLOT G)
+	constraintContent := buildWorldRulesConstraintSection(pkg)
+	if constraintContent != "" {
+		sections = append(sections, promptSection{
+			name: "WorldRulesConstraint", content: constraintContent, priority: priorityCritical,
 		})
 	}
 
@@ -609,6 +675,35 @@ func ruleCriticality(ruleIndex int, ch ChapterDef) string {
 	default:
 		return "参考"
 	}
+}
+
+// buildBidirectionalSection formats meta-belief prompt content for bidirectional
+// perception injection. Each meta-belief is rendered as "A → B：他认为/她认为..."
+func buildBidirectionalSection(pairs []CharacterPair) string {
+	if len(pairs) == 0 {
+		return ""
+	}
+	pronoun := func(name string) string {
+		switch name {
+		case "江辞", "苏念北":
+			return "他"
+		case "宋晚":
+			return "她"
+		default:
+			return "ta"
+		}
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 角色双向感知 ===\n")
+	for _, pair := range pairs {
+		for _, mb := range pair.MetaBeliefs {
+			b.WriteString(fmt.Sprintf("%s → %s：%s觉得%s（准确度%.0f%%）\n",
+				mb.BelieverID, mb.TargetID, pronoun(mb.BelieverID), mb.Content, mb.Accuracy*100))
+		}
+	}
+	b.WriteString("写作约束：角色只能基于自己已有的 meta-belief 行事。当 accuracy 低于 0.30 时，")
+	b.WriteString("该角色的行为应显示出对对方内心世界的错误判断——不点破、以沉默或侧面行为呈现。\n")
+	return b.String()
 }
 
 func writeBulletSection(b *strings.Builder, title string, values []string) {

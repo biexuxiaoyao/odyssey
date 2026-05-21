@@ -1261,8 +1261,162 @@ func checkForbiddenKnowledge(ctx context.Context, p *Plugin, text string, contra
 		}
 		return issues
 	}
-
 	// ── Fallback: seedCharacterMap (when WE unavailable) ──
+
+	/*func (v *readerKnowledgeValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+		text := v.p.chapterText
+		if text == "" {
+			return quality.ValidationOutput{
+				Passed: true, Score: 100, Weight: 0.5,
+				Message: "no chapter output yet", Severity: quality.Info,
+			}, nil
+		}
+		n := v.p.chapterNum
+		if n <= 0 {
+			return quality.ValidationOutput{
+				Passed: true, Score: 100, Weight: 0.5,
+				Message: "chapter number out of range", Severity: quality.Info,
+			}, nil
+		}
+		povIDs := v.p.povForChapter(n)
+		snap := v.p.buildReaderKnowledgeSnapshot(n, povIDs)
+		if snap == nil || snap.isEmpty() {
+			return quality.ValidationOutput{
+				Passed: true, Score: 100, Weight: 0.5,
+				Message:  fmt.Sprintf("reader knowledge: ch%02d — no dramatic irony gaps", n),
+				Severity: quality.Info,
+			}, nil
+		}
+		var issues []string
+		score := 100.0
+		for _, gap := range snap.Gaps {
+			if gap.RevealChapter > 0 && n < gap.RevealChapter {
+				keywords := extractSignificantKeywords(gap.FactStatement)
+				for _, kw := range keywords {
+					if len([]rune(kw)) >= 3 && strings.Contains(text, kw) {
+						povContexts := findPOVContexts(text, v.p.povForChapter(n))
+						for _, ctx := range povContexts {
+							if strings.Contains(ctx, kw) {
+								score -= 20
+								issues = append(issues, fmt.Sprintf(
+									"irony boundary: ch%02d POV shows awareness of reader-only fact %q (reveal chapter: %d)",
+									n, gap.FactStatement, gap.RevealChapter))
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+		if snap.IronyScore > 0.5 && len(snap.ReaderOnlyFacts) > 2 {
+			resolutionMarkers := []string{"原来", "终于明白", "恍然大悟", "才知道", "这才知道"}
+			for _, marker := range resolutionMarkers {
+				if strings.Contains(text, marker) {
+					score -= 10
+					issues = append(issues, fmt.Sprintf(
+						"gap preservation: ch%02d (irony=%.2f) contains resolution marker %q despite %d unresolved gaps",
+						n, snap.IronyScore, marker, len(snap.ReaderOnlyFacts)))
+					break
+				}
+			}
+		}
+		for _, povOnlyFact := range snap.POVOnlyFacts {
+			if strings.Contains(text, povOnlyFact) {
+				issues = append(issues, fmt.Sprintf(
+					"pov-only revelation: ch%02d text reveals POV-only fact to reader: %q",
+					n, povOnlyFact))
+			}
+		}
+		passed := len(issues) == 0
+		if score < 0 {
+			score = 0
+		}
+		details := map[string]interface{}{
+			"chapter":           n,
+			"irony_score":       snap.IronyScore,
+			"reader_only_count": len(snap.ReaderOnlyFacts),
+			"pov_only_count":    len(snap.POVOnlyFacts),
+			"gap_count":         len(snap.Gaps),
+		}
+		if len(issues) > 0 {
+			details["issues"] = issues
+		}
+		severity := quality.Info
+		if !passed {
+			if score < 40 {
+				severity = quality.Error
+			} else {
+				severity = quality.Warn
+			}
+		}
+		return quality.ValidationOutput{
+			Passed:   passed,
+			Score:    score,
+			Weight:   0.5,
+			Message:  fmt.Sprintf("reader knowledge: ch%02d — irony=%.2f, %d gaps, %d issues", n, snap.IronyScore, len(snap.Gaps), len(issues)),
+			Details:  details,
+			Severity: severity,
+		}, nil
+	}
+
+	func extractSignificantKeywords(statement string) []string {
+		runes := []rune(statement)
+		var keywords []string
+		stopChars := map[rune]bool{'，': true, '。': true, '！': true, '？': true, '；': true, '：': true,
+			'的': true, '了': true, '吗': true, '呢': true, '吧': true, '啊': true}
+		var current []rune
+		for _, r := range runes {
+			if stopChars[r] {
+				if len(current) >= 2 {
+					keywords = append(keywords, string(current))
+				}
+				current = nil
+			} else {
+				current = append(current, r)
+			}
+		}
+		if len(current) >= 2 {
+			keywords = append(keywords, string(current))
+		}
+		return keywords
+	}
+
+	func findPOVContexts(text string, povIDs []string) []string {
+		idToName := map[string]string{
+			"song_wan": "宋晚", "jiang_ci": "江辞", "su_nianbei": "苏念北",
+		}
+		var contexts []string
+		runes := []rune(text)
+		for _, povID := range povIDs {
+			name, ok := idToName[povID]
+			if !ok {
+				continue
+			}
+			nameRunes := []rune(name)
+			for i := 0; i <= len(runes)-len(nameRunes); i++ {
+				match := true
+				for j, nr := range nameRunes {
+					if runes[i+j] != nr {
+						match = false
+						break
+					}
+				}
+				if match {
+					start := i - 30
+					if start < 0 {
+						start = 0
+					}
+					end := i + len(nameRunes) + 30
+					if end > len(runes) {
+						end = len(runes)
+					}
+					contexts = append(contexts, string(runes[start:end]))
+					i += len(nameRunes) - 1
+				}
+			}
+		}
+		return contexts
+	}*/	// ── Fallback: seedCharacterMap (when WE unavailable) ──
 	charMap := seedCharacterMap()
 	for _, povName := range povNames {
 		char, ok := charMap[povName]
@@ -2178,4 +2332,764 @@ func trimSentimentSample(s string) string {
 		return string(runes[:20]) + "..."
 	}
 	return s
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 8. beatTypeValidator (T3 — 情感节拍与物哀一致性)
+//
+// Verifies that the generated chapter text aligns with its declared
+// BeatType and MonoNoAware moment:
+//   - BeatType presence: checks that the emotional beat description
+//     keywords appear in the text (e.g. "meeting" should have
+//     encounter/陌生/初遇 markers).
+//   - MonoNoAware presence: checks that the 物哀 sentence's key
+//     image words appear in the chapter text (fuzzy match).
+//   - Beat coherence: detects contradictory emotional patterns
+//     (e.g. "release" chapter containing unresolved-tension markers
+//     from early beats).
+// ═══════════════════════════════════════════════════════════════
+
+type beatTypeValidator struct{ p *Plugin }
+
+func (v *beatTypeValidator) Name() string { return "beat_type" }
+
+func (v *beatTypeValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+
+	n := v.p.chapterNum
+	if n <= 0 || n > len(v.p.chaptersDef) {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter definition for beat type check", Severity: quality.Info,
+		}, nil
+	}
+
+	ch := v.p.chaptersDef[n-1]
+	var issues []string
+	score := 100.0
+
+	// ── Check BeatType presence ──
+	if ch.BeatType != "" {
+		expectedKeywords := beatTypeExpectedKeywords(ch.BeatType)
+		matched := 0
+		for _, kw := range expectedKeywords {
+			if strings.Contains(text, kw) {
+				matched++
+			}
+		}
+		if len(expectedKeywords) > 0 {
+			coverage := float64(matched) / float64(len(expectedKeywords))
+			if coverage < 0.3 {
+				score -= 25
+				issues = append(issues, fmt.Sprintf(
+					"BeatType %q: expected keywords coverage %.0f%% below 30%% (%d/%d keywords found)",
+					ch.BeatType, coverage*100, matched, len(expectedKeywords)))
+			} else if coverage < 0.5 {
+				score -= 10
+				issues = append(issues, fmt.Sprintf(
+					"BeatType %q: expected keywords coverage %.0f%% below 50%% (%d/%d keywords found)",
+					ch.BeatType, coverage*100, matched, len(expectedKeywords)))
+			}
+		}
+	}
+
+	// ── Check MonoNoAware presence ──
+	if ch.MonoNoAware != "" {
+		keywords := extractMonoKeywords(ch.MonoNoAware)
+		matched := 0
+		for _, kw := range keywords {
+			if strings.Contains(text, kw) {
+				matched++
+			}
+		}
+		if len(keywords) > 0 {
+			coverage := float64(matched) / float64(len(keywords))
+			if coverage < 0.4 {
+				score -= 20
+				issues = append(issues, fmt.Sprintf(
+					"物哀瞬间: key image words coverage %.0f%% below 40%% (%d/%d keywords found in text: %q)",
+					coverage*100, matched, len(keywords), ch.MonoNoAware))
+			}
+		}
+	}
+
+	// ── Check beat coherence ──
+	contraIssue := checkBeatCoherence(text, ch.BeatType, n)
+	if contraIssue != "" {
+		score -= 15
+		issues = append(issues, contraIssue)
+	}
+
+	passed := len(issues) == 0
+	if score < 0 {
+		score = 0
+	}
+
+	details := map[string]interface{}{
+		"chapter":    n,
+		"beat_type":  ch.BeatType,
+		"mono_no_aware": ch.MonoNoAware,
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+
+	severity := quality.Info
+	if !passed {
+		if score < 50 {
+			severity = quality.Error
+		} else {
+			severity = quality.Warn
+		}
+	}
+
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   0.5,
+		Message:  fmt.Sprintf("beat type: ch%02d — beat=%s, %d issues", n, ch.BeatType, len(issues)),
+		Details:  details,
+		Severity: severity,
+	}, nil
+}
+
+// beatTypeExpectedKeywords returns words/phrases expected in text for a given beat type.
+func beatTypeExpectedKeywords(beat string) []string {
+	switch beat {
+	case "meeting":
+		return []string{"第一次", "陌生", "药味", "保温杯", "马路对面"}
+	case "resonance":
+		return []string{"绕", "没说破", "伞", "梧桐", "碰在"}
+	case "undercurrent":
+		return []string{"不知道", "没说", "没告诉", "以为", "秘密"}
+	case "first_retreat":
+		return []string{"没挽留", "不是他", "没有走", "转身", "沉默"}
+	case "warmth":
+		return []string{"等", "苦不苦", "习惯了", "准备了"}
+	case "second_retreat":
+		return []string{"日记", "承认", "已经", "关灯", "合上"}
+	case "pretend_normal":
+		return []string{"路过", "没看到", "走廊", "五十米", "没有走过"}
+	case "decisive_miss":
+		return []string{"没回头", "没送到", "没招手", "关窗", "雨"}
+	case "separate_lives":
+		return []string{"新", "没有联系", "朋友圈", "急诊", "大学"}
+	case "look_back":
+		return []string{"想起", "闻到", "药味", "转身", "站了"}
+	case "release":
+		return []string{"知道", "最后一", "回了", "走了", "没有味道"}
+	default:
+		return nil
+	}
+}
+
+// extractMonoKeywords extracts key image-bearing words from a 物哀 sentence,
+// filtering out function words and keeping content-bearing 2-3 rune chunks.
+func extractMonoKeywords(monoNoAware string) []string {
+	// Split by punctuation
+	parts := strings.FieldsFunc(monoNoAware, func(r rune) bool {
+		return r == '，' || r == '。' || r == '、' || r == ' '
+	})
+	var keywords []string
+	for _, part := range parts {
+		runes := []rune(part)
+		for i := 0; i < len(runes)-1; i++ {
+			chunk := string(runes[i : i+2])
+			if !isFuncChunk(chunk) && len([]rune(chunk)) >= 2 {
+				keywords = append(keywords, chunk)
+			}
+		}
+	}
+	return keywords
+}
+
+// checkBeatCoherence detects contradictory emotional patterns.
+// For example, a "release" chapter should not have early-beat tension markers.
+func checkBeatCoherence(text, beat string, chapterNum int) string {
+	// Late-beat chapters (release, look_back) should not contain
+	// early-beat markers of unresolved tension in a contradictory way
+	lateBeats := map[string]bool{"release": true, "look_back": true, "separate_lives": true}
+	if !lateBeats[beat] {
+		return ""
+	}
+
+	// Check for contradiction: "release" chapter with active "退缩" language
+	if beat == "release" {
+		contraTerms := []string{"不敢", "退缩", "不敢说", "没说出口", "还是没有"}
+		for _, term := range contraTerms {
+			if strings.Contains(text, term) {
+				// Allow if this is ch24 (苏念北的信) where revelations occur
+				if chapterNum == 24 && (strings.Contains(text, "说") || strings.Contains(text, "告诉")) {
+					continue
+				}
+				return fmt.Sprintf("beat coherence: 'release' chapter contains unresolved tension marker %q", term)
+			}
+		}
+	}
+
+	return ""
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 9. relationshipValidator (T5 — 关系图双向感知校验)
+//
+// Validates that chapter text respects the bidirectional relationship
+// perception states defined in RelationshipState:
+//   - Perception boundary: characters should not act on information
+//     they don't have (based on perceived vs actual gap).
+//   - Misperception preservation: key misperceptions should NOT be
+//     resolved before their designated payoff chapter.
+//   - Relationship trajectory: emotional distance changes should
+//     follow the expected narrative arc for the chapter.
+// ═══════════════════════════════════════════════════════════════
+
+type relationshipValidator struct{ p *Plugin }
+
+func (v *relationshipValidator) Name() string { return "relationship" }
+
+func (v *relationshipValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+
+	n := v.p.chapterNum
+	if n <= 0 || n > 25 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "chapter number out of range", Severity: quality.Info,
+		}, nil
+	}
+
+	var issues []string
+	score := 100.0
+
+	// ── Check 1: Perception boundary ──
+	// Characters should not act on information they don't have.
+	// This checks key misperceptions against their designated payoff chapters.
+	perceptionIssues := checkPerceptionBoundary(text, n)
+	for _, issue := range perceptionIssues {
+		score -= 20
+		issues = append(issues, issue)
+	}
+
+	// ── Check 2: Misperception preservation ──
+	// Key misperceptions should NOT resolve before their payoff chapter.
+	preservationIssues := checkMisperceptionPreservation(text, n)
+	for _, issue := range preservationIssues {
+		score -= 25
+		issues = append(issues, issue)
+	}
+
+	// ── Check 3: Relationship distance arc ──
+	// Emotional distance should follow the expected narrative trajectory.
+	arcIssues := checkRelationshipDistanceArc(text, n)
+	for _, issue := range arcIssues {
+		score -= 10
+		issues = append(issues, issue)
+	}
+
+	passed := len(issues) == 0
+	if score < 0 {
+		score = 0
+	}
+
+	details := map[string]interface{}{
+		"chapter": n,
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+
+	severity := quality.Info
+	if !passed {
+		if score < 50 {
+			severity = quality.Error
+		} else {
+			severity = quality.Warn
+		}
+	}
+
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   0.5,
+		Message:  fmt.Sprintf("relationship: ch%02d — %d issues", n, len(issues)),
+		Details:  details,
+		Severity: severity,
+	}, nil
+}
+
+// misperceptionPayoffChapter maps each major misperception to its designated
+// payoff chapter — the chapter where the truth is revealed to the relevant character.
+var misperceptionPayoffChapter = map[string]int{
+	"江辞在躲她":          24, // 苏念北的信 reveals everything
+	"宋晚不需要他了":        24, // 苏念北 tells her the truth
+	"宋晚不知道他知道的一切":    24, // Su Nianbei's letter
+	"药盒是苏念北送的":      24, // She recognizes the packaging
+	"她回头只是随便看一眼":    24, // Learned from Su Nianbei
+	"他去车站只是路过":      24, // Learned from Su Nianbei
+}
+
+// checkPerceptionBoundary verifies that characters don't act on information
+// they shouldn't have at this point in the narrative.
+func checkPerceptionBoundary(text string, chapterNum int) []string {
+	var issues []string
+
+	// Before chapter 24, Song Wan should not know what Jiang Ci did for her
+	if chapterNum < 24 {
+		// Song Wan acting on knowledge she doesn't have yet
+		prematureKnowledge := []string{
+			"他去了车站送我", "他去了婚礼", "他在酒店对面",
+			"他烧了铁盒子", "他枕头底下压着药方",
+		}
+		for _, knowledge := range prematureKnowledge {
+			if strings.Contains(text, knowledge) {
+				// Check if this is from Song Wan's POV
+				if strings.Contains(text, "宋晚") || strings.Contains(text, "她知道") || strings.Contains(text, "她才") {
+					issues = append(issues, fmt.Sprintf(
+						"perception boundary violation: ch%02d text contains %q before payoff chapter 24", chapterNum, knowledge))
+				}
+			}
+		}
+	}
+
+	// Before chapter 23, Song Wan should not know about the prescription on the back of the letter
+	if chapterNum < 23 {
+		prescriptionKnowledge := []string{"药方是给她调的", "他为她调了药方", "加减方", "按她的体质"}
+		for _, knowledge := range prescriptionKnowledge {
+			if strings.Contains(text, knowledge) {
+				if strings.Contains(text, "宋晚") || strings.Contains(text, "她知道") {
+					issues = append(issues, fmt.Sprintf(
+						"perception boundary violation: ch%02d text contains prescription knowledge %q before payoff chapter 23", chapterNum, knowledge))
+				}
+			}
+		}
+	}
+
+	// Before chapter 20, Song Wan should not remember Jiang Ci through body memory
+	if chapterNum < 20 {
+		prematureRecall := []string{"想起江辞", "药味让她想到",
+			"她的手按住了胸口，想到了江辞"}
+		for _, recall := range prematureRecall {
+			if strings.Contains(text, recall) {
+				issues = append(issues, fmt.Sprintf(
+					"perception boundary violation: ch%02d text contains premature recall %q before body-memory trigger in ch20", chapterNum, recall))
+			}
+		}
+	}
+
+	return issues
+}
+
+// checkMisperceptionPreservation verifies that key misperceptions are not
+// accidentally resolved before their payoff chapter.
+func checkMisperceptionPreservation(text string, chapterNum int) []string {
+	var issues []string
+
+	for misperception, payoffCh := range misperceptionPayoffChapter {
+		if chapterNum >= payoffCh {
+			continue // resolution is allowed at or after payoff
+		}
+
+		// Check if the text contains resolution language for this misperception
+		resolutionPatterns := misperceptionResolutionPatterns(misperception)
+		for _, pattern := range resolutionPatterns {
+			if strings.Contains(text, pattern) {
+				issues = append(issues, fmt.Sprintf(
+					"misperception %q resolved prematurely in ch%02d (payoff chapter: %d): text contains %q",
+					misperception, chapterNum, payoffCh, pattern))
+			}
+		}
+	}
+
+	return issues
+}
+
+// misperceptionResolutionPatterns returns text patterns that would indicate
+// a misperception has been resolved (revealed to the unknowing character).
+func misperceptionResolutionPatterns(misperception string) []string {
+	switch misperception {
+	case "江辞在躲她":
+		return []string{
+			"原来他不是在躲她", "他不是在躲", "她知道他不是在躲",
+			"他不是不想见她", "江辞不是讨厌她",
+		}
+	case "宋晚不需要他了":
+		return []string{
+			"原来她还需要他", "她还需要他", "她没有不需要他",
+		}
+	case "药盒是苏念北送的":
+		return []string{
+			"原来是宋晚送的", "她送的药", "宋晚寄的药",
+			"那盒药是宋晚",
+		}
+	case "她回头只是随便看一眼":
+		return []string{
+			"她是在等他", "她在等他", "宋晚在等他",
+		}
+	case "他去车站只是路过":
+		return []string{
+			"他是去送她", "他去送她", "江辞去车站送",
+		}
+	}
+	return nil
+}
+
+// checkRelationshipDistanceArc verifies emotional distance follows expected
+// trajectory for the given chapter range.
+func checkRelationshipDistanceArc(text string, chapterNum int) []string {
+	var issues []string
+
+	// Chapters 1-7: 药味联结期 — emotional distance should be decreasing
+	// Characters should show incremental closeness (not sudden intimacy)
+	if chapterNum >= 1 && chapterNum <= 7 {
+		// Sudden intimacy markers are suspicious in early chapters
+		suddenIntimacy := []string{"她突然明白了一切", "他完全理解了", "心灵相通"}
+		for _, marker := range suddenIntimacy {
+			if strings.Contains(text, marker) {
+				issues = append(issues, fmt.Sprintf(
+					"relationship arc: ch%02d (bonding phase) contains sudden intimacy marker %q", chapterNum, marker))
+			}
+		}
+	}
+
+	// Chapters 8-12: 退缩期 — distance growing, misperceptions deepening
+	if chapterNum >= 8 && chapterNum <= 12 {
+		// Closure language should not appear during retreat phase
+		closureMarkers := []string{"释怀", "放下了", "不再在意", "已经不重要了"}
+		for _, marker := range closureMarkers {
+			if strings.Contains(text, marker) {
+				issues = append(issues, fmt.Sprintf(
+					"relationship arc: ch%02d (retreat phase) contains premature closure marker %q", chapterNum, marker))
+			}
+		}
+	}
+
+	// Chapters 13-19: 分离期 — distance at maximum, parallel lives
+	if chapterNum >= 13 && chapterNum <= 19 {
+		// Direct contact when they're supposedly in separate lives
+		// Allow ch13 (宋晚's message to 江辞) and ch18 (wedding) as exceptions
+		if chapterNum != 13 && chapterNum != 18 {
+			directContact := []string{"江辞和宋晚见面", "江辞找到了宋晚", "宋晚去找江辞"}
+			for _, contact := range directContact {
+				if strings.Contains(text, contact) {
+					issues = append(issues, fmt.Sprintf(
+						"relationship arc: ch%02d (separation phase) contains direct contact %q without narrative justification", chapterNum, contact))
+				}
+			}
+		}
+	}
+
+	return issues
+}
+
+// ── readerKnowledgeValidator ─────────────────────────────────────────────
+// T4 (P1): Validates that the LLM output respects dramatic irony boundaries.
+// The reader knows facts the POV character does not — the narrative must
+// maintain this information asymmetry until the designated reveal chapter.
+
+type readerKnowledgeValidator struct{ p *Plugin }
+
+func (v *readerKnowledgeValidator) Name() string { return "reader-knowledge" }
+
+func (v *readerKnowledgeValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+	n := v.p.chapterNum
+	if n <= 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "chapter number out of range", Severity: quality.Info,
+		}, nil
+	}
+	povIDs := v.p.povForChapter(n)
+	snap := v.p.buildReaderKnowledgeSnapshot(n, povIDs)
+	if snap == nil || snap.isEmpty() {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message:  fmt.Sprintf("reader knowledge: ch%02d — no dramatic irony gaps", n),
+			Severity: quality.Info,
+		}, nil
+	}
+	var issues []string
+	score := 100.0
+	for _, gap := range snap.Gaps {
+		if gap.RevealChapter > 0 && n < gap.RevealChapter {
+			keywords := extractSignificantKeywords(gap.FactStatement)
+			for _, kw := range keywords {
+				if len([]rune(kw)) >= 3 && strings.Contains(text, kw) {
+					povContexts := findPOVContexts(text, v.p.povForChapter(n))
+					for _, ctx := range povContexts {
+						if strings.Contains(ctx, kw) {
+							score -= 20
+							issues = append(issues, fmt.Sprintf(
+								"irony boundary: ch%02d POV shows awareness of reader-only fact %q (reveal chapter: %d)",
+								n, gap.FactStatement, gap.RevealChapter))
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+	if snap.IronyScore > 0.5 && len(snap.ReaderOnlyFacts) > 2 {
+		resolutionMarkers := []string{"原来", "终于明白", "恍然大悟", "才知道", "这才知道"}
+		for _, marker := range resolutionMarkers {
+			if strings.Contains(text, marker) {
+				score -= 10
+				issues = append(issues, fmt.Sprintf(
+					"gap preservation: ch%02d (irony=%.2f) contains resolution marker %q despite %d unresolved gaps",
+					n, snap.IronyScore, marker, len(snap.ReaderOnlyFacts)))
+				break
+			}
+		}
+	}
+	for _, povOnlyFact := range snap.POVOnlyFacts {
+		if strings.Contains(text, povOnlyFact) {
+			issues = append(issues, fmt.Sprintf(
+				"pov-only revelation: ch%02d text reveals POV-only fact to reader: %q",
+				n, povOnlyFact))
+		}
+	}
+	passed := len(issues) == 0
+	if score < 0 {
+		score = 0
+	}
+	details := map[string]interface{}{
+		"chapter":           n,
+		"irony_score":       snap.IronyScore,
+		"reader_only_count": len(snap.ReaderOnlyFacts),
+		"pov_only_count":    len(snap.POVOnlyFacts),
+		"gap_count":         len(snap.Gaps),
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+	severity := quality.Info
+	if !passed {
+		if score < 40 {
+			severity = quality.Error
+		} else {
+			severity = quality.Warn
+		}
+	}
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   0.5,
+		Message:  fmt.Sprintf("reader knowledge: ch%02d — irony=%.2f, %d gaps, %d issues", n, snap.IronyScore, len(snap.Gaps), len(issues)),
+		Details:  details,
+		Severity: severity,
+	}, nil
+}
+
+func extractSignificantKeywords(statement string) []string {
+	runes := []rune(statement)
+	var keywords []string
+	stopChars := map[rune]bool{'，': true, '。': true, '！': true, '？': true, '；': true, '：': true,
+		'的': true, '了': true, '吗': true, '呢': true, '吧': true, '啊': true}
+	var current []rune
+	for _, r := range runes {
+		if stopChars[r] {
+			if len(current) >= 2 {
+				keywords = append(keywords, string(current))
+			}
+			current = nil
+		} else {
+			current = append(current, r)
+		}
+	}
+	if len(current) >= 2 {
+		keywords = append(keywords, string(current))
+	}
+	return keywords
+}
+
+func findPOVContexts(text string, povIDs []string) []string {
+	idToName := map[string]string{
+		"song_wan": "宋晚", "jiang_ci": "江辞", "su_nianbei": "苏念北",
+	}
+	var contexts []string
+	runes := []rune(text)
+	for _, povID := range povIDs {
+		name, ok := idToName[povID]
+		if !ok {
+			continue
+		}
+		nameRunes := []rune(name)
+		for i := 0; i <= len(runes)-len(nameRunes); i++ {
+			match := true
+			for j, nr := range nameRunes {
+				if runes[i+j] != nr {
+					match = false
+					break
+				}
+			}
+			if match {
+				start := i - 30
+				if start < 0 {
+					start = 0
+				}
+				end := i + len(nameRunes) + 30
+				if end > len(runes) {
+					end = len(runes)
+				}
+				contexts = append(contexts, string(runes[start:end]))
+				i += len(nameRunes) - 1
+			}
+		}
+	}
+	return contexts
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 10. metaBeliefValidator (T6 — meta-belief perception accuracy)
+
+type metaBeliefValidator struct{ p *Plugin }
+
+func (v *metaBeliefValidator) Name() string { return "meta_belief_perception" }
+
+func (v *metaBeliefValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.3,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+	n := v.p.chapterNum
+	if n <= 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.3,
+			Message: "chapter number not set", Severity: quality.Info,
+		}, nil
+	}
+
+	beliefs := DefaultCharacterPairs()
+	if len(beliefs) == 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.3,
+			Message: "no meta beliefs seeded", Severity: quality.Info,
+		}, nil
+	}
+
+	var issues []string
+	score := 100.0
+
+	perceptionVerbs := []string{
+		"以为", "认为", "觉得", "想", "知道", "明白",
+		"意识到", "察觉到", "感觉到", "看出",
+	}
+
+	for _, pair := range beliefs {
+		for _, mb := range pair.MetaBeliefs {
+			believerRunes := []rune(mb.BelieverID)
+			textRunes := []rune(text)
+
+			for i := 0; i <= len(textRunes)-len(believerRunes); i++ {
+				match := true
+				for j, r := range believerRunes {
+					if textRunes[i+j] != r {
+						match = false
+						break
+					}
+				}
+				if !match {
+					continue
+				}
+
+				ctxStart := i - 30
+				if ctxStart < 0 {
+					ctxStart = 0
+				}
+				ctxEnd := i + len(believerRunes) + 30
+				if ctxEnd > len(textRunes) {
+					ctxEnd = len(textRunes)
+				}
+				contextWindow := string(textRunes[ctxStart:ctxEnd])
+
+				for _, verb := range perceptionVerbs {
+					if !strings.Contains(contextWindow, verb) {
+						continue
+					}
+					if !strings.Contains(contextWindow, mb.TargetID) {
+						continue
+					}
+
+					beliefKeywords := extractMetaBeliefKeywords(mb.Content)
+					contradictionFound := false
+					for _, kw := range beliefKeywords {
+						if strings.Contains(contextWindow, kw) {
+							contradictionFound = true
+							break
+						}
+					}
+
+					if mb.Accuracy < 0.3 && contradictionFound {
+						score -= 10
+						issues = append(issues, fmt.Sprintf(
+							"meta-belief accuracy deviation: %s → %s (accuracy=%.0f%%) but text shows understanding near perception verb %q",
+							mb.BelieverID, mb.TargetID, mb.Accuracy*100, verb))
+					}
+					break
+				}
+			}
+		}
+	}
+
+	passed := len(issues) == 0
+	if score < 0 {
+		score = 0
+	}
+
+	details := map[string]interface{}{
+		"chapter":      n,
+		"meta_beliefs": len(beliefs),
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+
+	severity := quality.Info
+	if !passed {
+		severity = quality.Warn
+	}
+
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   0.3,
+		Message:  fmt.Sprintf("meta-belief perception: ch%02d — %d issues", n, len(issues)),
+		Details:  details,
+		Severity: severity,
+	}, nil
+}
+
+func extractMetaBeliefKeywords(content string) []string {
+	parts := strings.FieldsFunc(content, func(r rune) bool {
+		return r == '，' || r == '。' || r == '的' || r == '了' || r == '是' || r == '在'
+	})
+	var keywords []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if len([]rune(p)) >= 2 {
+			keywords = append(keywords, p)
+		}
+	}
+	return keywords
 }

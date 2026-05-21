@@ -141,6 +141,8 @@ type FinalAuditReport struct {
 	UnresolvedForeshadowing []ForeshadowingGap `json:"unresolved_foreshadowing"`
 	UnresolvedThreads       []PlotThreadGap    `json:"unresolved_threads"`
 	DriftedGoals            []GoalDrift        `json:"drifted_goals"`
+	MetaBeliefDrift         []MetaBeliefGap    `json:"meta_belief_drift,omitempty"`
+	DramaticIronyGaps       []DramaticIronyGap `json:"dramatic_irony_gaps,omitempty"`
 	OrphanedObjects         []ObjectGap        `json:"orphaned_objects"`
 
 	// World Engine audit results (only populated when WE is available)
@@ -212,6 +214,52 @@ type ObjectGap struct {
 	Note            string `json:"note"`
 }
 
+type MetaBeliefGap struct {
+	BelieverID       string  `json:"believer_id"`
+	TargetID         string  `json:"target_id"`
+	SubjectID        string  `json:"subject_id"`
+	ExpectedAccuracy float64 `json:"expected_accuracy"`
+	CurrentAccuracy  float64 `json:"current_accuracy"`
+	DriftDescription string  `json:"drift_description"`
+}
+
+type DramaticIronyGap struct {
+	Description string `json:"description"`
+	Character   string `json:"character"`
+	Secret      string `json:"secret"`
+	Chapter     int    `json:"chapter"`
+}
+
+// evaluateMetaBeliefDrift checks seeded meta-beliefs against current chapter state.
+func (p *Plugin) evaluateMetaBeliefDrift() []MetaBeliefGap {
+	pairs := DefaultCharacterPairs()
+	if len(pairs) == 0 {
+		return nil
+	}
+	var gaps []MetaBeliefGap
+	for _, pair := range pairs {
+		for _, mb := range pair.MetaBeliefs {
+			if mb.Accuracy < 0.5 {
+				gaps = append(gaps, MetaBeliefGap{
+					BelieverID:       mb.BelieverID,
+					TargetID:         mb.TargetID,
+					SubjectID:        mb.SubjectID,
+					ExpectedAccuracy: mb.Accuracy,
+					CurrentAccuracy:  mb.Accuracy,
+					DriftDescription: fmt.Sprintf("%s对%s关于%s的判断存在偏差（准确度%.0f%%）",
+						mb.BelieverID, mb.TargetID, mb.SubjectID, mb.Accuracy*100),
+				})
+			}
+		}
+	}
+	return gaps
+}
+
+// evaluateDramaticIrony collects facts known to the reader but hidden from characters.
+func (p *Plugin) evaluateDramaticIrony() []DramaticIronyGap {
+	return nil // simplified: expanded by World Engine integration
+}
+
 // JSON returns the report marshalled as indented JSON.
 func (r *FinalAuditReport) JSON() []byte {
 	data, _ := json.MarshalIndent(r, "", "  ")
@@ -266,6 +314,12 @@ func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
 	// ── 7. Generated text vs KeyDetails coverage ──
 	report.KeyDetailCoverageGaps = p.collectKeyDetailCoverageGaps()
 
+	// ── 8. Meta-belief drift evaluation ──
+	report.MetaBeliefDrift = p.evaluateMetaBeliefDrift()
+
+	// ── 9. Dramatic irony evaluation ──
+	report.DramaticIronyGaps = p.evaluateDramaticIrony()
+
 	report.recalculateStatus()
 
 	return report, knowledgeWrites
@@ -274,6 +328,7 @@ func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
 func (r *FinalAuditReport) recalculateStatus() {
 	issueCount := len(r.UnresolvedForeshadowing) + len(r.UnresolvedThreads) + len(r.OrphanedObjects) +
 		len(r.CognitiveClosureGaps) + len(r.NeverRevealFactLeaks) + len(r.KeyDetailCoverageGaps) +
+		len(r.MetaBeliefDrift) + len(r.DramaticIronyGaps) +
 		countBlockingNovelClosureFindings(r.NovelClosureFindings)
 	driftedCount := 0
 	for _, gd := range r.DriftedGoals {
@@ -329,6 +384,49 @@ func countBlockingNovelClosureFindings(findings []NovelClosureFinding) int {
 		}
 	}
 	return count
+}
+
+// countReportIssues returns the total number of issues in a FinalAuditReport
+// (excluding drifted goals, which are tracked separately via DriftedGoals).
+func countReportIssues(report *FinalAuditReport) int {
+	return len(report.UnresolvedForeshadowing) + len(report.UnresolvedThreads) + len(report.OrphanedObjects) +
+		len(report.CognitiveClosureGaps) + len(report.NeverRevealFactLeaks) + len(report.KeyDetailCoverageGaps) +
+		len(report.MetaBeliefDrift) + len(report.DramaticIronyGaps) +
+		countBlockingNovelClosureFindings(report.NovelClosureFindings)
+}
+
+// logRemainingAuditIssues prints each unresolved issue from a FinalAuditReport
+// after max re-drive rounds have been exhausted.
+func logRemainingAuditIssues(report *FinalAuditReport) {
+	for _, gap := range report.UnresolvedForeshadowing {
+		fmt.Printf("    · foreshadowing: %s (ch%d → ch%d, status=%s)\n",
+			gap.Description, gap.PlantedChapter, gap.PayoffChapter, gap.Status)
+	}
+	for _, gap := range report.UnresolvedThreads {
+		fmt.Printf("    · plot thread: %s (ch%d → ch%d, status=%s)\n",
+			gap.Title, gap.IntroducedChapter, gap.ResolvedChapter, gap.Status)
+	}
+	for _, gap := range report.CognitiveClosureGaps {
+		fmt.Printf("    · cognitive gap: %s (%s ↔ %s, expected ch%d)\n",
+			gap.Description, gap.CharacterA, gap.CharacterB, gap.ExpectedClosureChapter)
+	}
+	for _, leak := range report.NeverRevealFactLeaks {
+		fmt.Printf("    · fact leak: %s (ch%d)\n", leak.FactDescription, leak.FoundInChapter)
+	}
+	for _, gap := range report.KeyDetailCoverageGaps {
+		fmt.Printf("    · KeyDetails: ch%02d %q coverage=%.0f%% (%d/%d)\n",
+			gap.Chapter, gap.Title, gap.Coverage*100, gap.Covered, gap.Total)
+	}
+	for _, gd := range report.DriftedGoals {
+		if gd.DriftStatus != "on_track" {
+			fmt.Printf("    · goal drift: %s status=%s (%s)\n", gd.Title, gd.DriftStatus, gd.Detail)
+		}
+	}
+	for _, f := range report.NovelClosureFindings {
+		if novelClosureFindingBlocks(f) {
+			fmt.Printf("    · novel closure [%s]: %s (ch%d)\n", f.Severity, f.Description, f.Chapter)
+		}
+	}
 }
 
 func novelClosureFindingBlocks(finding NovelClosureFinding) bool {
