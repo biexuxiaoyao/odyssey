@@ -3546,3 +3546,258 @@ func (v *monoNoAwareValidator) Validate(_ context.Context, _ quality.ValidationI
 		Severity: quality.Warn, // FailureAction=Warn — never block on 物哀
 	}, nil
 }
+
+// ═══════════════════════════════════════════════════════════════
+// 15. dramaticIronyValidator (P1 — D1 反讽校验器)
+//
+// Validates dramatic irony rendering in chapter text via three checks:
+//   1. Coverage: ≥60% of ReaderOnlyFacts keywords appear in text
+//   2. POV violation: POV character dialog must not contain facts
+//      from ReaderOnlyFacts list (they shouldn't know them)
+//   3. Tension effect: ironic facts should show contrast/tension
+//      markers nearby — not just mentioned in passing
+//
+// Chapters without ReaderOnlyFacts are automatically skipped (score=1.0).
+// ═══════════════════════════════════════════════════════════════
+
+type dramaticIronyValidator struct{ p *Plugin }
+
+func (v *dramaticIronyValidator) Name() string { return "dramatic_irony" }
+
+func (v *dramaticIronyValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+
+	n := v.p.chapterNum
+	if n <= 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "chapter number not set", Severity: quality.Info,
+		}, nil
+	}
+
+	povIDs := v.p.povForChapter(n)
+	snap := v.p.buildReaderKnowledgeSnapshot(n, povIDs)
+
+	// No ReaderOnlyFacts → automatic skip
+	if snap == nil || len(snap.ReaderOnlyFacts) == 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message:  fmt.Sprintf("dramatic irony: ch%02d — no ReaderOnlyFacts, skip", n),
+			Severity: quality.Info,
+		}, nil
+	}
+
+	var issues []string
+	score := 100.0
+
+	// ── Check 1: Coverage (≥60% of ReaderOnlyFacts appear in text) ──
+	coveredCount := 0
+	for _, fact := range snap.ReaderOnlyFacts {
+		if factKeywordInText(text, fact) {
+			coveredCount++
+		}
+	}
+	coverage := float64(coveredCount) / float64(len(snap.ReaderOnlyFacts))
+	if coverage < 0.6 {
+		score -= 35
+		issues = append(issues, fmt.Sprintf(
+			"coverage: ReaderOnlyFacts coverage %.0f%% below 60%% (%d/%d facts referenced in text)",
+			coverage*100, coveredCount, len(snap.ReaderOnlyFacts)))
+	}
+
+	// ── Check 2: POV violation ──
+	// POV character dialog must not contain ReaderOnlyFacts they shouldn't know
+	povNames := povNamesForCurrentChapter(v.p, n)
+	povDialogCtxs := extractPOVDialogContexts(text, povNames)
+	for _, fact := range snap.ReaderOnlyFacts {
+		if factInPOVDialog(fact, povDialogCtxs) {
+			score -= 25
+			issues = append(issues, fmt.Sprintf(
+				"POV violation: POV dialog reveals reader-only fact: %q", fact))
+		}
+	}
+
+	// ── Check 3: Tension effect ──
+	// Referenced facts should be surrounded by contrast/tension markers
+	if coveredCount > 0 {
+		tensionCount := countFactsWithTensionMarkers(text, snap.ReaderOnlyFacts)
+		tensionRatio := float64(tensionCount) / float64(coveredCount)
+		if tensionRatio < 0.3 {
+			score -= 20
+			issues = append(issues, fmt.Sprintf(
+				"tension: only %d/%d referenced facts show contrast/tension markers (%.0f%%, below 30%%)",
+				tensionCount, coveredCount, tensionRatio*100))
+		}
+	}
+
+	passed := len(issues) == 0
+	if score < 0 {
+		score = 0
+	}
+
+	details := map[string]interface{}{
+		"chapter":           n,
+		"reader_only_count": len(snap.ReaderOnlyFacts),
+		"coverage":          fmt.Sprintf("%.0f%%", coverage*100),
+		"covered":           coveredCount,
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+
+	severity := quality.Info
+	if !passed {
+		if score < 50 {
+			severity = quality.Error
+		} else {
+			severity = quality.Warn
+		}
+	}
+
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   0.5,
+		Message:  fmt.Sprintf("dramatic irony: ch%02d — coverage=%.0f%%, %d issues", n, coverage*100, len(issues)),
+		Details:  details,
+		Severity: severity,
+	}, nil
+}
+
+// ── dramaticIronyValidator helpers ──
+
+// factKeywordInText returns true if any content-bearing keyword from the fact
+// statement appears in the chapter text.
+func factKeywordInText(text, fact string) bool {
+	keywords := extractSignificantKeywords(fact)
+	for _, kw := range keywords {
+		if len([]rune(kw)) >= 2 && strings.Contains(text, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// povNamesForCurrentChapter returns the POV character Chinese names for a chapter.
+func povNamesForCurrentChapter(p *Plugin, chapterNum int) []string {
+	if chapterNum <= 0 || chapterNum > len(p.chaptersDef) {
+		return nil
+	}
+	return povNamesForChapter(p.chaptersDef[chapterNum-1])
+}
+
+// extractPOVDialogContexts extracts text segments (±80 runes) around POV character
+// names that appear near dialog markers (quotes, speech verbs).
+func extractPOVDialogContexts(text string, povNames []string) []string {
+	if len(povNames) == 0 {
+		return nil
+	}
+	var contexts []string
+	runes := []rune(text)
+	dialogMarkers := []string{"\"", "\"", "「", "」", "“", "”", "说", "问", "道", "喊", "答", "讲"}
+
+	for _, name := range povNames {
+		nameRunes := []rune(name)
+		for i := 0; i <= len(runes)-len(nameRunes); i++ {
+			match := true
+			for j, nr := range nameRunes {
+				if runes[i+j] != nr {
+					match = false
+					break
+				}
+			}
+			if !match {
+				continue
+			}
+			ctxStart := i - 80
+			if ctxStart < 0 {
+				ctxStart = 0
+			}
+			ctxEnd := i + len(nameRunes) + 80
+			if ctxEnd > len(runes) {
+				ctxEnd = len(runes)
+			}
+			contextWindow := string(runes[ctxStart:ctxEnd])
+			for _, dm := range dialogMarkers {
+				if strings.Contains(contextWindow, dm) {
+					contexts = append(contexts, contextWindow)
+					break
+				}
+			}
+		}
+	}
+	return contexts
+}
+
+// factInPOVDialog returns true if any keyword from the fact appears in POV dialog contexts.
+func factInPOVDialog(fact string, povDialogCtxs []string) bool {
+	keywords := extractSignificantKeywords(fact)
+	for _, kw := range keywords {
+		if len([]rune(kw)) < 2 {
+			continue
+		}
+		for _, ctx := range povDialogCtxs {
+			if strings.Contains(ctx, kw) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// tensionMarkers lists Chinese contrast/tension markers that indicate dramatic
+// irony is being actively rendered rather than passively mentioned.
+var tensionMarkers = []string{
+	"但是", "却", "然而", "只不过", "偏偏",
+	"不知道", "没察觉", "没发现", "毫不知情", "不知道的是",
+	"她不知道", "他不知道", "殊不知", "哪里知道",
+	"还以为", "怎么也没想到", "哪里想得到",
+}
+
+// countFactsWithTensionMarkers counts how many referenced ReaderOnlyFacts have
+// at least one tension/contrast marker within ±100 runes in the text.
+func countFactsWithTensionMarkers(text string, readerOnlyFacts []string) int {
+	runes := []rune(text)
+	count := 0
+
+	for _, fact := range readerOnlyFacts {
+		keywords := extractSignificantKeywords(fact)
+		found := false
+		for _, kw := range keywords {
+			if len([]rune(kw)) < 2 {
+				continue
+			}
+			byteIdx := strings.Index(text, kw)
+			if byteIdx < 0 {
+				continue
+			}
+			found = true
+			runeIdx := len([]rune(text[:byteIdx]))
+			ctxStart := runeIdx - 100
+			if ctxStart < 0 {
+				ctxStart = 0
+			}
+			ctxEnd := runeIdx + len([]rune(kw)) + 100
+			if ctxEnd > len(runes) {
+				ctxEnd = len(runes)
+			}
+			contextWindow := string(runes[ctxStart:ctxEnd])
+			for _, marker := range tensionMarkers {
+				if strings.Contains(contextWindow, marker) {
+					count++
+					goto nextFact
+				}
+			}
+			break
+		nextFact:
+		}
+		_ = found
+	}
+	return count
+}
