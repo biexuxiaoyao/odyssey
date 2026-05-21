@@ -741,6 +741,7 @@ func (p *Plugin) buildValidators() []quality.Validator {
 		&segmentContinuityValidator{p: p},
 		&monoNoAwareValidator{p: p},
 		&dramaticIronyValidator{p: p},
+		&nearMissValidator{p: p},
 	}
 	if p.worldEngineDB != "" {
 		validators = append(validators,

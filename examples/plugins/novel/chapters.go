@@ -575,6 +575,9 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "和篮球队男友分手，回苏北，从车窗看到宝塔路，想到江辞", POV: true},
 			{Name: "江辞", State: "在县中学教初二物理，下课走宝塔路，低头走没看梧桐树", POV: true},
 		},
+		PlotThreads: []ChapterThread{
+			{Title: "宝塔路错过", Status: "introduced"},
+		},
 		JayChouSong: "一路向北", JayChouUsage: "大巴车上有人放——'我一路向北离开有你的季节'——讽刺的是她一路向北回到了有他的地方",
 		BeatType: "separate_lives", MonoNoAware: "两个人走同一条路，隔了几个小时，隔了各自不知道的几年",
 	},
@@ -823,6 +826,7 @@ var AllChapters = []ChapterDef{
 		PlotThreads: []ChapterThread{
 			{Title: "苏念北的契约", Status: "resolved"},
 			{Title: "车站错过", Status: "resolved"},
+			{Title: "宝塔路错过", Status: "resolved"},
 			{Title: "婚礼的雨", Status: "resolved"},
 			{Title: "药盒误信", Status: "resolved"},
 		},
