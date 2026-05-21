@@ -175,12 +175,21 @@ func (r *IntegratedRuntime) IntegratedRunTask(ctx context.Context, taskID string
 
 				// Retry: re-execute plugin and re-evaluate gate up to MaxRetries.
 				if action != nil && action.Action == quality.ActionRetry {
-					for retry := 0; retry < action.MaxRetries; retry++ {
-						if action.RetryDelay > 0 {
+					maxRetries := action.MaxRetries
+					retryDelay := action.RetryDelay
+					if r.config.MaxRetries > 0 {
+						maxRetries = r.config.MaxRetries
+					}
+					if r.config.RetryDelay > 0 {
+						retryDelay = r.config.RetryDelay
+					}
+					retryLoop:
+					for retry := 0; retry < maxRetries; retry++ {
+						if retryDelay > 0 {
 							select {
 							case <-ctx.Done():
-								break
-							case <-time.After(action.RetryDelay):
+								break retryLoop
+							case <-time.After(retryDelay):
 							}
 						}
 						if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {
@@ -200,6 +209,10 @@ func (r *IntegratedRuntime) IntegratedRunTask(ctx context.Context, taskID string
 						if postGateResult.Passed {
 							haltTask = false
 							break
+						}
+						if retry == maxRetries-1 {
+							// Exhausted all retries; record the final gate result for metrics
+							qualityGateResults = append(qualityGateResults, postGateResult)
 						}
 					}
 				}

@@ -77,6 +77,10 @@ type Config struct {
 	PostGateMinScore    float64
 	PostGateMinPassRate float64
 
+	// Quality gate failure action defaults (override per-gate FailureAction values)
+	MaxRetries int
+	RetryDelay time.Duration
+
 	// Metrics flush interval
 	MetricsFlushInterval time.Duration
 
@@ -101,6 +105,9 @@ func DefaultConfig() *Config {
 
 		PreTransitionGate:  "pre_transition",
 		PostTransitionGate: "post_transition",
+
+		MaxRetries: 3,
+		RetryDelay: 5 * time.Second,
 
 		MetricsFlushInterval: 30 * time.Second,
 		AuditQueueSize:       100,
