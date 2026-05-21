@@ -3454,3 +3454,95 @@ func hasTransitionPhrase(text string) bool {
 	}
 	return false
 }
+
+// ═══════════════════════════════════════════════════════════════
+// 14. monoNoAwareValidator
+//
+// Validates that the 物哀 (mono-no-aware) moment described in the
+// chapter definition is reflected in the generated text. This is a
+// standalone quality gate separate from beatTypeValidator — it only
+// checks the 物哀 sentence's key image words against the chapter prose.
+//
+// FailureAction is always Warn — missing 物哀 is a quality note,
+// never a blocking error.
+// ═══════════════════════════════════════════════════════════════
+
+type monoNoAwareValidator struct{ p *Plugin }
+
+func (v *monoNoAwareValidator) Name() string { return "mono_no_aware" }
+
+func (v *monoNoAwareValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+
+	n := v.p.chapterNum
+	if n <= 0 || n > len(v.p.chaptersDef) {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter definition for mono-no-aware check", Severity: quality.Info,
+		}, nil
+	}
+
+	ch := v.p.chaptersDef[n-1]
+	if ch.MonoNoAware == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no mono-no-aware moment defined for this chapter", Severity: quality.Info,
+		}, nil
+	}
+
+	keywords := extractMonoKeywords(ch.MonoNoAware)
+	if len(keywords) == 0 {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no extractable keywords from mono-no-aware description", Severity: quality.Info,
+		}, nil
+	}
+
+	matched := 0
+	for _, kw := range keywords {
+		if strings.Contains(text, kw) {
+			matched++
+		}
+	}
+	coverage := float64(matched) / float64(len(keywords))
+
+	passed := coverage >= 0.3
+	score := 100.0
+	var issues []string
+
+	if coverage < 0.3 {
+		score = 70.0
+		issues = append(issues, fmt.Sprintf(
+			"物哀: key image words coverage %.0f%% below 30%% (%d/%d keywords found): %q",
+			coverage*100, matched, len(keywords), ch.MonoNoAware))
+	} else if coverage < 0.5 {
+		score = 85.0
+		issues = append(issues, fmt.Sprintf(
+			"物哀: key image words coverage %.0f%% below 50%% (%d/%d keywords found): %q",
+			coverage*100, matched, len(keywords), ch.MonoNoAware))
+	}
+
+	details := map[string]interface{}{
+		"chapter":         n,
+		"mono_no_aware":   ch.MonoNoAware,
+		"keyword_coverage": coverage,
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+
+	return quality.ValidationOutput{
+		Passed:   passed,
+		Score:    score,
+		Weight:   0.5,
+		Message:  fmt.Sprintf("mono-no-aware: ch%02d — coverage=%.0f%%, %d issues", n, coverage*100, len(issues)),
+		Details:  details,
+		Severity: quality.Warn, // FailureAction=Warn — never block on 物哀
+	}, nil
+}

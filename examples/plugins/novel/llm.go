@@ -17,11 +17,12 @@ type LLM interface {
 // It parses the structured prompt from BuildChapterPrompt to extract characters,
 // locations, objects, and scene details, then produces semi-realistic draft prose.
 type MockLLM struct {
-	seed int64
+	seed           int64
+	BypassMinWords bool // default true: skip minWords check in chapterValidator
 }
 
 func NewMockLLM() *MockLLM {
-	return &MockLLM{seed: time.Now().UnixNano()}
+	return &MockLLM{seed: time.Now().UnixNano(), BypassMinWords: true}
 }
 
 func (m *MockLLM) Generate(_ context.Context, prompt string) (string, error) {

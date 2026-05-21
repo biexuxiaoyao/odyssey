@@ -711,6 +711,7 @@ func (p *Plugin) buildValidators() []quality.Validator {
 		&somaticMarkerConsistencyValidator{p: p},
 		&staleDetailValidator{p: p},
 		&segmentContinuityValidator{p: p},
+		&monoNoAwareValidator{p: p},
 	}
 	if p.worldEngineDB != "" {
 		validators = append(validators,
@@ -784,9 +785,9 @@ func (v *chapterValidator) Validate(_ context.Context, input quality.ValidationI
 	wordCount := len(words)
 
 	// 从章节定义获取 WordTarget，计算最小字数门槛（WordTarget * 0.7）
-	// Mock LLM 模式下跳过字数检查
-	_, isMock := v.p.llm.(*MockLLM)
-	if isMock {
+	// Mock LLM 模式下跳过字数检查（当 BypassMinWords 为 true）
+	m, isMock := v.p.llm.(*MockLLM)
+	if isMock && m.BypassMinWords {
 		return quality.ValidationOutput{Passed: true, Score: 100, Weight: 1.0,
 			Message: "mock LLM: skipping word count check", Severity: quality.Info}, nil
 	}
