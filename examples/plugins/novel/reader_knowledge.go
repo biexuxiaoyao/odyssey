@@ -1,5 +1,10 @@
 package novel
 
+import (
+	"fmt"
+	"strings"
+)
+
 // ReaderKnowledgeGap quantifies the dramatic irony gap between what the reader
 // knows and what the POV character knows at a specific chapter point.
 //
@@ -114,4 +119,97 @@ func (p *Plugin) buildReaderKnowledgeSnapshot(chapterNum int, povIDs []string) *
 // isEmpty returns true if the snapshot has no meaningful data.
 func (s *ReaderKnowledgeSnapshot) isEmpty() bool {
 	return len(s.ReaderOnlyFacts) == 0 && len(s.POVOnlyFacts) == 0 && s.IronyScore == 0
+}
+
+// SomaticMarkerCategory defines the sensory channel of a marker.
+type SomaticMarkerCategory string
+
+const (
+	MarkerVisual    SomaticMarkerCategory = "visual"
+	MarkerAuditory  SomaticMarkerCategory = "auditory"
+	MarkerTactile   SomaticMarkerCategory = "tactile"
+	MarkerOlfactory SomaticMarkerCategory = "olfactory"
+)
+
+// SomaticMarker 表示一个可被读者感知的角色躯体标记。
+// 躯体标记是小说情感传递的核心载体（余华/张爱玲风格要求），
+// 通过身体状态变化暗示心理变化，而非直接心理描写。
+type SomaticMarker struct {
+	ID             string                `json:"id"`
+	CharacterID    string                `json:"character_id"`
+	Category       SomaticMarkerCategory `json:"category"`
+	Description    string                `json:"description"`
+	Baseline       string                `json:"baseline"`        // 初始状态（如"嘴唇颜色浅"）
+	Trajectory     string                `json:"trajectory"`      // 变化轨迹（如"从苍白到红润"）
+	EmotionalProxy string                `json:"emotional_proxy"` // 映射的情绪（如"健康好转→退缩开始"）
+	CurrentValue   float64               `json:"current_value"`   // 0.0(baseline) ~ 1.0(fully changed)
+	LastUpdated    int                   `json:"last_updated"`    // 章节号
+}
+
+// DefaultSomaticMarkers returns the initial somatic markers for key characters.
+func DefaultSomaticMarkers() []SomaticMarker {
+	return []SomaticMarker{
+		// 宋晚
+		{ID: "song_lip", CharacterID: "宋晚", Category: MarkerVisual,
+			Description: "唇色", Baseline: "苍白（术后循环差）",
+			Trajectory: "从苍白到红润", EmotionalProxy: "健康好转→江辞开始退缩",
+			CurrentValue: 0.0, LastUpdated: 1},
+		{ID: "song_walking", CharacterID: "宋晚", Category: MarkerVisual,
+			Description: "走路速度", Baseline: "慢（心脏限制）",
+			Trajectory: "从慢到正常", EmotionalProxy: "行动力恢复→不再需要被等",
+			CurrentValue: 0.0, LastUpdated: 1},
+		{ID: "song_hand_chest", CharacterID: "宋晚", Category: MarkerTactile,
+			Description: "闻药味时右手按左胸", Baseline: "不自觉的仪式动作",
+			Trajectory: "从每次闻到都按到不再需要按", EmotionalProxy: "身体记忆的消退",
+			CurrentValue: 0.0, LastUpdated: 1},
+		{ID: "song_hand_temp", CharacterID: "宋晚", Category: MarkerTactile,
+			Description: "手温", Baseline: "凉（循环差）",
+			Trajectory: "从凉到暖", EmotionalProxy: "身体回暖=情感开放的物理隐喻",
+			CurrentValue: 0.0, LastUpdated: 1},
+		// 江辞
+		{ID: "jiang_breath", CharacterID: "江辞", Category: MarkerAuditory,
+			Description: "呼吸节奏", Baseline: "控制下的平稳",
+			Trajectory: "从平稳到加重（ch19-21哮喘恶化）", EmotionalProxy: "肺活量=叙事倒计时",
+			CurrentValue: 0.0, LastUpdated: 1},
+		{ID: "jiang_cough", CharacterID: "江辞", Category: MarkerAuditory,
+			Description: "抽烟后的咳嗽链", Baseline: "吸烟后断续咳嗽",
+			Trajectory: "从偶尔到频繁", EmotionalProxy: "被压抑的情绪通过身体泄露",
+			CurrentValue: 0.0, LastUpdated: 1},
+		{ID: "jiang_medicine", CharacterID: "江辞", Category: MarkerOlfactory,
+			Description: "中药味附着", Baseline: "身上总有中药味",
+			Trajectory: "从浓到淡", EmotionalProxy: "中药味scentLevel 1.0→0.0的身体映射",
+			CurrentValue: 1.0, LastUpdated: 1},
+	}
+}
+
+// buildSomaticMarkerSection renders the somatic marker prompt section.
+func buildSomaticMarkerSection() string {
+	markers := DefaultSomaticMarkers()
+	if len(markers) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 躯体标记状态（感官线索） ===\n")
+
+	// Group by character
+	charMarkers := make(map[string][]SomaticMarker)
+	for _, m := range markers {
+		charMarkers[m.CharacterID] = append(charMarkers[m.CharacterID], m)
+	}
+
+	for _, charID := range []string{"宋晚", "江辞"} {
+		ms, ok := charMarkers[charID]
+		if !ok {
+			continue
+		}
+		var parts []string
+		for _, m := range ms {
+			parts = append(parts, fmt.Sprintf("%s：%s（%s）", m.Description, m.Trajectory, m.EmotionalProxy))
+		}
+		b.WriteString(charID)
+		b.WriteString("：")
+		b.WriteString(strings.Join(parts, "，"))
+		b.WriteString("\n")
+	}
+	return b.String()
 }

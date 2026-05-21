@@ -3093,3 +3093,85 @@ func extractMetaBeliefKeywords(content string) []string {
 	}
 	return keywords
 }
+
+// ═══════════════════════════════════════════════════════════════
+// 11. somaticMarkerConsistencyValidator
+//
+// Checks that key somatic markers (body-state sensory anchors)
+// appear in chapter text. Somatic markers are the physical
+// manifestations of emotional states — lip color, walking pace,
+// breathing rhythm, hand temperature — and serve as the primary
+// vehicle for emotional expression in 余华/张爱玲 style prose.
+// ═══════════════════════════════════════════════════════════════
+
+type somaticMarkerConsistencyValidator struct{ p *Plugin }
+
+func (v *somaticMarkerConsistencyValidator) Name() string { return "somatic_marker_consistency" }
+
+func (v *somaticMarkerConsistencyValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	markers := DefaultSomaticMarkers()
+	if len(markers) == 0 {
+		return quality.ValidationOutput{Passed: true, Score: 100, Weight: 0.2,
+			Message: "no somatic markers configured", Severity: quality.Info}, nil
+	}
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{Passed: true, Score: 100, Weight: 0.2,
+			Message: "no chapter text", Severity: quality.Info}, nil
+	}
+	n := v.p.chapterNum
+	if n <= 0 {
+		return quality.ValidationOutput{Passed: true, Score: 100, Weight: 0.2,
+			Message: "chapter not set", Severity: quality.Info}, nil
+	}
+
+	var issues []string
+	score := 100.0
+
+	for _, m := range markers {
+		if m.LastUpdated > n {
+			continue
+		}
+		keywords := extractSomaticKeywords(m)
+		found := 0
+		for _, kw := range keywords {
+			if strings.Contains(text, kw) {
+				found++
+			}
+		}
+		if found == 0 && n > m.LastUpdated+2 {
+			issues = append(issues, fmt.Sprintf(
+				"somatic marker missing: %s的%s（%s）在ch%02d未出现",
+				m.CharacterID, m.Description, m.EmotionalProxy, n))
+			score -= 5
+		}
+	}
+
+	passed := len(issues) == 0
+	severity := quality.Warn
+	if passed {
+		severity = quality.Info
+	}
+	return quality.ValidationOutput{
+		Passed: passed, Score: score, Weight: 0.2,
+		Message:  fmt.Sprintf("somatic markers: ch%02d — %d issues", n, len(issues)),
+		Severity: severity,
+	}, nil
+}
+
+// extractSomaticKeywords returns search keywords for a somatic marker.
+func extractSomaticKeywords(m SomaticMarker) []string {
+	kwMap := map[string][]string{
+		"song_lip":        {"唇", "嘴唇", "血色", "苍白"},
+		"song_walking":    {"走", "步履", "脚步", "慢"},
+		"song_hand_chest": {"胸口", "按", "捂", "胸前"},
+		"song_hand_temp":  {"手凉", "手心", "温度", "冰凉"},
+		"jiang_breath":    {"呼吸", "喘", "气", "喘息"},
+		"jiang_cough":     {"咳嗽", "咳", "呛"},
+		"jiang_medicine":  {"中药", "药味", "气味", "苦涩"},
+	}
+	if kw, ok := kwMap[m.ID]; ok {
+		return kw
+	}
+	return []string{m.Description}
+}
