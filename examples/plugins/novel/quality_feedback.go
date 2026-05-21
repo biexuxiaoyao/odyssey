@@ -517,6 +517,7 @@ func collectViolationTypes(failures []quality.ValidationOutput) []string {
 		"MustHitBeats":   "关键节拍缺失",
 		"chapter goal":   "章目标未达成",
 		"miss":           "错位美学",
+		"echo":           "回响结构",
 	}
 
 	for _, f := range failures {
@@ -613,6 +614,8 @@ func deriveTypeFromMessage(msg string) string {
 		"causal chain":          "因果链",
 		"near miss":             "错位美学",
 		"near_miss":             "错位美学",
+		"echo structure":        "回响结构",
+		"echo_structure":        "回响结构",
 	}
 	msgLower := strings.ToLower(msg)
 	for prefix, label := range prefixes {
