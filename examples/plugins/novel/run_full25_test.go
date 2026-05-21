@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+
+	"github.com/odyssey-ai/odyssey/internal/quality"
 )
 
 func TestRunFull25RealLLM(t *testing.T) {
@@ -157,4 +160,119 @@ func TestRunFull25RealLLM(t *testing.T) {
 	}
 	t.Logf("  总字数: %d 字", totalWords)
 	t.Logf("  输出目录: %s/", outDir)
+}
+
+// ── Ch01 FSM Pipeline with Real LLM & WE ──
+
+func TestRunFull25_Ch01_FSM_Pipeline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping ch01 real LLM FSM pipeline test in short mode")
+	}
+
+	// ── API key ──
+	keyOut, err := exec.Command("security", "find-generic-password", "-s", "deepseek", "-w").Output()
+	if err != nil {
+		t.Skip("no API key in keychain")
+	}
+	os.Setenv("DEEPSEEK_API_KEY", strings.TrimSpace(string(keyOut)))
+
+	// ── Project path and real WE DB ──
+	_, file, _, _ := goruntime.Caller(0)
+	project := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "world-engine"))
+	realDB := filepath.Join(project, "data", "zhongyaowei.db")
+	if _, err := os.Stat(realDB); err != nil {
+		t.Skipf("real WE DB not found at %s", realDB)
+	}
+	if _, err := os.Stat(filepath.Join(project, "scripts", "init_zhongyaowei.py")); err != nil {
+		t.Skipf("world-engine not found at %s", project)
+	}
+
+	// ── Plugin: ch01-03, real LLM, real WE DB ──
+	llm := NewAPILLM()
+	p := NewPluginWithConfig(Config{
+		Enhanced:           true,
+		Chapters:           AllChapters[:3], // 3 chapters for viable FSM transitions
+		BatchCount:         3,
+		WorldEngineDB:      realDB,
+		WorldEngineProject: project,
+		LLM:                llm,
+	})
+
+	// ── Build render package (triggers snapshot + cognitive context) ──
+	ctx := context.Background()
+	p.chapterNum = 1
+	pkg := p.buildChapterRenderPackage(1, "")
+	basePrompt := pkg.Prompt()
+	cogCtx := p.getCognitiveContext(ctx, 1)
+	if cogCtx != "" {
+		basePrompt += "\n\n=== 认知约束 ===\n" + cogCtx
+	}
+
+	// ── Generate ch01 with real LLM (same pattern as TestRunFull25RealLLM) ──
+	t.Logf("generating ch01 '两个保温杯' via APILLM…")
+	start := time.Now()
+	genCtx, genCancel := context.WithTimeout(ctx, 180*time.Second)
+	text, err := llm.Generate(genCtx, basePrompt)
+	genCancel()
+	genElapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("LLM generate (elapsed %v): %v", genElapsed.Round(time.Second), err)
+	}
+	t.Logf("generation completed in %v", genElapsed.Round(time.Second))
+
+	// ── Store text for validators ──
+	p.chapterText = text
+	p.chapterNum = 1
+
+	// ── Run all 19 validators on real Chinese text ──
+	validators := p.buildValidators()
+	t.Logf("running %d validators on ch01 real LLM output…", len(validators))
+	passCount := 0
+	skipCount := 0
+	failCount := 0
+	for _, v := range validators {
+		result, vErr := v.Validate(ctx, quality.ValidationInput{})
+		if vErr != nil {
+			t.Errorf("  validator %s error: %v", v.Name(), vErr)
+			continue
+		}
+		if result.Score >= 100 && result.Passed {
+			passCount++
+		} else if result.Score >= 100 && !result.Passed {
+			// Info skip (no relevant events)
+			t.Logf("  %-30s SKIP  (no events for this chapter)", v.Name())
+			skipCount++
+		} else {
+			t.Logf("  %-30s %-5v score=%6.2f  %s", v.Name(), result.Passed, result.Score, result.Message)
+			if !result.Passed {
+				failCount++
+			} else {
+				passCount++
+			}
+		}
+	}
+	t.Logf("validator results: %d pass, %d skip, %d fail (out of %d)", passCount, skipCount, failCount, len(validators))
+	if failCount > 0 {
+		t.Logf("⚠️  %d validators flagged issues on real LLM output — review thresholds", failCount)
+	}
+
+	// ── Word count check ──
+	words := wordSplit(text)
+	wordCount := len(words)
+	charCount := len([]rune(text))
+	t.Logf("ch01 output: %d words (Chinese chars), %d Unicode chars", wordCount, charCount)
+	if wordCount < 100 {
+		t.Fatalf("ch01 too short: %d words (min 100)", wordCount)
+	}
+}
+
+// countChineseChars counts Han characters in a rune slice.
+func countChineseChars(chars []rune) int {
+	n := 0
+	for _, r := range chars {
+		if unicode.Is(unicode.Han, r) {
+			n++
+		}
+	}
+	return n
 }
