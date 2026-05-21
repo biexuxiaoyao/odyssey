@@ -336,7 +336,7 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	// LOW: 前文正文
 	if pkg.PreviousText != "" {
 		sections = append(sections, promptSection{
-			name: "PreviousText", content: pkg.PreviousText, priority: priorityLow,
+			name: "PreviousText", content: pkg.PreviousText, priority: priorityMedium,
 		})
 	}
 
@@ -519,6 +519,14 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	if rulesSection != "" {
 		sections = append(sections, promptSection{
 			name: "WorldRulesReminder", content: rulesSection, priority: priorityMedium,
+		})
+	}
+
+	// LOW: 躯体标记（仅当有数据时注入）
+	somaticContent := buildSomaticMarkerSection()
+	if somaticContent != "" {
+		sections = append(sections, promptSection{
+			name: "SomaticMarkers", content: somaticContent, priority: priorityLow,
 		})
 	}
 

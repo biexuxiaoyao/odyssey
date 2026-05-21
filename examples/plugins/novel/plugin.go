@@ -559,7 +559,7 @@ func (p *Plugin) buildPreviousChapterContext(n int) string {
 			break
 		}
 		text := p.chapters[idx]
-		const maxChars = 500
+		const maxChars = 800
 		runes := []rune(text)
 		if len(runes) > maxChars {
 			text = string(runes[:maxChars]) + "…"
@@ -592,9 +592,23 @@ func (p *Plugin) reloadChaptersFromArtifacts(ctx context.Context, taskID string,
 						words = v
 					}
 				}
-				placeholder := fmt.Sprintf("[第%d章已生成，%d字 — 从checkpoint恢复]\n", i, words)
-				p.chapters = append(p.chapters, placeholder)
+				// 从 Metadata 恢复章节全文（B2 修复）
+				fullText := ""
+				if t, ok := art.Metadata["text"]; ok {
+					if s, ok := t.(string); ok {
+						fullText = s
+					}
+				}
+				if fullText == "" {
+					fullText = fmt.Sprintf("[第%d章已生成，%d字 — 从checkpoint恢复]\n", i, words)
+				}
+				p.chapters = append(p.chapters, fullText)
 				p.wordCount += words
+
+				// 恢复章节摘要
+				summary := p.generateChapterSummary(i, fullText)
+				p.chapterSummaries = append(p.chapterSummaries, summary)
+
 				found = true
 				break
 			}
@@ -683,6 +697,7 @@ func (p *Plugin) buildValidators() []quality.Validator {
 		&beatTypeValidator{p: p},
 		&relationshipValidator{p: p},
 		&readerKnowledgeValidator{p: p},
+		&somaticMarkerConsistencyValidator{p: p},
 	}
 	if p.worldEngineDB != "" {
 		validators = append(validators,
@@ -1113,6 +1128,7 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 			SizeBytes: int64(len(text)),
 			Metadata: map[string]interface{}{
 				"chapter": chapterNum, "words": wordCount, "state": input.FromState,
+				"text": text,
 			},
 		}
 		if err := p.artifactStore.Create(ctx, art); err != nil {
