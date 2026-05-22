@@ -203,11 +203,14 @@ func (p *Plugin) generatePreChapterUnderwaterFallback(ctx context.Context, chapt
 // ═══════════════════════════════════════════════════════════════
 
 func (p *Plugin) runNPCTimelineCLI(ctx context.Context, chapterNum int) (*npcTimelineResult, error) {
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
 	outputPath := fmt.Sprintf("/tmp/npc_timeline_%d.json", chapterNum)
 	script := p.worldEngineProject + "/scripts/npc_timeline_cli.py"
 	fixturesDir := p.worldEngineProject + "/fixtures/zhongyaowei"
 
-	cmd := exec.CommandContext(ctx, "uv", "run", "python", script,
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", "run", "python", script,
 		"--chapter", fmt.Sprintf("%d", chapterNum),
 		"--fixtures-dir", fixturesDir,
 		"--db", p.worldEngineDB,
@@ -433,12 +436,15 @@ func (p *Plugin) checkWorldEngineInitialized(ctx context.Context) (*worldEngineI
 }
 
 func (p *Plugin) runZhongyaoweiInit(ctx context.Context, checkOnly bool) (*worldEngineInitResult, error) {
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
 	script := p.worldEngineProject + "/scripts/init_zhongyaowei.py"
 	args := []string{"run", "python", script, "--db", p.worldEngineDB}
 	if checkOnly {
 		args = append(args, "--check-only")
 	}
-	cmd := exec.CommandContext(ctx, "uv", args...)
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
 	p.configureWorldEngineCommand(cmd)
 
 	var stdout, stderr bytes.Buffer
@@ -565,12 +571,15 @@ func (p *Plugin) auditCausalChain(ctx context.Context, chapterNum int, chapterTe
 }
 
 func (p *Plugin) queryForbiddenFacts(ctx context.Context, characterIDs []string) ([]ForbiddenFact, error) {
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
 	var allForbidden []ForbiddenFact
 	seen := make(map[string]bool)
 
 	for _, characterID := range characterIDs {
 		script := p.worldEngineProject + "/scripts/knowledge_context.py"
-		cmd := exec.CommandContext(ctx, "uv", "run", "python", script,
+		cmd := exec.CommandContext(ctxWithTimeout, "uv", "run", "python", script,
 			"--character", characterID,
 			"--db", p.worldEngineDB,
 			"--world", "zhongyaowei_world",
@@ -632,6 +641,12 @@ func (p *Plugin) checkForbiddenInText(text string, forbidden []ForbiddenFact, po
 			if !strings.Contains(section.Text, keyword) {
 				continue
 			}
+			// OD-03: For dual-POV chapters with POV markers, the POV character
+			// writing about their own secret is not a violation. Only check
+			// forbidden facts belonging to OTHER characters.
+			if dualPOV && section.POVID != "" && fb.ActorID == section.POVID {
+				continue
+			}
 			msg := forbiddenMatchMessage("keyword", keyword, fb, section)
 			if forbiddenMatchIsViolation(fb, section, dualPOV) {
 				violations = append(violations, msg)
@@ -642,7 +657,7 @@ func (p *Plugin) checkForbiddenInText(text string, forbidden []ForbiddenFact, po
 	}
 
 	// ── Tier 2: LLM 语义分析（关键词未命中但 forbidden 事实 > 3 时）──
-	if len(violations) == 0 && len(warnings) == 0 && len(forbidden) > 3 && p.llm != nil {
+	if p.enableSemanticCheck && len(violations) == 0 && len(warnings) == 0 && len(forbidden) > 3 && p.llm != nil {
 		llmViolations, llmWarnings := p.checkForbiddenSemantic(text, forbidden, povIDs)
 		violations = append(violations, llmViolations...)
 		warnings = append(warnings, llmWarnings...)
@@ -699,6 +714,10 @@ func (p *Plugin) checkForbiddenSemantic(text string, forbidden []ForbiddenFact, 
 			var idx int
 			if _, err := fmt.Sscanf(part, "%d", &idx); err == nil && idx >= 1 && idx <= len(forbidden) {
 				fb := forbidden[idx-1]
+				// OD-03: skip own-POV forbidden facts in dual-POV chapters
+				if dualPOV && section.POVID != "" && fb.ActorID == section.POVID {
+					continue
+				}
 				msg := forbiddenMatchMessage("semantic", fb.Statement, fb, section)
 				if forbiddenMatchIsViolation(fb, section, dualPOV) {
 					violations = append(violations, msg)
@@ -829,9 +848,12 @@ func (p *Plugin) getCognitiveContext(ctx context.Context, chapterNum int) string
 
 	var b strings.Builder
 
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
 	for _, povID := range povIDs {
 		script := p.worldEngineProject + "/scripts/knowledge_context.py"
-		cmd := exec.CommandContext(ctx, "uv", "run", "python", script,
+		cmd := exec.CommandContext(ctxWithTimeout, "uv", "run", "python", script,
 			"--character", povID,
 			"--db", p.worldEngineDB,
 			"--world", "zhongyaowei_world",
@@ -1082,7 +1104,13 @@ func (p *Plugin) commitEvents(events []map[string]interface{}) error {
 	}
 
 	script := p.worldEngineProject + "/scripts/commit_events.py"
-	cmd := exec.Command("uv", "run", "python", script, "--db", p.worldEngineDB)
+	timeout := p.weTimeout
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "uv", "run", "python", script, "--db", p.worldEngineDB)
 	p.configureWorldEngineCommand(cmd)
 	cmd.Stdin = bytes.NewReader(payload)
 
@@ -1349,7 +1377,10 @@ func (p *Plugin) queryWorldStateSnapshot(ctx context.Context, chapterNum int) (*
 		args = append(args, "--pov", pid)
 	}
 
-	cmd := exec.CommandContext(ctx, "uv", args...)
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
 	p.configureWorldEngineCommand(cmd)
 
 	var stdout, stderr bytes.Buffer
@@ -1444,6 +1475,119 @@ func (p *Plugin) queryWorldStateSnapshot(ctx context.Context, chapterNum int) (*
 	return snapshot, nil
 }
 
+// ═══════════════════════════════════════════════════════════════
+// P3: 闪回候选 CLI
+// ═══════════════════════════════════════════════════════════════
+
+// runFlashbackCandidatesCLI calls flashback_candidates.py to get
+// flashback/recall material for the current chapter's POV character.
+// Returns empty string on error (graceful degradation).
+func (p *Plugin) runFlashbackCandidatesCLI(ctx context.Context, chapterNum int) string {
+	if p.worldEngineDB == "" || p.worldEngineProject == "" {
+		return ""
+	}
+
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
+	povIDs := p.povForChapter(chapterNum)
+	if len(povIDs) == 0 {
+		return ""
+	}
+
+	script := p.worldEngineProject + "/scripts/flashback_candidates.py"
+	args := []string{
+		"run", "python", script,
+		"--world-id", "zhongyaowei_world",
+		"--db-path", p.worldEngineDB,
+		"--current-tick", fmt.Sprintf("%d", chapterNum),
+	}
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
+	p.configureWorldEngineCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  ⚠ flashback_candidates (ch%02d): %v\n", chapterNum, err)
+		return ""
+	}
+
+	return strings.TrimSpace(stdout.String())
+}
+
+// ═══════════════════════════════════════════════════════════════
+// P3: 修正提案 CLI
+// ═══════════════════════════════════════════════════════════════
+
+// generateCorrectionsCLI calls generate_corrections.py to produce
+// correction proposals from the audit report. Returns empty string on error.
+func (p *Plugin) generateCorrectionsCLI(ctx context.Context, auditJSON string) string {
+	if p.worldEngineDB == "" || p.worldEngineProject == "" {
+		return ""
+	}
+
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
+	script := p.worldEngineProject + "/scripts/generate_corrections.py"
+	args := []string{
+		"run", "python", script,
+		"--world-id", "zhongyaowei_world",
+		"--db-path", p.worldEngineDB,
+	}
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
+	p.configureWorldEngineCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  ⚠ generate_corrections: %v\n", err)
+		return ""
+	}
+
+	return strings.TrimSpace(stdout.String())
+}
+
+// ═══════════════════════════════════════════════════════════════
+// P3: 章节健康检查 CLI
+// ═══════════════════════════════════════════════════════════════
+
+// runChapterHealthCheckCLI calls chapter_health_check.py to get
+// chapter-level audit warnings. Returns empty string on error.
+func (p *Plugin) runChapterHealthCheckCLI(ctx context.Context, chapterNum int) string {
+	if p.worldEngineDB == "" || p.worldEngineProject == "" {
+		return ""
+	}
+
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
+	script := p.worldEngineProject + "/scripts/chapter_health_check.py"
+	args := []string{
+		"run", "python", script,
+		"--world-id", "zhongyaowei_world",
+		"--db-path", p.worldEngineDB,
+		"--chapter-tick", fmt.Sprintf("%d", chapterNum),
+	}
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
+	p.configureWorldEngineCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  ⚠ chapter_health_check (ch%02d): %v\n", chapterNum, err)
+		return ""
+	}
+
+	return strings.TrimSpace(stdout.String())
+}
+
 // buildRewriteSuggestion creates a rewrite hint for a single violation/warning.
 func buildRewriteSuggestion(violation string, chapterNum int, dualPOV bool) string {
 	switch {
@@ -1482,8 +1626,11 @@ func (p *Plugin) checkNovelClosure(ctx context.Context) []NovelClosureFinding {
 		return nil
 	}
 
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
 	script := p.worldEngineProject + "/scripts/novel_closure_check.py"
-	cmd := exec.CommandContext(ctx, "uv", "run", "python", script,
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", "run", "python", script,
 		"--db", p.worldEngineDB,
 		"--world", zhongyaoweiWorldID,
 		"--json",

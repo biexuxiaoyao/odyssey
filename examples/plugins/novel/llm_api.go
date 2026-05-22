@@ -12,15 +12,22 @@ import (
 	"time"
 )
 
+// ChapterContext holds a previous chapter's text for style continuity injection.
+type ChapterContext struct {
+	Number int
+	Text   string
+}
+
 // APILLM calls a remote LLM API (OpenAI-compatible) to generate chapter prose.
 // Uses DEEPSEEK_API_KEY / WORLD_ENGINE_LLM_API_KEY from environment.
 // Base URL defaults to https://api.deepseek.com/v1, configurable via
 // WORLD_ENGINE_LLM_BASE_URL env var.
 type APILLM struct {
-	apiKey  string
-	baseURL string
-	model   string
-	client  *http.Client
+	apiKey           string
+	baseURL          string
+	model            string
+	client           *http.Client
+	PreviousChapters []ChapterContext // text of N-1, N-2 chapters for continuity
 }
 
 // NewAPILLM creates a new APILLM from environment configuration.
@@ -53,7 +60,7 @@ func NewAPILLM() *APILLM {
 		baseURL: baseURL,
 		model:   model,
 		client: &http.Client{
-			Timeout: 180 * time.Second, // 3min for long generation
+			Timeout: 300 * time.Second, // 5min for long generation segments
 		},
 	}
 }
@@ -84,8 +91,8 @@ type chatResponse struct {
 	} `json:"error,omitempty"`
 }
 
-// Generate calls the LLM API with the built prompt and returns generated text.
-func (a *APILLM) Generate(ctx context.Context, prompt string) (string, error) {
+// doGenerate performs the actual LLM API call without retry logic.
+func (a *APILLM) doGenerate(ctx context.Context, prompt string) (string, error) {
 	if a.apiKey == "" {
 		return "", fmt.Errorf("APILLM: no API key found (set DEEPSEEK_API_KEY or WORLD_ENGINE_LLM_API_KEY)")
 	}
@@ -103,8 +110,26 @@ func (a *APILLM) Generate(ctx context.Context, prompt string) (string, error) {
 
 	messages := []chatMessage{
 		{Role: "system", Content: systemPrompt},
-		{Role: "user", Content: prompt},
 	}
+
+	// Inject previous chapter text for style/tone continuity (OD-02).
+	// Up to 2 previous chapters, each truncated to ~2000 Chinese characters.
+	for _, prev := range a.PreviousChapters {
+		runes := []rune(prev.Text)
+		const maxChars = 2000
+		truncated := prev.Text
+		if len(runes) > maxChars {
+			truncated = string(runes[:maxChars]) + "\n…[截断]"
+		}
+		messages = append(messages, chatMessage{
+			Role:    "assistant",
+			Content: fmt.Sprintf("[前文 第%d章]\n%s", prev.Number, truncated),
+		})
+	}
+	// Clear after use so subsequent calls don't accumulate stale context.
+	a.PreviousChapters = nil
+
+	messages = append(messages, chatMessage{Role: "user", Content: prompt})
 
 	body := chatRequest{
 		Model:       a.model,
@@ -160,4 +185,32 @@ func (a *APILLM) Generate(ctx context.Context, prompt string) (string, error) {
 	}
 
 	return text, nil
+}
+
+// Generate calls the LLM API with the built prompt and returns generated text.
+// Implements transparent retry with exponential backoff (max 2 retries).
+func (a *APILLM) Generate(ctx context.Context, prompt string) (string, error) {
+	const maxRetries = 2
+	const baseDelay = 2 * time.Second
+
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			delay := baseDelay * time.Duration(1<<(attempt-1))
+			fmt.Printf("⚠️  APILLM: attempt %d/%d failed: %v — retrying in %v\n", attempt+1, maxRetries+1, lastErr, delay)
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+				return "", fmt.Errorf("APILLM: retry cancelled: %w", ctx.Err())
+			}
+		}
+
+		result, err := a.doGenerate(ctx, prompt)
+		if err == nil {
+			return result, nil
+		}
+		lastErr = err
+	}
+
+	return "", fmt.Errorf("APILLM: failed after %d retries: %w", maxRetries, lastErr)
 }

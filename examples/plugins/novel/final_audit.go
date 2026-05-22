@@ -92,6 +92,30 @@ func (p *Plugin) buildAuditRewritePlan(report *FinalAuditReport) *AuditRewritePl
 		}
 	}
 
+	// P3: SelfHealSuggestions → chapter-level rewrite feedback
+	for _, s := range report.SelfHealSuggestions {
+		ch := p.finalAuditFallbackChapter()
+		chapterIssues[ch] = append(chapterIssues[ch],
+			fmt.Sprintf("self-heal [%s/%s]: %s", s.Category, s.Priority, s.Suggestion))
+	}
+
+	// P3: InterventionProposals → rewrite suggestions
+	for _, ip := range report.InterventionProposals {
+		ch := p.finalAuditFallbackChapter()
+		chapterIssues[ch] = append(chapterIssues[ch],
+			fmt.Sprintf("intervention [%s/%s] for %s: %s", ip.Type, ip.Priority, ip.TargetChar, ip.Description))
+	}
+
+	// P3: GranularityFindings → missing event warnings
+	for _, gf := range report.GranularityFindings {
+		ch := gf.Chapter
+		if ch <= 0 {
+			ch = p.finalAuditFallbackChapter()
+		}
+		chapterIssues[ch] = append(chapterIssues[ch],
+			fmt.Sprintf("granularity [%s]: %s", gf.Type, gf.Detail))
+	}
+
 	if len(chapterIssues) == 0 {
 		return nil
 	}
@@ -133,6 +157,32 @@ func buildChapterRewriteFeedback(chapterNum int, issues []string) string {
 	return b.String()
 }
 
+// ── P3: World Engine full audit structs ─────────────────────────
+
+// InterventionProposal describes a recommended narrative intervention
+// identified by the full world audit.
+type InterventionProposal struct {
+	Type        string `json:"type"`         // foreshadow/escalate/plant_theme/cool_down
+	TargetChar  string `json:"target_character"`
+	Priority    string `json:"priority"`     // critical/high/medium/low
+	Description string `json:"description"`
+}
+
+// GranularityFinding describes a missing-event or insufficient-cause
+// finding from the granularity audit pass.
+type GranularityFinding struct {
+	Type    string `json:"type"`     // missing_event/missing_trace/insufficient_cause
+	Chapter int    `json:"chapter"`
+	Detail  string `json:"detail"`
+}
+
+// AuditSuggestion is a self-heal recommendation from the full audit.
+type AuditSuggestion struct {
+	Category   string `json:"category"`   // health/intervention/granularity
+	Priority   string `json:"priority"`
+	Suggestion string `json:"suggestion"`
+}
+
 // ── FinalAuditReport ────────────────────────────────────────────
 
 // FinalAuditReport is the result of a full-book consistency audit run
@@ -154,6 +204,12 @@ type FinalAuditReport struct {
 
 	// Generated chapter coverage findings
 	KeyDetailCoverageGaps []KeyDetailCoverageGap `json:"key_detail_coverage_gaps,omitempty"`
+
+	// P3: World Engine full health audit (raw JSON to avoid schema drift)
+	WorldEngineHealthReport json.RawMessage        `json:"world_engine_health_report,omitempty"`
+	InterventionProposals   []InterventionProposal `json:"intervention_proposals,omitempty"`
+	GranularityFindings     []GranularityFinding   `json:"granularity_findings,omitempty"`
+	SelfHealSuggestions     []AuditSuggestion      `json:"self_heal_suggestions,omitempty"`
 
 	Passed  bool   `json:"passed"`
 	Summary string `json:"summary"`
@@ -749,12 +805,70 @@ func evaluateGoalDrift(goal NarrativeGoal) (GoalDrift, knowledge.Write) {
 	return gd, NewNarrativeGoal(updated)
 }
 
-// runWEFinalAudit queries the World Engine EventLog for cognitive closure gaps
-// and never-reveal fact leaks. Returns nil slices when WE is unavailable (graceful degradation).
+// runWEFinalAudit queries the World Engine for a full audit, including P3
+// health/intervention/granularity findings. Tries world_full_audit.py first,
+// then falls back to event_log_audit.py, then inline.
 func (p *Plugin) runWEFinalAudit(ctx context.Context) ([]CognitiveClosureGap, []NeverRevealFactLeak) {
 	if p.worldEngineDB == "" || p.worldEngineProject == "" {
 		return nil, nil
 	}
+
+	// ── Try world_full_audit.py (P3: full health + intervention + granularity) ──
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
+
+	script := p.worldEngineProject + "/scripts/world_full_audit.py"
+	args := []string{
+		"run", "python", script,
+		"--db", p.worldEngineDB,
+	}
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
+	p.configureWorldEngineCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	runErr := cmd.Run()
+	if runErr == nil {
+		// Successfully ran world_full_audit.py — parse expanded result
+		var fullResult struct {
+			OK                   bool                   `json:"ok"`
+			CognitiveGaps        []CognitiveClosureGap  `json:"cognitive_gaps"`
+			NeverRevealLeaks     []NeverRevealFactLeak  `json:"never_reveal_leaks"`
+			HealthReport         json.RawMessage        `json:"health_report"`
+			InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+			GranularityFindings   []GranularityFinding   `json:"granularity_findings"`
+			SelfHealSuggestions   []AuditSuggestion      `json:"self_heal_suggestions"`
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &fullResult); err != nil {
+			fmt.Printf("  ⚠ world_full_audit.py JSON parse error: %v — falling back\n", err)
+			return p.runWEFinalAuditLegacy(ctx)
+		}
+		if !fullResult.OK {
+			fmt.Printf("  ⚠ world_full_audit.py returned ok=false — falling back\n")
+			return p.runWEFinalAuditLegacy(ctx)
+		}
+
+		// Store P3 fields on the plugin for the caller to consume via report
+		// (the caller has access to p and will populate the report).
+		p.lastFullAuditReport = &fullResult
+
+		return fullResult.CognitiveGaps, fullResult.NeverRevealLeaks
+	}
+
+	fmt.Printf("  ⚠ world_full_audit.py failed (%v) — falling back\n", runErr)
+	return p.runWEFinalAuditLegacy(ctx)
+}
+
+// runWEFinalAuditLegacy falls back to event_log_audit.py for backward compatibility.
+func (p *Plugin) runWEFinalAuditLegacy(ctx context.Context) ([]CognitiveClosureGap, []NeverRevealFactLeak) {
+	if p.worldEngineDB == "" || p.worldEngineProject == "" {
+		return nil, nil
+	}
+
+	ctxWithTimeout, cancel := p.withWETimeout(ctx)
+	defer cancel()
 
 	script := p.worldEngineProject + "/scripts/event_log_audit.py"
 	args := []string{
@@ -763,7 +877,7 @@ func (p *Plugin) runWEFinalAudit(ctx context.Context) ([]CognitiveClosureGap, []
 		"--world", zhongyaoweiWorldID,
 		"--json",
 	}
-	cmd := exec.CommandContext(ctx, "uv", args...)
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
 	p.configureWorldEngineCommand(cmd)
 
 	var stdout, stderr bytes.Buffer
@@ -771,7 +885,7 @@ func (p *Plugin) runWEFinalAudit(ctx context.Context) ([]CognitiveClosureGap, []
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		fmt.Printf("  ⚠ WE final audit script failed: %v (stderr: %s) — falling back to inline check\n", err, stderr.String())
+		fmt.Printf("  ⚠ event_log_audit.py failed: %v (stderr: %s) — falling back to inline check\n", err, stderr.String())
 		return p.inlineWEFinalAudit()
 	}
 
@@ -791,7 +905,6 @@ func (p *Plugin) runWEFinalAudit(ctx context.Context) ([]CognitiveClosureGap, []
 	}
 
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-		// Fallback: run a lightweight inline check using EventLog data we already have
 		return p.inlineWEFinalAudit()
 	}
 

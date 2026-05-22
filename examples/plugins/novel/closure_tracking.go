@@ -11,13 +11,14 @@ import (
 // ChapterClosureReport 是单章闭环追踪报告，在 Enhanced 模式下每次 Execute 完成后生成。
 // 用于追踪情节线推进状态、停滞检测和闭环分数。
 type ChapterClosureReport struct {
-	ChapterNumber      int      `json:"chapter_number"`
-	Title              string   `json:"title"`
-	Volume             string   `json:"volume"`
+	ChapterNumber       int      `json:"chapter_number"`
+	Title               string   `json:"title"`
+	Volume              string   `json:"volume"`
 	PlotThreadsAdvanced []string `json:"plot_threads_advanced"`
 	PlotThreadsStalled  []string `json:"plot_threads_stalled"`
-	ClosureScore       float64  `json:"closure_score"`
-	QualityGatePassed  bool     `json:"quality_gate_passed"`
+	ClosureScore        float64  `json:"closure_score"`
+	QualityGatePassed   bool     `json:"quality_gate_passed"`
+	Warnings            []string `json:"warnings,omitempty"` // P3: health check warnings
 }
 
 // generateChapterClosure 基于当前章节和前序所有章节的情节线状态，

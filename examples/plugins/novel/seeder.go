@@ -2,7 +2,6 @@ package novel
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
@@ -408,12 +407,7 @@ func seedMetaBeliefs() []knowledge.Write {
 	pairs := DefaultCharacterPairs()
 	var writes []knowledge.Write
 	for _, pair := range pairs {
-		payload, _ := json.Marshal(pair)
-		writes = append(writes, knowledge.Write{
-			EntityType: "character_pair",
-			EntityID:   pair.CharacterA + "-" + pair.CharacterB,
-			Payload:    payload,
-		})
+		writes = append(writes, NewCharacterPair(pair))
 	}
 	return writes
 }

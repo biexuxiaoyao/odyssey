@@ -111,6 +111,7 @@ type ChapterRenderPackage struct {
 	PreviousText    string
 	DramaticIrony   string
 	FeedbackPrompt  string // P2: latest-round correction prompt (no history accumulation)
+	FlashbackCandidates string // P3: flashback candidates from World Engine
 }
 
 func BuildStoryContract(ch ChapterDef) StoryContract {
@@ -563,6 +564,17 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	if pkg.FeedbackPrompt != "" {
 		sections = append(sections, promptSection{
 			name: "FeedbackPrompt", content: pkg.FeedbackPrompt, priority: priorityCritical,
+		})
+	}
+
+	// MEDIUM: 闪回候选 (P3 — flashback candidates from World Engine)
+	if pkg.FlashbackCandidates != "" {
+		var sb strings.Builder
+		sb.WriteString("\n=== 闪回候选（可选的回忆/闪回素材）===\n")
+		sb.WriteString(pkg.FlashbackCandidates)
+		sb.WriteString("\n")
+		sections = append(sections, promptSection{
+			name: "FlashbackCandidates", content: sb.String(), priority: priorityMedium,
 		})
 	}
 

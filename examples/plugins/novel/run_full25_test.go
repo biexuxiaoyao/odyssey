@@ -27,24 +27,9 @@ func TestRunFull25RealLLM(t *testing.T) {
 	}
 	os.Setenv("DEEPSEEK_API_KEY", strings.TrimSpace(string(keyOut)))
 
-	// ── World Engine project ──
-	_, file, _, _ := goruntime.Caller(0)
-	project := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "world-engine"))
-	if _, err := os.Stat(filepath.Join(project, "scripts", "init_zhongyaowei.py")); err != nil {
-		t.Skipf("world-engine not found at %s", project)
-	}
-
-	// ── Seed temp DB ──
-	dbPath := filepath.Join(t.TempDir(), "zhongyaowei.db")
-	seedCmd := exec.Command("uv", "run", "python",
-		filepath.Join(project, "scripts", "init_zhongyaowei.py"),
-		"--db", dbPath,
-	)
-	seedCmd.Dir = project
-	seedCmd.Env = append(os.Environ(), "UV_CACHE_DIR="+filepath.Join(project, ".cache", "uv"))
-	if out, err := seedCmd.CombinedOutput(); err != nil {
-		t.Fatalf("seed: %v\n%s", err, string(out))
-	}
+	// ── World Engine real DB ──
+	project, _ := testRealWorldEngineDB(t)
+	dbPath := filepath.Join(project, "data", "zhongyaowei.db")
 
 	// ── Output dir ──
 	outDir := "/tmp/odyssey_full25"

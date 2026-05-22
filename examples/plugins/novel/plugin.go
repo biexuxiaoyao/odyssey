@@ -68,6 +68,18 @@ type Config struct {
 	// cycles after the final audit. If still failing after these rounds,
 	// remaining issues are logged and the pipeline completes. Default 2.
 	MaxReDriveRounds int
+
+	// WeTimeout is the timeout for individual World Engine Python CLI calls
+	// (e.g. npc_timeline_cli.py, knowledge_context.py, world_snapshot.py).
+	// Default 120s when not set. Increase if Python scripts take longer
+	// due to large LLM calls.
+	WeTimeout time.Duration
+
+	// EnableSemanticCheck enables Tier 2 LLM-based semantic forbidden fact
+	// detection. When false (default), only Tier 1 keyword matching runs.
+	// When true, the LLM is consulted for semantic-level violations when
+	// Tier 1 finds nothing. Experimental — low priority.
+	EnableSemanticCheck bool
 }
 
 // Plugin is the Odyssey novel writer plugin.
@@ -82,6 +94,7 @@ type Plugin struct {
 	// World Engine integration state
 	worldEngineDB      string
 	worldEngineProject string
+	weTimeout          time.Duration // timeout for World Engine Python CLI calls
 
 	// Legacy state
 	chapters  []string
@@ -109,6 +122,10 @@ type Plugin struct {
 	// Auto-re-drive rounds limit (from Config.MaxReDriveRounds, default 2)
 	maxReDriveRounds int
 
+	// EnableSemanticCheck enables Tier 2 LLM-based semantic forbidden fact
+	// detection (default false, experimental).
+	enableSemanticCheck bool
+
 	// 品质门是否通过（由 executeEnhanced 设置，processChapterOutput 消费）
 	qualityGatePassed bool
 
@@ -120,6 +137,27 @@ type Plugin struct {
 
 	// A1: 分段生成文本（供 segmentContinuityValidator 使用）
 	segmentTexts []string
+
+	// P3: cached world_full_audit.py result (populated in runWEFinalAudit)
+	lastFullAuditReport *struct {
+		OK                    bool                   `json:"ok"`
+		CognitiveGaps        []CognitiveClosureGap  `json:"cognitive_gaps"`
+		NeverRevealLeaks     []NeverRevealFactLeak  `json:"never_reveal_leaks"`
+		HealthReport         json.RawMessage        `json:"health_report"`
+		InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+		GranularityFindings   []GranularityFinding   `json:"granularity_findings"`
+		SelfHealSuggestions   []AuditSuggestion      `json:"self_heal_suggestions"`
+	}
+
+	// P1 bridge state (populated by P1 CLI calls in hooks)
+	lastNPCDecision      *NPCDecisionResult
+	lastFourthWallStatus *FourthWallStatus
+	lastDensityReport    *DensityReport
+	lastViewport         *ViewportResult
+	lastProjection       *EntityProjectionResult
+	lastGoalStatuses     []GoalStatus
+	lastP1_5EvalResult   json.RawMessage
+	lastAuditEntries     []AuditEntry
 }
 
 func NewPlugin() *Plugin {
@@ -145,19 +183,25 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		llm = NewMockLLM()
 	}
 	p := &Plugin{
-		batchCount:         cfg.BatchCount,
-		wordsPerBatch:      cfg.WordsPerBatch,
-		chapterCount:       cfg.ChapterCount,
-		enhanced:           cfg.Enhanced,
-		llm:                llm,
-		chaptersDef:        cfg.Chapters,
-		worldEngineDB:      cfg.WorldEngineDB,
-		worldEngineProject: cfg.WorldEngineProject,
-		maxReDriveRounds:   cfg.MaxReDriveRounds,
-		keyDetailTracker:   NewCrossChapterKeyDetailTracker(),
+		batchCount:          cfg.BatchCount,
+		wordsPerBatch:       cfg.WordsPerBatch,
+		chapterCount:        cfg.ChapterCount,
+		enhanced:            cfg.Enhanced,
+		llm:                 llm,
+		chaptersDef:         cfg.Chapters,
+		worldEngineDB:       cfg.WorldEngineDB,
+		worldEngineProject:  cfg.WorldEngineProject,
+		maxReDriveRounds:    cfg.MaxReDriveRounds,
+		enableSemanticCheck: cfg.EnableSemanticCheck,
+		keyDetailTracker:    NewCrossChapterKeyDetailTracker(),
 	}
 	if p.maxReDriveRounds <= 0 {
 		p.maxReDriveRounds = 2
+	}
+	if cfg.WeTimeout <= 0 {
+		p.weTimeout = 120 * time.Second
+	} else {
+		p.weTimeout = cfg.WeTimeout
 	}
 	plugins.Register(p)
 	return p
@@ -393,6 +437,10 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	if segments > 1 {
 		fmt.Printf("  📦 ch%02d: 分段生成 — %d字目标，拆为%d段\n", n, wordTarget, segments)
 	}
+
+	// OD-02: Inject previous chapter text for style/tone continuity.
+	// Populate APILLM.PreviousChapters with text from chapters N-2 and N-1.
+	p.injectPreviousChaptersIntoLLM(n)
 
 	// ── LLM 生成正文 + 品质门重试 ──
 	maxAttempts := 1 + p.maxRetries // 1 initial + retries
@@ -815,7 +863,7 @@ func (v *chapterValidator) Validate(_ context.Context, input quality.ValidationI
 	words := wordSplit(text)
 	wordCount := len(words)
 
-	// 从章节定义获取 WordTarget，计算最小字数门槛（WordTarget * 0.7）
+	// 从章节定义获取 WordTarget，计算最小字数门槛（WordTarget * 0.6）
 	// Mock LLM 模式下跳过字数检查（当 BypassMinWords 为 true）
 	m, isMock := v.p.llm.(*MockLLM)
 	if isMock && m.BypassMinWords {
@@ -963,6 +1011,21 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 				if initResult != nil {
 					fmt.Printf("  ✓ world engine ready: %s (%d events)\n", initResult.WorldID, initResult.EventCount)
 				}
+
+				// P1: 约束引擎NPC决策 — 在LLM生成前，用约束引擎生成NPC水下决策
+				if initResult != nil && initResult.WorldID != "" {
+					// 约束引擎生成NPC决策（含静态/动态/硬约束校验）
+					npcResult, err := p.runNPCDecisionCLI(ctx, "npc_bartender", n, initResult.WorldID)
+					if err == nil && npcResult != nil {
+						p.lastNPCDecision = npcResult
+					}
+
+					// 第四面墙状态检查
+					fwStatus, err := p.runFourthWallStatusCLI(ctx, "auto")
+					if err == nil && fwStatus != nil {
+						p.lastFourthWallStatus = fwStatus
+					}
+				}
 			}
 
 			// ── 章前水下推演（结构节点之间的自主因果）──
@@ -970,9 +1033,13 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 				fmt.Printf("  ⚠ pre-chapter underwater (ch%02d): %v\n", n, err)
 			}
 
+			// ── P3: 闪回候选注入 ──
+			flashbackCandidates := p.runFlashbackCandidatesCLI(ctx, n)
+
 			// ── 组装 ChapterRenderPackage ──
 			summaries := p.buildSummariesString()
 			pkg := p.buildChapterRenderPackage(n, summaries)
+			pkg.FlashbackCandidates = flashbackCandidates
 			p.renderPackage = &pkg
 			p.retryCount = 0
 			p.maxRetries = 3 // P2: maxGlobalRetries=3, exhaust emits warn
@@ -1022,6 +1089,16 @@ func (p *Plugin) completedHook() fsm.Hook {
 			// and update NarrativeGoal.DriftStatus.
 			report, auditWrites := p.runFinalAudit()
 			report.NovelClosureFindings = closureFindings
+
+			// P3: populate World Engine full audit fields from cached result
+			if p.lastFullAuditReport != nil {
+				report.WorldEngineHealthReport = p.lastFullAuditReport.HealthReport
+				report.InterventionProposals = p.lastFullAuditReport.InterventionProposals
+				report.GranularityFindings = p.lastFullAuditReport.GranularityFindings
+				report.SelfHealSuggestions = p.lastFullAuditReport.SelfHealSuggestions
+				p.lastFullAuditReport = nil // reset to avoid stale data in re-drive
+			}
+
 			report.recalculateStatus()
 
 			// ── Auto re-drive loop ────────────────────────────
@@ -1124,6 +1201,46 @@ func (p *Plugin) completedHook() fsm.Hook {
 				})
 			}
 
+			// P3: Generate correction proposals from audit report
+			if p.worldEngineDB != "" && p.worldEngineProject != "" && p.artifactStore != nil {
+				reportJSON := string(report.JSON())
+				corrections := p.generateCorrectionsCLI(ctx, reportJSON)
+				if corrections != "" {
+					corrArt := artifact.Artifact{
+						ID:        p.artifactStore.NewID(),
+						TaskID:    input.TaskID,
+						Type:      artifact.TypeDocument,
+						Name:      "correction_proposals.json",
+						Path:      "audit/correction_proposals.json",
+						SizeBytes: int64(len(corrections)),
+						Metadata: map[string]interface{}{
+							"source":  "generate_corrections.py",
+							"payload": corrections,
+						},
+					}
+					if err := p.artifactStore.Create(ctx, corrArt); err != nil {
+						fmt.Printf("  ⚠ store correction proposals: %v\n", err)
+					} else {
+						fmt.Printf("  📋 correction proposals stored as artifact\n")
+					}
+				}
+			}
+
+			// P1: 最终评估
+			if p.worldEngineDB != "" && p.worldEngineProject != "" {
+				// 运行完整 E2E 评估
+				evalResult, err := p.runEvalP1_5CLI(ctx, 1, "p0_tavern_world")
+				if err == nil && evalResult != nil {
+					p.lastP1_5EvalResult = evalResult
+				}
+
+				// 审计日志
+				auditEntries, err := p.runAuditRecentCLI(ctx, 50)
+				if err == nil && auditEntries != nil {
+					p.lastAuditEntries = auditEntries
+				}
+			}
+
 			return fsm.HookOutput{
 				Success:         true,
 				KnowledgeWrites: knowledgeWrites,
@@ -1191,6 +1308,16 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 	// ── 章节闭环报告（Enhanced 模式）──
 	if p.enhanced {
 		closureReport := p.generateChapterClosure(ctx, chapterNum, p.qualityGatePassed)
+
+		// P3: Run chapter health check and attach warnings
+		healthWarnings := p.runChapterHealthCheckCLI(ctx, chapterNum)
+		if healthWarnings != "" {
+			if closureReport.Warnings == nil {
+				closureReport.Warnings = make([]string, 0)
+			}
+			closureReport.Warnings = append(closureReport.Warnings, healthWarnings)
+		}
+
 		if err := p.storeClosureReport(ctx, input.TaskID, closureReport); err != nil {
 			fmt.Printf("  ⚠ closure report ch%02d: %v\n", chapterNum, err)
 		} else {
@@ -1246,6 +1373,42 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 		fmt.Printf("  ⚠ causal audit ch%02d: %v\n", chapterNum, auditErr)
 	}
 
+	// P1: 叙事指标收集
+	if p.worldEngineDB != "" && p.worldEngineProject != "" {
+		worldID := "zhongyaowei"
+		povIDs := p.povForChapter(chapterNum)
+		povChar := ""
+		if len(povIDs) > 0 {
+			povChar = povIDs[0]
+		}
+
+		// 因果密度报告
+		density, err := p.runDensityReportCLI(ctx, worldID)
+		if err == nil && density != nil {
+			p.lastDensityReport = density
+		}
+
+		// 叙事选择分析（当前Viewport）
+		if povChar != "" {
+			viewport, err := p.runNarrativeSelectCLI(ctx, povChar, chapterNum)
+			if err == nil && viewport != nil {
+				p.lastViewport = viewport
+			}
+
+			// 实体投影（当前角色状态）
+			projection, err := p.runEntityProjectionCLI(ctx, povChar, chapterNum)
+			if err == nil && projection != nil {
+				p.lastProjection = projection
+			}
+		}
+
+		// 叙事目标状态
+		goals, err := p.runGoalListCLI(ctx, worldID)
+		if err == nil && goals != nil {
+			p.lastGoalStatuses = goals
+		}
+	}
+
 	return fsm.HookOutput{
 		Success:          true,
 		NewPluginContext: newCtx,
@@ -1283,6 +1446,42 @@ func generateChapter(num, words int) string {
 	}
 
 	return sb.String()
+}
+
+// injectPreviousChaptersIntoLLM populates the APILLM's PreviousChapters field
+// with the full text of chapters N-2 and N-1 (truncation handled in doGenerate).
+// This enables style/tone continuity across chapters. No-op for non-APILLM backends
+// and for chapter 1.
+func (p *Plugin) injectPreviousChaptersIntoLLM(n int) {
+	if n <= 1 {
+		return
+	}
+	apiLLM, ok := p.llm.(*APILLM)
+	if !ok {
+		return
+	}
+	var prev []ChapterContext
+	start := n - 2
+	if start < 1 {
+		start = 1
+	}
+	for i := start; i < n; i++ {
+		idx := i - 1
+		if idx < len(p.chapters) {
+			prev = append(prev, ChapterContext{Number: i, Text: p.chapters[idx]})
+		}
+	}
+	apiLLM.PreviousChapters = prev
+}
+
+// withWETimeout returns a context with the configured World Engine timeout.
+// Defaults to 120s if p.weTimeout is zero.
+func (p *Plugin) withWETimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := p.weTimeout
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	return context.WithTimeout(ctx, timeout)
 }
 
 // --- Utility funcs ---

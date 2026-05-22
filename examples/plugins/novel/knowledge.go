@@ -10,6 +10,7 @@ import (
 // Entity types tracked in the knowledge layer across chapters.
 const (
 	EntityCharacter     = "character"
+	EntityCharacterPair = "character_pair"
 	EntityPlotThread    = "plot_thread"
 	EntityForeshadowing = "foreshadowing"
 	EntityNarrativeGoal = "narrative_goal"
@@ -33,6 +34,15 @@ func NovelSchema() knowledge.Schema {
 					{Name: "last_active_chapter", Type: "int", Required: false},
 					{Name: "known_facts", Type: "[]string", Required: false},
 					{Name: "secrets", Type: "[]string", Required: false},
+				},
+				References: []knowledge.Reference{},
+			},
+			{
+				Name: EntityCharacterPair,
+				Fields: []knowledge.Field{
+					{Name: "character_a", Type: "string", Required: true},
+					{Name: "character_b", Type: "string", Required: true},
+					{Name: "meta_beliefs", Type: "[]object", Required: true},
 				},
 				References: []knowledge.Reference{},
 			},
@@ -168,6 +178,15 @@ func NewCharacter(c Character) knowledge.Write {
 	}
 }
 
+func NewCharacterPair(cp CharacterPair) knowledge.Write {
+	payload, _ := json.Marshal(cp)
+	return knowledge.Write{
+		EntityType: EntityCharacterPair,
+		EntityID:   cp.CharacterA + "-" + cp.CharacterB,
+		Payload:    payload,
+	}
+}
+
 func NewPlotThread(p PlotThread) knowledge.Write {
 	payload, _ := json.Marshal(p)
 	return knowledge.Write{
@@ -217,6 +236,12 @@ func ParseCharacter(data []byte) (Character, error) {
 	var c Character
 	err := json.Unmarshal(data, &c)
 	return c, err
+}
+
+func ParseCharacterPair(data []byte) (CharacterPair, error) {
+	var cp CharacterPair
+	err := json.Unmarshal(data, &cp)
+	return cp, err
 }
 
 func ParsePlotThread(data []byte) (PlotThread, error) {
