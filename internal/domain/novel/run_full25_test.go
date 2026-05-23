@@ -15,7 +15,15 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/quality"
 )
 
+func skipUnlessRealLLM(t *testing.T) {
+	t.Helper()
+	if os.Getenv("ODYSSEY_REAL_LLM") != "1" {
+		t.Skip("set ODYSSEY_REAL_LLM=1 to run real LLM tests")
+	}
+}
+
 func TestRunFull25RealLLM(t *testing.T) {
+	skipUnlessRealLLM(t)
 	if testing.Short() {
 		t.Skip("skipping full 25-chapter real LLM run in short mode")
 	}
@@ -150,6 +158,7 @@ func TestRunFull25RealLLM(t *testing.T) {
 // ── Ch01 FSM Pipeline with Real LLM & WE ──
 
 func TestRunFull25_Ch01_FSM_Pipeline(t *testing.T) {
+	skipUnlessRealLLM(t)
 	if testing.Short() {
 		t.Skip("skipping ch01 real LLM FSM pipeline test in short mode")
 	}

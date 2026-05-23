@@ -247,8 +247,8 @@ func (v *characterConsistencyValidator) Validate(_ context.Context, _ quality.Va
 	}
 
 	details := map[string]interface{}{
-		"chapter":     n,
-		"pov":         povNames,
+		"chapter": n,
+		"pov":     povNames,
 	}
 	if len(issues) > 0 {
 		details["issues"] = issues
@@ -278,13 +278,13 @@ func (v *characterConsistencyValidator) Validate(_ context.Context, _ quality.Va
 func beliefContradiction(text, belief, charName string) string {
 	cMap := map[string]map[string]string{
 		"江辞": {
-			"我会拖慢她":               "追她",
-			"她好了就不需要我了":           "表白",
-			"我是一个病人，不配拥有":         "主动争取",
+			"我会拖慢她":       "追她",
+			"她好了就不需要我了":   "表白",
+			"我是一个病人，不配拥有": "主动争取",
 		},
 		"宋晚": {
-			"人走了就不要追":  "追上去",
-			"我不需要别人":    "主动靠近",
+			"人走了就不要追": "追上去",
+			"我不需要别人":  "主动靠近",
 		},
 		"苏念北": {
 			"江辞的决定是错的但我尊重他": "拆穿江辞",
@@ -303,15 +303,15 @@ func beliefContradiction(text, belief, charName string) string {
 // checkCharacterVoice checks if the POV character's voice matches their role.
 func checkCharacterVoice(text string, c Character) string {
 	rolePatterns := map[string][]string{
-		"女主角":  {},
-		"男主角":  {},
-		"江辞发小，真相传递者": {},
+		"女主角":          {},
+		"男主角":          {},
+		"江辞发小，真相传递者":   {},
 		"江辞的母亲，沉默的照料者": {},
-		"宋晚母亲":  {},
-		"宋晚父亲，中药医师": {},
-		"宋晚大学男友，篮球队": {},
-		"宋晚前夫，条件合适的人": {},
-		"江辞大学室友": {},
+		"宋晚母亲":         {},
+		"宋晚父亲，中药医师":    {},
+		"宋晚大学男友，篮球队":   {},
+		"宋晚前夫，条件合适的人":  {},
+		"江辞大学室友":       {},
 		"急诊室护士，江辞初中同学": {},
 	}
 	_ = rolePatterns // reserved for future voice pattern matching
@@ -1179,6 +1179,16 @@ func isSurfaceSafeDescriptor(context string) bool {
 	return false
 }
 
+func byteToRuneIndex(text string, byteIndex int) int {
+	if byteIndex <= 0 {
+		return 0
+	}
+	if byteIndex >= len(text) {
+		return len([]rune(text))
+	}
+	return len([]rune(text[:byteIndex]))
+}
+
 // checkForbiddenKnowledge cross-references text against NeverRevealFacts and
 // character knowledge boundaries.
 //
@@ -1224,7 +1234,7 @@ func checkForbiddenKnowledge(ctx context.Context, p *Plugin, text string, contra
 			}
 			// Context window: extract ±60 runes around the match
 			runes := []rune(text)
-			ctxStart := idx
+			ctxStart := byteToRuneIndex(text, idx)
 			if ctxStart > 60 {
 				ctxStart -= 60
 			} else {
@@ -1426,7 +1436,7 @@ func checkForbiddenKnowledge(ctx context.Context, p *Plugin, text string, contra
 			}
 		}
 		return contexts
-	}*/	// ── Fallback: seedCharacterMap (when WE unavailable) ──
+	}*/ // ── Fallback: seedCharacterMap (when WE unavailable) ──
 	charMap := seedCharacterMap()
 	for _, povName := range povNames {
 		char, ok := charMap[povName]
@@ -1448,7 +1458,7 @@ func checkForbiddenKnowledge(ctx context.Context, p *Plugin, text string, contra
 				}
 				// Context window: check if other secrets from same character cluster nearby
 				runes := []rune(text)
-				ctxStart := idx
+				ctxStart := byteToRuneIndex(text, idx)
 				if ctxStart > 60 {
 					ctxStart -= 60
 				} else {
@@ -1499,7 +1509,7 @@ func countForbiddenFactCluster(text, matchedStmt string, allFacts []adapter.Forb
 		return 0
 	}
 	runes := []rune(text)
-	ctxStart := idx
+	ctxStart := byteToRuneIndex(text, idx)
 	if ctxStart > 60 {
 		ctxStart -= 60
 	} else {
@@ -1882,7 +1892,7 @@ func hasTraitCatalyst(text, actionVerb string) bool {
 		return false
 	}
 	runes := []rune(text)
-	idx := len([]rune(text[:byteIdx])) // convert byte index to rune index
+	idx := len([]rune(text[:byteIdx]))
 	ctxStart := idx
 	if ctxStart > 50 {
 		ctxStart -= 50
@@ -1910,17 +1920,16 @@ func hasTraitCatalyst(text, actionVerb string) bool {
 	return false
 }
 
-
 func findPersonalityContradiction(text, belief, charName string) string {
 	cMap := map[string]map[string]string{
 		"江辞": {
-			"我会拖慢她":     "追她",
-			"她好了就不需要我了": "表白",
+			"我会拖慢她":       "追她",
+			"她好了就不需要我了":   "表白",
 			"我是一个病人，不配拥有": "主动争取",
 		},
 		"宋晚": {
 			"人走了就不要追": "追上去",
-			"我不需要别人":   "主动靠近",
+			"我不需要别人":  "主动靠近",
 		},
 		"苏念北": {
 			"江辞的决定是错的但我尊重他": "拆穿江辞",
@@ -2442,8 +2451,8 @@ func (v *beatTypeValidator) Validate(_ context.Context, _ quality.ValidationInpu
 	}
 
 	details := map[string]interface{}{
-		"chapter":    n,
-		"beat_type":  ch.BeatType,
+		"chapter":       n,
+		"beat_type":     ch.BeatType,
 		"mono_no_aware": ch.MonoNoAware,
 	}
 	if len(issues) > 0 {
@@ -2642,12 +2651,12 @@ func (v *relationshipValidator) Validate(_ context.Context, _ quality.Validation
 // misperceptionPayoffChapter maps each major misperception to its designated
 // payoff chapter — the chapter where the truth is revealed to the relevant character.
 var misperceptionPayoffChapter = map[string]int{
-	"江辞在躲她":          24, // 苏念北的信 reveals everything
-	"宋晚不需要他了":        24, // 苏念北 tells her the truth
-	"宋晚不知道他知道的一切":    24, // Su Nianbei's letter
-	"药盒是苏念北送的":      24, // She recognizes the packaging
-	"她回头只是随便看一眼":    24, // Learned from Su Nianbei
-	"他去车站只是路过":      24, // Learned from Su Nianbei
+	"江辞在躲她":       24, // 苏念北的信 reveals everything
+	"宋晚不需要他了":     24, // 苏念北 tells her the truth
+	"宋晚不知道他知道的一切": 24, // Su Nianbei's letter
+	"药盒是苏念北送的":    24, // She recognizes the packaging
+	"她回头只是随便看一眼":  24, // Learned from Su Nianbei
+	"他去车站只是路过":    24, // Learned from Su Nianbei
 }
 
 // checkPerceptionBoundary verifies that characters don't act on information
@@ -3220,7 +3229,7 @@ func (v *staleDetailValidator) Validate(_ context.Context, _ quality.ValidationI
 	if n <= defaultStaleDetailMaxGap {
 		return quality.ValidationOutput{
 			Passed: true, Score: 100, Weight: 0.3,
-			Message: fmt.Sprintf("ch%02d: too early for stale detection (need > %d chapters)", n, defaultStaleDetailMaxGap),
+			Message:  fmt.Sprintf("ch%02d: too early for stale detection (need > %d chapters)", n, defaultStaleDetailMaxGap),
 			Severity: quality.Info,
 		}, nil
 	}
@@ -3229,7 +3238,7 @@ func (v *staleDetailValidator) Validate(_ context.Context, _ quality.ValidationI
 	if len(staleDetails) == 0 {
 		return quality.ValidationOutput{
 			Passed: true, Score: 100, Weight: 0.3,
-			Message: fmt.Sprintf("stale detail: ch%02d — no stale details", n),
+			Message:  fmt.Sprintf("stale detail: ch%02d — no stale details", n),
 			Severity: quality.Info,
 		}, nil
 	}
@@ -3530,8 +3539,8 @@ func (v *monoNoAwareValidator) Validate(_ context.Context, _ quality.ValidationI
 	}
 
 	details := map[string]interface{}{
-		"chapter":         n,
-		"mono_no_aware":   ch.MonoNoAware,
+		"chapter":          n,
+		"mono_no_aware":    ch.MonoNoAware,
 		"keyword_coverage": coverage,
 	}
 	if len(issues) > 0 {
