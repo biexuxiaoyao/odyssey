@@ -29,6 +29,7 @@ type RevisionRound struct {
 }
 
 type RevisionTask struct {
+	TaskID          string `json:"task_id"`
 	Priority        string `json:"priority"`
 	Category        string `json:"category"`
 	Chapter         int    `json:"chapter,omitempty"`
@@ -38,6 +39,7 @@ type RevisionTask struct {
 	Acceptance      string `json:"acceptance"`
 	Evidence        string `json:"evidence"`
 	EstimatedEffort string `json:"estimated_effort"`
+	SuggestedPrompt string `json:"suggested_prompt"`
 }
 
 type RevisionCategoryRank struct {
@@ -49,6 +51,7 @@ type RevisionCategoryRank struct {
 func BuildRevisionPlan(report NovelQualityReport) *RevisionPlan {
 	tasks := buildRevisionTasks(report)
 	sortRevisionTasks(tasks)
+	completeRevisionTasks(tasks)
 	plan := &RevisionPlan{
 		Version:                revisionPlanVersion,
 		Deterministic:          true,
@@ -138,6 +141,31 @@ func sortRevisionTasks(tasks []RevisionTask) {
 		}
 		return revisionPriorityRank(tasks[i].Priority) < revisionPriorityRank(tasks[j].Priority)
 	})
+}
+
+func completeRevisionTasks(tasks []RevisionTask) {
+	for i := range tasks {
+		if tasks[i].TaskID == "" {
+			tasks[i].TaskID = revisionTaskID(tasks[i], i+1)
+		}
+		if tasks[i].SuggestedPrompt == "" {
+			tasks[i].SuggestedPrompt = buildRevisionTaskPrompt(tasks[i])
+		}
+	}
+}
+
+func revisionTaskID(task RevisionTask, index int) string {
+	if task.Chapter > 0 {
+		return fmt.Sprintf("rev-%02d-ch%02d-%s", index, task.Chapter, task.Category)
+	}
+	return fmt.Sprintf("rev-%02d-global-%s", index, task.Category)
+}
+
+func buildRevisionTaskPrompt(task RevisionTask) string {
+	if task.Chapter > 0 {
+		return fmt.Sprintf("修订第%02d章《%s》：%s\n验收标准：%s\n证据：%s", task.Chapter, task.Title, task.Action, task.Acceptance, task.Evidence)
+	}
+	return fmt.Sprintf("执行跨章修订【%s】：%s\n验收标准：%s\n证据：%s", task.Category, task.Action, task.Acceptance, task.Evidence)
 }
 
 func revisionPriorityRank(priority string) int {

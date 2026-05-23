@@ -131,5 +131,14 @@ type RevisionTask = noveldomain.RevisionTask
 // RevisionCategoryRank 委托给 internal/domain/novel
 type RevisionCategoryRank = noveldomain.RevisionCategoryRank
 
+// ChapterRepairBrief 委托给 internal/domain/novel
+type ChapterRepairBrief = noveldomain.ChapterRepairBrief
+
+// ChapterRiskSnapshot 委托给 internal/domain/novel
+type ChapterRiskSnapshot = noveldomain.ChapterRiskSnapshot
+
+// RevisionBaselineDiff 委托给 internal/domain/novel
+type RevisionBaselineDiff = noveldomain.RevisionBaselineDiff
+
 // ChapterValidator 委托给 internal/domain/novel
 type ChapterValidator = noveldomain.ChapterValidator

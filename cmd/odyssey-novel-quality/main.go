@@ -23,7 +23,7 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("odyssey-novel-quality", flag.ContinueOnError)
 	chaptersDir := flags.String("chapters", ".odyssey-data/zhongyaowei/chapters", "directory containing ch01.txt ... ch25.txt")
 	output := flags.String("out", "", "output path for novel_quality_report.json; stdout when empty")
-	format := flags.String("format", "json", "output format: json or summary")
+	format := flags.String("format", "json", "output format: json, summary, revision, or brief")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -45,6 +45,10 @@ func run(ctx context.Context, args []string) error {
 		data = report.JSON()
 	case "summary":
 		data = []byte(formatSummary(report))
+	case "revision":
+		data = []byte(formatRevision(report))
+	case "brief":
+		data = []byte(formatBriefs(report))
 	default:
 		return fmt.Errorf("unknown format %q", *format)
 	}
@@ -59,6 +63,54 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	return os.WriteFile(*output, data, 0644)
+}
+
+func formatRevision(report novel.NovelQualityReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Revision Repair Queue\n")
+	fmt.Fprintf(&b, "Overall baseline: %.1f/100\n", report.OverallScore)
+	if report.BaselineDiff != nil {
+		fmt.Fprintf(&b, "Baseline target: overall %.1f, words %.1f%%, closure %.1f%%, final audit issues %d\n", report.BaselineDiff.TargetAfter.OverallScore, report.BaselineDiff.TargetAfter.TargetWordRatio*100, report.BaselineDiff.TargetAfter.ClosureScoreAvg*100, report.BaselineDiff.TargetAfter.FinalAuditIssues)
+		fmt.Fprintf(&b, "Baseline delta: overall %+0.1f, words %+0.1f%%, closure %+0.1f%%, final audit issues %+d\n", report.BaselineDiff.Deltas.OverallScore, report.BaselineDiff.Deltas.TargetWordRatio*100, report.BaselineDiff.Deltas.ClosureScoreAvg*100, report.BaselineDiff.Deltas.FinalAuditIssues)
+	}
+	fmt.Fprintf(&b, "\nTop repair queue:\n")
+	if len(report.RevisionRepairQueue) == 0 {
+		fmt.Fprintf(&b, "  - none\n")
+	} else {
+		for _, task := range firstNRevisionTasks(report.RevisionRepairQueue, 20) {
+			if task.Chapter > 0 {
+				fmt.Fprintf(&b, "  - [%s/%s/%s] ch%02d %s: %s\n", task.TaskID, task.Priority, task.Category, task.Chapter, task.Title, task.Action)
+			} else {
+				fmt.Fprintf(&b, "  - [%s/%s/%s] %s\n", task.TaskID, task.Priority, task.Category, task.Action)
+			}
+			fmt.Fprintf(&b, "    acceptance: %s\n", task.Acceptance)
+			fmt.Fprintf(&b, "    prompt: %s\n", strings.ReplaceAll(task.SuggestedPrompt, "\n", " | "))
+		}
+	}
+	return b.String()
+}
+
+func formatBriefs(report novel.NovelQualityReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Chapter Repair Briefs\n")
+	if len(report.ChapterRepairBriefs) == 0 {
+		fmt.Fprintf(&b, "  - none\n")
+		return b.String()
+	}
+	for _, brief := range report.ChapterRepairBriefs {
+		fmt.Fprintf(&b, "\nch%02d %s — %.1f/100\n", brief.Chapter, brief.Title, brief.CurrentScore)
+		fmt.Fprintf(&b, "Risk: words %.1f%%, closure %.1f%%, validators %.1f%%, key details %.1f%%\n", brief.RiskSnapshot.TargetWordRatio*100, brief.RiskSnapshot.ClosureScore*100, brief.RiskSnapshot.ValidatorPassRate*100, brief.RiskSnapshot.KeyDetailCoverage*100)
+		fmt.Fprintf(&b, "Top problems:\n")
+		for _, problem := range firstNStrings(brief.TopProblems, 5) {
+			fmt.Fprintf(&b, "  - %s\n", problem)
+		}
+		fmt.Fprintf(&b, "Acceptance:\n")
+		for _, criterion := range firstNStrings(brief.AcceptanceCriteria, 6) {
+			fmt.Fprintf(&b, "  - %s\n", criterion)
+		}
+		fmt.Fprintf(&b, "Prompt:\n%s\n", brief.RewritePromptText)
+	}
+	return b.String()
 }
 
 func formatSummary(report novel.NovelQualityReport) string {
@@ -265,10 +317,22 @@ func formatSummary(report novel.NovelQualityReport) string {
 		} else {
 			for _, task := range firstNRevisionTasks(report.RevisionPlan.TopRisks, 8) {
 				if task.Chapter > 0 {
-					fmt.Fprintf(&b, "  - [%s/%s] ch%02d %s: %s\n", task.Priority, task.Category, task.Chapter, task.Title, task.Action)
+					fmt.Fprintf(&b, "  - [%s/%s/%s] ch%02d %s: %s\n", task.TaskID, task.Priority, task.Category, task.Chapter, task.Title, task.Action)
 				} else {
-					fmt.Fprintf(&b, "  - [%s/%s] %s\n", task.Priority, task.Category, task.Action)
+					fmt.Fprintf(&b, "  - [%s/%s/%s] %s\n", task.TaskID, task.Priority, task.Category, task.Action)
 				}
+			}
+		}
+	}
+	fmt.Fprintf(&b, "\nTop repair queue:\n")
+	if len(report.RevisionRepairQueue) == 0 {
+		fmt.Fprintf(&b, "  - none\n")
+	} else {
+		for _, task := range firstNRevisionTasks(report.RevisionRepairQueue, 8) {
+			if task.Chapter > 0 {
+				fmt.Fprintf(&b, "  - [%s/%s/%s] ch%02d %s: %s\n", task.TaskID, task.Priority, task.Category, task.Chapter, task.Title, task.Action)
+			} else {
+				fmt.Fprintf(&b, "  - [%s/%s/%s] %s\n", task.TaskID, task.Priority, task.Category, task.Action)
 			}
 		}
 	}

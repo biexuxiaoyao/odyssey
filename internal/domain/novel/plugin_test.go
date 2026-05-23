@@ -2622,9 +2622,50 @@ func TestRevisionPlanBuildsDeterministicTasks(t *testing.T) {
 	if len(plan.Tasks) == 0 || len(plan.TopRisks) == 0 || len(plan.CategoryPriorities) == 0 || len(plan.Rounds) == 0 {
 		t.Fatalf("expected revision plan tasks, priorities and rounds: %+v", plan)
 	}
+	for _, task := range plan.Tasks {
+		if task.TaskID == "" || task.Acceptance == "" || task.SuggestedPrompt == "" {
+			t.Fatalf("expected task id, acceptance and prompt: %+v", task)
+		}
+	}
 	again := BuildRevisionPlan(report)
 	if string(mustJSON(plan, t)) != string(mustJSON(again, t)) {
 		t.Fatal("expected deterministic revision plan JSON")
+	}
+}
+
+func TestRevisionBriefBuildsRepairQueueAndChapterBriefs(t *testing.T) {
+	report := NovelQualityReport{
+		OverallScore:          70.2,
+		TargetWordRatio:       0.258,
+		ClosureScoreAvg:       0.537,
+		ValidatorPassRate:     0.619,
+		FinalAuditIssueCounts: FinalAuditIssueCounts{UnresolvedForeshadowing: 2, UnresolvedThreads: 1},
+		Chapters: []ChapterQualityReport{
+			{Chapter: 3, Title: "砂锅", Score: 40, TargetWordRatio: 0.2, ClosureScore: 0.3, ValidatorPassRate: 0.4, KeyDetailCoverage: 0.5},
+			{Chapter: 5, Title: "初三的倒计时", Score: 42, TargetWordRatio: 0.25, ClosureScore: 0.35, ValidatorPassRate: 0.45, KeyDetailCoverage: 0.6},
+			{Chapter: 4, Title: "两个人的冬天", Score: 45, TargetWordRatio: 0.3, ClosureScore: 0.4, ValidatorPassRate: 0.5, KeyDetailCoverage: 0.7},
+			{Chapter: 6, Title: "城东", Score: 48, TargetWordRatio: 0.35, ClosureScore: 0.45, ValidatorPassRate: 0.55, KeyDetailCoverage: 0.75},
+			{Chapter: 1, Title: "两个保温杯", Score: 50, TargetWordRatio: 0.4, ClosureScore: 0.5, ValidatorPassRate: 0.6, KeyDetailCoverage: 0.8},
+		},
+		StructuralReview: &StructuralReview{WeakestChapters: []ChapterStructureReport{{Chapter: 3, StructuralRisk: "high", Function: "setup", StructureScore: 35}}},
+		PacingReview:     &PacingReview{WeakestChapters: []ChapterPacingReport{{Chapter: 3, PacingRisk: "high", MomentumScore: 25}}},
+	}
+	report.RevisionPlan = BuildRevisionPlan(report)
+	report.RevisionRepairQueue = BuildRevisionRepairQueue(report)
+	report.BaselineDiff = BuildRevisionBaselineDiff(report)
+	p := NewPluginWithConfig(Config{Chapters: AllChapters})
+	briefs := p.BuildChapterRepairBriefs(report, 5)
+	if len(report.RevisionRepairQueue) == 0 || report.BaselineDiff == nil {
+		t.Fatalf("expected queue and baseline diff")
+	}
+	if len(briefs) != 5 {
+		t.Fatalf("expected five chapter briefs, got %d", len(briefs))
+	}
+	if briefs[0].Chapter != 3 || !strings.Contains(briefs[0].RewritePromptText, "第03章") {
+		t.Fatalf("expected ch03 first brief with prompt, got %+v", briefs[0])
+	}
+	if len(briefs[0].RequiredRepairs) == 0 || len(briefs[0].AcceptanceCriteria) == 0 || len(briefs[0].MustPreserveFacts) == 0 {
+		t.Fatalf("expected repair tasks, acceptance and preserve facts: %+v", briefs[0])
 	}
 }
 

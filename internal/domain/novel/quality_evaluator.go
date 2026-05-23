@@ -47,6 +47,9 @@ type NovelQualityReport struct {
 	PacingReview           *PacingReview              `json:"pacing_review,omitempty"`
 	ReleaseReadiness       *ReleaseReadinessReview    `json:"release_readiness,omitempty"`
 	RevisionPlan           *RevisionPlan              `json:"revision_plan,omitempty"`
+	RevisionRepairQueue    []RevisionTask             `json:"revision_repair_queue,omitempty"`
+	ChapterRepairBriefs    []ChapterRepairBrief       `json:"chapter_repair_briefs,omitempty"`
+	BaselineDiff           *RevisionBaselineDiff      `json:"revision_baseline_diff,omitempty"`
 	Chapters               []ChapterQualityReport     `json:"chapters"`
 	Recommendations        []QualityRecommendation    `json:"recommendations"`
 	Summary                string                     `json:"summary"`
@@ -339,6 +342,9 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.ReleaseReadiness = BuildReleaseReadinessReview(qualityReport)
 	qualityReport.Recommendations = buildQualityRecommendations(qualityReport)
 	qualityReport.RevisionPlan = BuildRevisionPlan(qualityReport)
+	qualityReport.RevisionRepairQueue = BuildRevisionRepairQueue(qualityReport)
+	qualityReport.ChapterRepairBriefs = p.BuildChapterRepairBriefs(qualityReport, 5)
+	qualityReport.BaselineDiff = BuildRevisionBaselineDiff(qualityReport)
 	qualityReport.Recommendations = append(qualityReport.Recommendations, buildRevisionPlanRecommendations(qualityReport.RevisionPlan)...)
 	qualityReport.Charts = buildQualityCharts(qualityReport)
 	qualityReport.MetricLayers = buildQualityMetricLayers(qualityReport)
