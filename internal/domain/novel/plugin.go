@@ -1,0 +1,1601 @@
+package noveldomain
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/rand"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/odyssey-ai/odyssey/internal/artifact"
+	"github.com/odyssey-ai/odyssey/internal/domain/novel/adapter"
+	"github.com/odyssey-ai/odyssey/internal/fsm"
+	"github.com/odyssey-ai/odyssey/internal/knowledge"
+	"github.com/odyssey-ai/odyssey/internal/plugins"
+	"github.com/odyssey-ai/odyssey/internal/quality"
+)
+
+const PluginID = "example.novel-writer"
+
+const (
+	DefaultBatchCount       = 100
+	DefaultWordsPerBatch    = 10000
+	DefaultTotalWords       = DefaultBatchCount * DefaultWordsPerBatch
+	DefaultMaxReDriveRounds = 2
+)
+
+// Legacy aliases for backward compatibility.
+const (
+	BatchCount    = DefaultBatchCount
+	WordsPerBatch = DefaultWordsPerBatch
+	TotalWords    = DefaultTotalWords
+)
+
+// NovelRuntime is the interface the plugin needs from the IntegratedRuntime.
+type NovelRuntime interface {
+	RegisterEnterHook(state string, hook fsm.Hook) error
+	RegisterExitHook(state string, hook fsm.Hook) error
+	RegisterTransitionHook(fromState, toState string, hook fsm.Hook) error
+	RegisterValidator(v quality.Validator) error
+	GetArtifactStore() artifact.Store
+	CreateKnowledgeSnapshot(ctx context.Context, taskID string, writes []knowledge.Write) (*knowledge.Version, error)
+	GetKnowledgeSnapshot(ctx context.Context, versionID string) (*knowledge.Snapshot, error)
+	GetLatestKnowledgeVersion(ctx context.Context, taskID string) (*knowledge.Version, error)
+	GetKnowledgeManager() *knowledge.Manager
+}
+
+// Config controls the novel plugin behavior.
+type Config struct {
+	BatchCount    int
+	WordsPerBatch int
+	ChapterCount  int // number of chapters; when set, FSM uses ch01..chNN states
+	Enhanced      bool
+	LLM           LLM
+	Chapters      []ChapterDef // chapter definitions for knowledge-aware generation
+
+	// World Engine integration (optional)
+	// When set, cognitive context is injected pre-generation and
+	// underwater events are committed post-generation.
+	WorldEngineDB      string // path to SQLite DB (empty = disabled)
+	WorldEngineProject string // path to world-engine project root (for uv run python ...)
+
+	// Quality gate thresholds (0 = use Odyssey built-in defaults)
+	PreGateMinScore     float64
+	PreGateMinPassRate  float64
+	PostGateMinScore    float64
+	PostGateMinPassRate float64
+
+	// MaxReDriveRounds controls the maximum number of audit→rewrite→re-audit
+	// cycles after the final audit. If still failing after these rounds,
+	// remaining issues are logged and the pipeline completes. Default 2.
+	MaxReDriveRounds int
+
+	// WeTimeout is the timeout for individual World Engine Python CLI calls
+	// (e.g. npc_timeline_cli.py, knowledge_context.py, world_snapshot.py).
+	// Default 120s when not set. Increase if Python scripts take longer
+	// due to large LLM calls.
+	WeTimeout time.Duration
+
+	// EnableSemanticCheck enables Tier 2 LLM-based semantic forbidden fact
+	// detection. When false (default), only Tier 1 keyword matching runs.
+	// When true, the LLM is consulted for semantic-level violations when
+	// Tier 1 finds nothing. Experimental — low priority.
+	EnableSemanticCheck bool
+}
+
+// Plugin is the Odyssey novel writer plugin.
+type Plugin struct {
+	batchCount    int
+	WordsPerBatch int
+	chapterCount  int
+	enhanced      bool
+	llm           LLM
+	chaptersDef   []ChapterDef
+
+	// World Engine integration state
+	worldEngineDB      string
+	worldEngineProject string
+	weTimeout          time.Duration // timeout for World Engine Python CLI calls
+	weProvider         adapter.WorldEngineProvider
+
+	// Legacy state
+	chapters  []string
+	wordCount int
+
+	// Enhanced state: bridge between hooks and Execute
+	prompt        string
+	chapterText   string
+	chapterNum    int
+	knowledgeVer  string
+	artifactStore artifact.Store
+	rt            NovelRuntime
+
+	// Pipeline gap fixes
+	chapterSummaries     []string // summaries of previous chapters (up to last 3)
+	underwaterEventDescs []string // recent underwater event descriptions
+
+	// Chapter render package (assembled in EnterHook, consumed in Execute)
+	renderPackage *ChapterRenderPackage
+
+	// Retry tracking for quality gate failures
+	retryCount int
+	maxRetries int
+
+	// Auto-re-drive rounds limit (from Config.MaxReDriveRounds, default 2)
+	maxReDriveRounds int
+
+	// EnableSemanticCheck enables Tier 2 LLM-based semantic forbidden fact
+	// detection (default false, experimental).
+	enableSemanticCheck bool
+
+	// 品质门是否通过（由 executeEnhanced 设置，processChapterOutput 消费）
+	qualityGatePassed bool
+
+	// 上一次运行的任务 ID（供 ReDriveFlaggedChapters 使用）
+	lastTaskID string
+
+	// A3: 跨章 KeyDetails 追踪
+	keyDetailTracker *CrossChapterKeyDetailTracker
+
+	// A1: 分段生成文本（供 segmentContinuityValidator 使用）
+	segmentTexts []string
+
+	// P3: cached world_full_audit.py result (populated in runWEFinalAudit)
+	lastFullAuditReport *struct {
+		OK            bool   `json:"ok"`
+		WorldID       string `json:"world_id"`
+		Status        string `json:"status"`
+		InputHash     string `json:"input_hash"`
+		EventHeadHash string `json:"event_head_hash"`
+		AuditReport   struct {
+			WorldID               string                 `json:"world_id"`
+			Status                string                 `json:"status"`
+			HealthReport          json.RawMessage        `json:"health_report"`
+			ChapterAudit          json.RawMessage        `json:"chapter_audit"`
+			InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+			Suggestions           []AuditSuggestion      `json:"suggestions"`
+			CriticalCount         int                    `json:"critical_count"`
+			WarningCount          int                    `json:"warning_count"`
+			InfoCount             int                    `json:"info_count"`
+			InputHash             string                 `json:"input_hash"`
+			EventHeadHash         string                 `json:"event_head_hash"`
+		} `json:"audit_report"`
+		// Legacy flat fields (from event_log_audit.py fallback)
+		CognitiveGaps         []CognitiveClosureGap  `json:"cognitive_gaps"`
+		NeverRevealLeaks      []NeverRevealFactLeak  `json:"never_reveal_leaks"`
+		HealthReport          json.RawMessage        `json:"health_report"`
+		InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+		GranularityFindings   []GranularityFinding   `json:"granularity_findings"`
+		SelfHealSuggestions   []AuditSuggestion      `json:"self_heal_suggestions"`
+	}
+
+	// P1 bridge state (populated by P1 CLI calls in hooks)
+	lastNPCDecision      *adapter.NPCDecisionResult
+	lastFourthWallStatus *adapter.FourthWallStatus
+	lastDensityReport    *adapter.DensityReport
+	lastViewport         interface{} // was *ViewportResult (in world_engine_p1.go)
+	lastProjection       *adapter.EntityProjectionResult
+	lastGoalStatuses     []adapter.GoalStatus
+	lastP1_5EvalResult   json.RawMessage
+	lastAuditEntries     interface{} // was []AuditEntry (in world_engine_p1.go)
+}
+
+func NewPlugin() *Plugin {
+	p := &Plugin{
+		batchCount:       DefaultBatchCount,
+		WordsPerBatch:    DefaultWordsPerBatch,
+		llm:              NewMockLLM(),
+		keyDetailTracker: NewCrossChapterKeyDetailTracker(),
+	}
+	plugins.Register(p)
+	return p
+}
+
+func NewPluginWithConfig(cfg Config) *Plugin {
+	if cfg.BatchCount <= 0 {
+		cfg.BatchCount = DefaultBatchCount
+	}
+	if cfg.WordsPerBatch <= 0 {
+		cfg.WordsPerBatch = DefaultWordsPerBatch
+	}
+	llm := cfg.LLM
+	if llm == nil {
+		llm = NewMockLLM()
+	}
+	p := &Plugin{
+		batchCount:          cfg.BatchCount,
+		WordsPerBatch:       cfg.WordsPerBatch,
+		chapterCount:        cfg.ChapterCount,
+		enhanced:            cfg.Enhanced,
+		llm:                 llm,
+		chaptersDef:         cfg.Chapters,
+		worldEngineDB:       cfg.WorldEngineDB,
+		worldEngineProject:  cfg.WorldEngineProject,
+		maxReDriveRounds:    cfg.MaxReDriveRounds,
+		enableSemanticCheck: cfg.EnableSemanticCheck,
+		keyDetailTracker:    NewCrossChapterKeyDetailTracker(),
+	}
+	if p.maxReDriveRounds <= 0 {
+		p.maxReDriveRounds = DefaultMaxReDriveRounds
+	}
+	if cfg.WeTimeout <= 0 {
+		p.weTimeout = 120 * time.Second
+	} else {
+		p.weTimeout = cfg.WeTimeout
+	}
+	// Initialize World Engine adapter if configured
+	if p.worldEngineDB != "" && p.worldEngineProject != "" {
+		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout)
+	} else {
+		p.weProvider = &adapter.NoopWorldEngineProvider{}
+	}
+	plugins.Register(p)
+	return p
+}
+
+func (p *Plugin) Manifest() plugins.Manifest {
+	desc := fmt.Sprintf("Simulates writing a %d-word novel in %d batches", p.WordsPerBatch*p.batchCount, p.batchCount)
+	if p.enhanced {
+		if p.chapterCount > 0 {
+			desc = fmt.Sprintf("Writes a %d-chapter novel「病怏怏的中药味」with knowledge layer, quality gates, and AI generation", p.chapterCount)
+		} else {
+			desc = fmt.Sprintf("Writes a %d-chapter novel with knowledge layer, quality gates, and AI generation", p.batchCount)
+		}
+	}
+	return plugins.Manifest{
+		ID:          PluginID,
+		Name:        "Novel Writer",
+		Version:     "0.3.0",
+		Description: desc,
+	}
+}
+
+func (p *Plugin) Definition() fsm.Definition {
+	count := p.batchCount
+	useChapterNames := p.chapterCount > 0
+	if useChapterNames {
+		count = p.chapterCount
+	}
+
+	states := []string{"outline"}
+	for i := 1; i <= count; i++ {
+		if useChapterNames {
+			states = append(states, fmt.Sprintf("ch%02d", i))
+		} else {
+			states = append(states, fmt.Sprintf("batch_%04d", i))
+		}
+	}
+	states = append(states, "completed")
+
+	firstState := stateName(1, useChapterNames)
+	var transitions []fsm.Transition
+	transitions = append(transitions, fsm.Transition{
+		From: "outline", To: firstState, Trigger: "start_writing",
+	})
+	for i := 1; i < count; i++ {
+		transitions = append(transitions, fsm.Transition{
+			From: stateName(i, useChapterNames), To: stateName(i+1, useChapterNames), Trigger: "continue_writing",
+		})
+	}
+	transitions = append(transitions, fsm.Transition{
+		From: stateName(count, useChapterNames), To: "completed", Trigger: "finish",
+	})
+
+	return fsm.Definition{
+		InitialState: "outline",
+		States:       states,
+		Transitions:  transitions,
+		Version:      "0.3.0",
+	}
+}
+
+func stateName(n int, chapterMode bool) string {
+	if chapterMode {
+		return fmt.Sprintf("ch%02d", n)
+	}
+	return fmt.Sprintf("batch_%04d", n)
+}
+
+func (p *Plugin) Execute(ctx context.Context, ec plugins.ExecutionContext) error {
+	if ec.State == "outline" {
+		if !p.enhanced || len(p.chaptersDef) == 0 {
+			time.Sleep(time.Duration(1+rand.Intn(3)) * time.Millisecond)
+			return nil
+		}
+		return p.executeOutlinePreValidation(ctx, ec)
+	}
+
+	if p.enhanced {
+		return p.executeEnhanced(ctx, ec)
+	}
+	return p.executeLegacy(ctx, ec)
+}
+
+// executeOutlinePreValidation performs StoryContract pre-validation during the
+// outline phase before any chapter generation begins. It audits every chapter
+// definition for required fields (KeyDetails, POV, MustHitBeats, ForbiddenMoves)
+// and stores a structured audit report as an artifact.
+func (p *Plugin) executeOutlinePreValidation(ctx context.Context, ec plugins.ExecutionContext) error {
+	type chapterAudit struct {
+		Chapter int      `json:"chapter"`
+		Title   string   `json:"title"`
+		POV     string   `json:"pov"`
+		Issues  []string `json:"issues"`
+	}
+
+	type storyContractAudit struct {
+		Passed   bool           `json:"passed"`
+		Summary  string         `json:"summary"`
+		Chapters []chapterAudit `json:"chapters"`
+	}
+
+	var report storyContractAudit
+	report.Passed = true
+	var totalIssues int
+
+	for i, ch := range p.chaptersDef {
+		n := i + 1
+		audit := chapterAudit{Chapter: n, Title: ch.Title, POV: ch.POV}
+		contract := BuildStoryContract(ch)
+
+		// Check 1: KeyDetails must be non-empty
+		if len(ch.KeyDetails) == 0 {
+			audit.Issues = append(audit.Issues, "KeyDetails is empty — chapter has no structural anchors")
+		}
+
+		// Check 2: POV character mapping must exist
+		povIDs := p.povForChapter(n)
+		if len(povIDs) == 0 {
+			audit.Issues = append(audit.Issues, fmt.Sprintf("no POV character mapping for %q", ch.POV))
+		}
+
+		// Check 3: MustHitBeats must be defined
+		if len(contract.MustHitBeats) == 0 {
+			audit.Issues = append(audit.Issues, "MustHitBeats is empty — no required beats defined")
+		}
+
+		// Check 4: ForbiddenMoves must be defined
+		if len(contract.ForbiddenMoves) == 0 {
+			audit.Issues = append(audit.Issues, "ForbiddenMoves is empty — no constraints defined")
+		}
+
+		if len(audit.Issues) > 0 {
+			report.Passed = false
+			totalIssues += len(audit.Issues)
+		}
+		report.Chapters = append(report.Chapters, audit)
+	}
+
+	if report.Passed {
+		report.Summary = fmt.Sprintf("StoryContract pre-validation passed: all %d chapters have complete framework definitions", len(p.chaptersDef))
+	} else {
+		report.Summary = fmt.Sprintf("StoryContract pre-validation FAILED: %d issues across chapters", totalIssues)
+	}
+
+	// Store audit report as artifact
+	if p.artifactStore != nil {
+		reportJSON, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal story contract audit: %w", err)
+		}
+		art := artifact.Artifact{
+			ID:        p.artifactStore.NewID(),
+			TaskID:    ec.TaskID,
+			Type:      artifact.TypeDocument,
+			Name:      "story_contract_audit.json",
+			Path:      "audit/story_contract_audit.json",
+			SizeBytes: int64(len(reportJSON)),
+			Metadata: map[string]interface{}{
+				"passed":  report.Passed,
+				"summary": report.Summary,
+			},
+		}
+		if err := p.artifactStore.Create(ctx, art); err != nil {
+			return fmt.Errorf("store story contract audit: %w", err)
+		}
+	}
+
+	fmt.Printf("  📋 outline phase: StoryContract pre-validation — %s\n", report.Summary)
+	if !report.Passed {
+		for _, ch := range report.Chapters {
+			if len(ch.Issues) > 0 {
+				for _, issue := range ch.Issues {
+					fmt.Printf("    · ch%02d %q: %s\n", ch.Chapter, ch.Title, issue)
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+func (p *Plugin) executeLegacy(_ context.Context, ec plugins.ExecutionContext) error {
+	batchWords := p.WordsPerBatch
+	time.Sleep(time.Duration(1+rand.Intn(5)) * time.Millisecond)
+
+	chapter := generateChapter(len(p.chapters)+1, batchWords)
+	p.chapters = append(p.chapters, chapter)
+	p.wordCount += batchWords
+
+	if ec.Input["fail_at"] == ec.State {
+		return fmt.Errorf("novel plugin failed at state %s (word count: %d)", ec.State, p.wordCount)
+	}
+	return nil
+}
+
+func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContext) error {
+	n := parseChapterNum(ec.State)
+
+	// ── 获取 prompt（在 EnterHook 中已组装 ChapterRenderPackage）──
+	var basePrompt string
+	if p.renderPackage != nil {
+		basePrompt = p.renderPackage.Prompt()
+	} else {
+		// 恢复场景 fallback：renderPackage 未组装时从 chaptersDef 构建
+		summaries := p.buildSummariesString()
+		basePrompt = p.buildPromptForChapter(n, summaries)
+	}
+
+	// ── 注入水下世界的认知上下文 ──
+	cognitiveCtx := p.weProvider.QueryCognitiveContext(ctx, p.povForChapter(n), n)
+	if cognitiveCtx != "" {
+		basePrompt += "\n\n=== 认知约束（角色知道/不知道的边界）===\n" + cognitiveCtx
+	}
+
+	// ── 分段生成逻辑：仅在非Mock LLM时生效 ──
+	wordTarget := 0
+	if p.renderPackage != nil {
+		wordTarget = p.renderPackage.Contract.WordTarget
+	} else if n > 0 && n <= len(p.chaptersDef) {
+		wordTarget = p.chaptersDef[n-1].WordTarget
+	}
+	if wordTarget <= 0 {
+		wordTarget = p.WordsPerBatch
+	}
+
+	_, isMock := p.llm.(*MockLLM)
+	segments := 1
+	if !isMock {
+		segments = SegmentCount(wordTarget)
+	}
+	wordsPerSeg := WordsPerSegment(wordTarget, segments)
+
+	if segments > 1 {
+		fmt.Printf("  📦 ch%02d: 分段生成 — %d字目标，拆为%d段\n", n, wordTarget, segments)
+	}
+
+	// OD-02: Inject previous chapter text for style/tone continuity.
+	// Populate APILLM.PreviousChapters with text from chapters N-2 and N-1.
+	p.injectPreviousChaptersIntoLLM(n)
+
+	// ── LLM 生成正文 + 品质门重试 ──
+	maxAttempts := 1 + p.maxRetries // 1 initial + retries
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+
+	var text string
+	var err error
+	var gatePassed bool
+	var lastFailedCount int // P2: track for warn on exhaustion
+
+	if segments == 1 {
+		// 单段生成（原始路径）
+		p.segmentTexts = nil // reset for current chapter
+		currentPrompt := basePrompt
+		for attempt := 0; attempt < maxAttempts; attempt++ {
+			text, err = p.llm.Generate(ctx, currentPrompt)
+			if err != nil {
+				return fmt.Errorf("llm generate at %s: %w", ec.State, err)
+			}
+
+			p.chapterText = text
+			p.chapterNum = n
+
+			// 最后一轮不检查，直接使用
+			if attempt >= maxAttempts-1 {
+				break
+			}
+
+			// ── 品质门自检：运行所有已注册的校验器 ──
+			var validationResults []quality.ValidationOutput
+
+			validators := p.buildValidators()
+
+			for _, v := range validators {
+				result, err := v.Validate(ctx, quality.ValidationInput{})
+				if err == nil {
+					validationResults = append(validationResults, result)
+				}
+			}
+
+			allPassed := true
+			for _, r := range validationResults {
+				if !r.Passed {
+					allPassed = false
+					break
+				}
+			}
+			if allPassed {
+				gatePassed = true
+				break
+			}
+
+			// P2: 生成修正指令并注入到下一轮 prompt（只最近一轮，不累积历史）
+			lastFailedCount = countFailedResults(validationResults)
+			fbPkg := BuildFeedbackPackage(validationResults, text, n)
+			if fbPkg != nil {
+				// Inject feedback into render package for the next prompt build
+				if p.renderPackage != nil {
+					p.renderPackage.FeedbackPrompt = fbPkg.RewritePrompt
+				}
+				currentPrompt = basePrompt + fbPkg.RewritePrompt
+				// P2: 局部重试时附加上下文段落摘要
+				if fbPkg.TargetSegment != "" {
+					currentPrompt += "\n\n" + fbPkg.TargetSegment
+				}
+				fmt.Printf("  🔄 ch%02d: quality gate failed (attempt %d/%d), types=%v, retrying with rewrite guidance\n",
+					n, attempt+1, maxAttempts, fbPkg.ViolationTypes)
+			}
+		}
+		// P2: retries exhausted — warn, don't silently discard
+		if !gatePassed {
+			fmt.Printf("  ⚠ ch%02d: maxRetries (%d) exhausted, %d validators failed on last attempt — accepting as-is\n",
+				n, p.maxRetries, lastFailedCount)
+		}
+	} else {
+		// 分段生成：逐段调用 LLM 后合并
+		var sb strings.Builder
+		p.segmentTexts = nil // reset for current chapter
+		for seg := 1; seg <= segments; seg++ {
+			segPrompt := p.renderPackage.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1])
+
+			segText, segErr := p.llm.Generate(ctx, segPrompt)
+			if segErr != nil {
+				return fmt.Errorf("llm generate segment %d/%d at %s: %w", seg, segments, ec.State, segErr)
+			}
+
+			p.segmentTexts = append(p.segmentTexts, segText)
+			sb.WriteString(segText)
+			if seg < segments {
+				sb.WriteString("\n\n")
+			}
+
+			segWords := len([]rune(strings.ReplaceAll(segText, " ", "")))
+			fmt.Printf("  ✅ ch%02d 第%d/%d段: %d字\n", n, seg, segments, segWords)
+		}
+
+		text = sb.String()
+		p.chapterText = text
+		p.chapterNum = n
+
+		// 分段生成后运行品质门自检
+		var validationResults []quality.ValidationOutput
+		validators := p.buildValidators()
+		for _, v := range validators {
+			result, err := v.Validate(ctx, quality.ValidationInput{})
+			if err == nil {
+				validationResults = append(validationResults, result)
+			}
+		}
+
+		allPassed := true
+		for _, r := range validationResults {
+			if !r.Passed {
+				allPassed = false
+				break
+			}
+		}
+		if allPassed {
+			gatePassed = true
+		} else {
+			// P2: 生成修正指令并重试一次（整章重写，不再分段）
+			// 附加上下文段落摘要供 LLM 聚焦重写范围
+			lastFailedCount = countFailedResults(validationResults)
+			fbPkg := BuildFeedbackPackage(validationResults, text, n)
+			if fbPkg != nil {
+				if p.renderPackage != nil {
+					p.renderPackage.FeedbackPrompt = fbPkg.RewritePrompt
+				}
+				// 附加 TargetSegment 上下文段落摘要
+				retryPrompt := basePrompt + fbPkg.RewritePrompt
+				if fbPkg.TargetSegment != "" {
+					retryPrompt += "\n\n" + fbPkg.TargetSegment
+				}
+				retryText, retryErr := p.llm.Generate(ctx, retryPrompt)
+				if retryErr == nil {
+					text = retryText
+					p.chapterText = text
+					// 再次检查
+					allPassed2 := true
+					for _, v := range validators {
+						result, err := v.Validate(ctx, quality.ValidationInput{})
+						if err == nil && !result.Passed {
+							allPassed2 = false
+							break
+						}
+					}
+					gatePassed = allPassed2
+					if !gatePassed {
+						fmt.Printf("  ⚠ ch%02d: segmented retry still failed — accepting as-is\n", n)
+					}
+				}
+				fmt.Printf("  🔄 ch%02d: quality gate failed after segmented generation, retrying as single pass, types=%v\n",
+					n, fbPkg.ViolationTypes)
+			}
+		}
+	}
+
+	p.qualityGatePassed = gatePassed
+	p.chapterText = text
+	p.chapters = append(p.chapters, text)
+	p.wordCount += len(wordSplit(text))
+	p.chapterNum = n
+
+	if ec.Input["fail_at"] == ec.State {
+		return fmt.Errorf("novel plugin failed at state %s (word count: %d)", ec.State, p.wordCount)
+	}
+	return nil
+}
+
+func (p *Plugin) buildPromptForChapter(n int, summaries string) string {
+	pkg := p.buildChapterRenderPackage(n, summaries)
+	base := pkg.Prompt()
+
+	// Fix 1: KeyDetails prompt reinforcement
+	if len(p.chaptersDef) > 0 && n > 0 && n <= len(p.chaptersDef) {
+		details := p.chaptersDef[n-1].KeyDetails
+		if len(details) > 0 {
+			base += "\n\n注意：以下关键内容必须全部在正文中呈现：\n"
+			for _, d := range details {
+				base += fmt.Sprintf("- %s\n", d)
+			}
+		}
+	}
+
+	return base
+}
+
+// buildPreviousChapterContext returns the previous 1-2 chapters' body text
+// truncated to 500 Chinese characters each, formatted for prompt injection.
+func (p *Plugin) buildPreviousChapterContext(n int) string {
+	var b strings.Builder
+	b.WriteString("\n=== 前文正文（最近章节） ===\n")
+	// Take up to 2 previous chapters
+	start := n - 2
+	if start < 1 {
+		start = 1
+	}
+	for i := start; i < n; i++ {
+		idx := i - 1
+		if idx >= len(p.chapters) {
+			break
+		}
+		text := p.chapters[idx]
+		const maxChars = 800
+		runes := []rune(text)
+		if len(runes) > maxChars {
+			text = string(runes[:maxChars]) + "…"
+		}
+		b.WriteString(fmt.Sprintf("\n第%d章正文（前%d字）：\n%s\n", i, maxChars, text))
+	}
+	return b.String()
+}
+
+// reloadChaptersFromArtifacts rebuilds the plugin's internal chapter list from
+// artifact store metadata after a checkpoint recovery. It populates p.chapters
+// with placeholder entries so the plugin knows which chapters were already
+// completed, preventing double-generation and enabling context injection.
+func (p *Plugin) reloadChaptersFromArtifacts(ctx context.Context, taskID string, upToChapter int) {
+	arts, err := p.artifactStore.ListByTask(ctx, taskID)
+	if err != nil {
+		return
+	}
+	for i := 1; i <= upToChapter; i++ {
+		chPrefix := fmt.Sprintf("ch%02d", i)
+		found := false
+		for _, art := range arts {
+			if strings.Contains(art.Path, chPrefix) {
+				words := 0
+				if w, ok := art.Metadata["words"]; ok {
+					switch v := w.(type) {
+					case float64:
+						words = int(v)
+					case int:
+						words = v
+					}
+				}
+				// 从 Metadata 恢复章节全文（B2 修复）
+				fullText := ""
+				if t, ok := art.Metadata["text"]; ok {
+					if s, ok := t.(string); ok {
+						fullText = s
+					}
+				}
+				if fullText == "" {
+					fullText = fmt.Sprintf("[第%d章已生成，%d字 — 从checkpoint恢复]\n", i, words)
+				}
+				p.chapters = append(p.chapters, fullText)
+				p.wordCount += words
+
+				// 恢复章节摘要
+				summary := p.generateChapterSummary(i, fullText)
+				p.chapterSummaries = append(p.chapterSummaries, summary)
+
+				found = true
+				break
+			}
+		}
+		if !found {
+			break
+		}
+	}
+}
+
+// buildSummariesString returns formatted summaries of the last 3 chapters,
+// one per line in the format "第N章（POV视角）：摘要内容".
+func (p *Plugin) buildSummariesString() string {
+	if len(p.chapterSummaries) == 0 {
+		return ""
+	}
+	start := len(p.chapterSummaries) - 3
+	if start < 0 {
+		start = 0
+	}
+	return strings.Join(p.chapterSummaries[start:], "\n")
+}
+
+// generateChapterSummary produces a 150-200 character summary of chapter text.
+// For MockLLM, it extracts the first ~180 Chinese characters;
+// for real LLM backends, it calls the LLM with a summarization prompt.
+func (p *Plugin) generateChapterSummary(chapterNum int, text string) string {
+	pov := ""
+	if chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+		pov = p.chaptersDef[chapterNum-1].POV
+	}
+
+	var summaryText string
+	if _, isMock := p.llm.(*MockLLM); isMock {
+		// For MockLLM, extract first ~180 Chinese characters
+		runes := []rune(text)
+		if len(runes) > 180 {
+			runes = runes[:180]
+		}
+		summaryText = string(runes)
+	} else {
+		// For real LLM backends, generate summary via LLM
+		summaryPrompt := fmt.Sprintf("请用150-200字概括以下章节内容：\n\n%s", text)
+		summary, err := p.llm.Generate(context.Background(), summaryPrompt)
+		if err != nil {
+			runes := []rune(text)
+			if len(runes) > 180 {
+				runes = runes[:180]
+			}
+			summaryText = string(runes)
+		} else {
+			summaryText = summary
+		}
+	}
+
+	return fmt.Sprintf("第%d章（%s视角）：%s", chapterNum, pov, summaryText)
+}
+
+// SetChapters sets the chapter definitions for knowledge-aware generation.
+func (p *Plugin) SetChapters(chapters []ChapterDef) {
+	p.chaptersDef = chapters
+	p.chapterCount = len(chapters)
+}
+
+func (p *Plugin) WordCount() int         { return p.wordCount }
+func (p *Plugin) ChapterCount() int      { return len(p.chapters) }
+func (p *Plugin) ChapterText() string    { return p.chapterText }
+func (p *Plugin) IsEnhanced() bool       { return p.enhanced }
+func (p *Plugin) ChapterTexts() []string { return p.chapters }
+
+// WireUp registers novel-specific hooks and validators with the IntegratedRuntime.
+// When enhanced mode is active and chapter definitions are provided, it also seeds
+// initial knowledge.
+// buildValidators returns all validators for this plugin.
+// This is the single source of truth — WireUp registers them and executeEnhanced
+// runs them during generation retries. Add new validators here only.
+func (p *Plugin) buildValidators() []quality.Validator {
+	validators := []quality.Validator{
+		&ChapterValidator{p: p},
+		&structuralComplianceValidator{p: p},
+		&characterConsistencyValidator{p: p},
+		&continuityValidator{p: p},
+		&sensorialConsistencyValidator{p: p},
+		&semanticOverlapValidator{p: p},
+		&worldRulesComplianceValidator{p: p},
+		&beatTypeValidator{p: p},
+		&relationshipValidator{p: p},
+		&readerKnowledgeValidator{p: p},
+		&somaticMarkerConsistencyValidator{p: p},
+		&staleDetailValidator{p: p},
+		&segmentContinuityValidator{p: p},
+		&monoNoAwareValidator{p: p},
+		&dramaticIronyValidator{p: p},
+		&nearMissValidator{p: p},
+		&echoValidator{p: p},
+	}
+	if p.worldEngineDB != "" {
+		validators = append(validators,
+			&epistemicValidator{p: p},
+			&causalChainValidator{p: p},
+		)
+	}
+	return validators
+}
+
+func (p *Plugin) WireUp(rt NovelRuntime) error {
+	if !p.enhanced {
+		return nil
+	}
+
+	p.rt = rt
+	p.artifactStore = rt.GetArtifactStore()
+
+	// Initialize World Engine provider adapter
+	if p.worldEngineDB != "" && p.worldEngineProject != "" {
+		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout)
+	} else {
+		p.weProvider = &adapter.NoopWorldEngineProvider{}
+	}
+
+	// Seed initial knowledge if chapters are defined
+	if len(p.chaptersDef) > 0 {
+		mgr := rt.GetKnowledgeManager()
+		if mgr != nil {
+			// Use a background context since WireUp is called at setup time.
+			// The task ID will be provided when the first hook fires.
+			_ = mgr // seeding deferred to first enter hook
+		}
+	}
+
+	states := p.Definition().States
+	for _, state := range states {
+		if state == "outline" || state == "completed" {
+			continue
+		}
+		if err := rt.RegisterEnterHook(state, p.enterChapterHook(state)); err != nil {
+			return fmt.Errorf("register enter hook for %s: %w", state, err)
+		}
+		if err := rt.RegisterExitHook(state, p.exitChapterHook(state)); err != nil {
+			return fmt.Errorf("register exit hook for %s: %w", state, err)
+		}
+	}
+
+	if err := rt.RegisterEnterHook("completed", p.completedHook()); err != nil {
+		return fmt.Errorf("register completed hook: %w", err)
+	}
+
+	for _, v := range p.buildValidators() {
+		if err := rt.RegisterValidator(v); err != nil {
+			return fmt.Errorf("register %s validator: %w", v.Name(), err)
+		}
+	}
+
+	return nil
+}
+
+// --- Validator ---
+
+type ChapterValidator struct{ p *Plugin }
+
+func (v *ChapterValidator) Name() string { return "chapter_output" }
+
+func (v *ChapterValidator) Validate(_ context.Context, input quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 1.0,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+
+	words := wordSplit(text)
+	wordCount := len(words)
+
+	// 从章节定义获取 WordTarget，计算最小字数门槛（WordTarget * 0.6）
+	// Mock LLM 模式下跳过字数检查（当 BypassMinWords 为 true）
+	m, isMock := v.p.llm.(*MockLLM)
+	if isMock && m.BypassMinWords {
+		return quality.ValidationOutput{Passed: true, Score: 100, Weight: 1.0,
+			Message: "mock LLM: skipping word count check", Severity: quality.Info}, nil
+	}
+
+	wordTarget := 0
+	n := v.p.chapterNum
+	if len(v.p.chaptersDef) > 0 && n > 0 && n <= len(v.p.chaptersDef) {
+		wordTarget = v.p.chaptersDef[n-1].WordTarget
+	}
+	if wordTarget <= 0 {
+		wordTarget = v.p.WordsPerBatch
+	}
+	minWords := int(float64(wordTarget) * 0.6)
+
+	if wordCount < minWords {
+		return quality.ValidationOutput{
+			Passed: false, Score: 30, Weight: 1.0,
+			Message:  fmt.Sprintf("chapter too short: %d words (min %d)", wordCount, minWords),
+			Severity: quality.Error,
+		}, nil
+	}
+
+	// Fix 1: KeyDetails coverage check
+	if len(v.p.chaptersDef) > 0 && n > 0 && n <= len(v.p.chaptersDef) {
+		details := v.p.chaptersDef[n-1].KeyDetails
+		if len(details) > 0 {
+			coverage := keyDetailCoverage(text, details)
+			if coverage < 0.6 {
+				return quality.ValidationOutput{
+					Passed: false, Score: 40, Weight: 1.0,
+					Message:  fmt.Sprintf("KeyDetails coverage %.0f%% below 60%% threshold: %d/%d details found", coverage*100, countCoveredDetails(text, details), len(details)),
+					Severity: quality.Error,
+				}, nil
+			}
+		}
+	}
+
+	return quality.ValidationOutput{
+		Passed: true, Score: 85, Weight: 1.0,
+		Message:  fmt.Sprintf("chapter valid: %d words", wordCount),
+		Severity: quality.Info,
+	}, nil
+}
+
+// keyDetailCoverage returns the fraction of KeyDetails whose entity words appear in text.
+func keyDetailCoverage(text string, details []string) float64 {
+	if len(details) == 0 {
+		return 1.0
+	}
+	covered := countCoveredDetails(text, details)
+	return float64(covered) / float64(len(details))
+}
+
+func countCoveredDetails(text string, details []string) int {
+	covered := 0
+	for _, detail := range details {
+		if keyDetailPresent(text, detail) {
+			covered++
+		}
+	}
+	return covered
+}
+
+func keyDetailPresent(text, detail string) bool {
+	runes := []rune(detail)
+	for i := 0; i < len(runes); i++ {
+		for j := i + 2; j <= len(runes) && j-i <= 6; j++ {
+			chunk := string(runes[i:j])
+			if isContentChunk(chunk) && strings.Contains(text, chunk) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var funcWords = map[rune]bool{
+	'的': true, '了': true, '着': true, '过': true, '在': true, '是': true,
+	'和': true, '与': true, '或': true, '但': true, '而': true, '就': true,
+	'也': true, '都': true, '很': true, '还': true, '把': true, '被': true,
+	'从': true, '对': true, '向': true, '跟': true, '到': true, '让': true,
+	'叫': true, '使': true, '将': true, '以': true, '会': true, '能': true,
+	'要': true, '该': true, '不': true, '没': true, '有': true, '这': true,
+	'那': true, '哪': true, '什': true, '么': true, '吗': true, '呢': true,
+	'吧': true, '啊': true, '哦': true, '嗯': true, '哈': true, '呀': true,
+	'一': true, '二': true, '三': true, '两': true, '几': true, '每': true,
+	'来': true, '去': true, '上': true, '下': true, '里': true, '外': true,
+	'中': true, '前': true, '后': true, '左': true, '右': true, '个': true,
+	'些': true, '点': true, '种': true, '次': true, '回': true, '遍': true,
+	'它': true, '她': true, '他': true, '我': true, '你': true, '们': true,
+	'说': true, '看': true, '想': true, '做': true, '走': true, '可': true,
+}
+
+func isContentChunk(s string) bool {
+	runes := []rune(s)
+	contentCount := 0
+	for _, r := range runes {
+		if !funcWords[r] && r != '，' && r != '、' && r != '。' && r != ' ' && r != '\n' {
+			contentCount++
+		}
+	}
+	return contentCount >= 2
+}
+
+// --- Hooks ---
+
+func (p *Plugin) enterChapterHook(state string) fsm.Hook {
+	return fsm.Hook{
+		Name: "novel.enter_chapter",
+		Type: fsm.HookEnter,
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			n := parseChapterNum(state)
+			p.chapterNum = n
+			p.chapterText = ""
+
+			// Fix 4: if recovering from checkpoint (n > 1 but chapters empty),
+			// reload completed chapters from artifact store.
+			if n > 1 && len(p.chapters) == 0 && p.artifactStore != nil {
+				p.reloadChaptersFromArtifacts(ctx, input.TaskID, n-1)
+			}
+
+			// Seed knowledge on first chapter if not yet seeded
+			if len(p.chaptersDef) > 0 && n == 1 {
+				mgr := p.rt.GetKnowledgeManager()
+				if mgr != nil {
+					ver, err := mgr.GetLatestVersion(ctx, input.TaskID)
+					if err != nil || ver.ID == "" {
+						ver, err := SeedNovelKnowledge(ctx, mgr, input.TaskID)
+						if err != nil {
+							return fsm.HookOutput{}, fmt.Errorf("seed knowledge: %w", err)
+						}
+						p.knowledgeVer = ver.ID
+					}
+				}
+			}
+
+			if p.worldEngineDB != "" || p.worldEngineProject != "" {
+				initResult, err := p.weProvider.Initialize(ctx)
+				if err != nil {
+					return fsm.HookOutput{}, fmt.Errorf("world engine initialization: %w", err)
+				}
+				if initResult != nil {
+					fmt.Printf("  ✓ world engine ready: %s (%d events)\n", initResult.WorldID, initResult.EventCount)
+				}
+
+				// P1: 约束引擎NPC决策 — 在LLM生成前，用约束引擎生成NPC水下决策
+				if initResult != nil && initResult.WorldID != "" {
+					// 约束引擎生成NPC决策（含静态/动态/硬约束校验）
+					npcResult, err := p.weProvider.RunNPCDecision(ctx, "npc_bartender", n, initResult.WorldID)
+					if err == nil && npcResult != nil {
+						p.lastNPCDecision = npcResult
+					}
+
+					// 第四面墙状态检查
+					fwStatus, err := p.weProvider.RunFourthWallStatus(ctx, "auto")
+					if err == nil && fwStatus != nil {
+						p.lastFourthWallStatus = fwStatus
+					}
+				}
+			}
+
+			// ── 章前水下推演（结构节点之间的自主因果）──
+			if err := p.generatePreChapterUnderwater(ctx, n); err != nil {
+				fmt.Printf("  ⚠ pre-chapter underwater (ch%02d): %v\n", n, err)
+			}
+
+			// ── P3: 闪回候选注入 ──
+			flashbackCandidates := p.weProvider.RunFlashbackCandidates(ctx, n)
+
+			// ── P3: Dream Tick 上下文注入 ──
+			dreamContext := p.weProvider.RunDreamContext(ctx, n)
+
+			// ── 组装 ChapterRenderPackage ──
+			summaries := p.buildSummariesString()
+			pkg := p.buildChapterRenderPackage(n, summaries)
+			pkg.FlashbackCandidates = flashbackCandidates
+			pkg.DreamContext = dreamContext
+			p.renderPackage = &pkg
+			p.retryCount = 0
+			p.maxRetries = 3 // P2: maxGlobalRetries=3, exhaust emits warn
+
+			return fsm.HookOutput{Success: true}, nil
+		},
+	}
+}
+
+func (p *Plugin) exitChapterHook(state string) fsm.Hook {
+	return fsm.Hook{
+		Name: "novel.exit_chapter",
+		Type: fsm.HookExit,
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			return p.processChapterOutput(ctx, input, parseChapterNum(state))
+		},
+	}
+}
+
+func (p *Plugin) completedHook() fsm.Hook {
+	return fsm.Hook{
+		Name: "novel.completed",
+		Type: fsm.HookEnter,
+		Execute: func(ctx context.Context, input fsm.HookInput) (fsm.HookOutput, error) {
+			var knowledgeWrites []fsm.KnowledgeWrite
+
+			// Process last chapter artifact (existing behavior).
+			if p.chapterText != "" {
+				lastChapter := parseChapterNum(fmt.Sprintf("ch%02d", p.chapterCount))
+				if lastChapter == 0 {
+					lastChapter = p.chapterCount
+				}
+				out, err := p.processChapterOutput(ctx, input, lastChapter)
+				if err != nil {
+					return fsm.HookOutput{}, err
+				}
+				knowledgeWrites = append(knowledgeWrites, out.KnowledgeWrites...)
+			}
+
+			// P0: run novel closure check via World Engine (if available)
+			var closureFindings []adapter.ClosureFinding
+			if p.worldEngineDB != "" && p.worldEngineProject != "" && p.weProvider != nil {
+				cf, err := p.weProvider.RunNovelClosureCheck(ctx)
+				if err == nil {
+					closureFindings = make([]adapter.ClosureFinding, len(cf))
+					for i, f := range cf {
+						closureFindings[i] = adapter.ClosureFinding{
+							Severity:    f.Severity,
+							Description: f.Description,
+							Chapter:     f.Chapter,
+						}
+					}
+				}
+			}
+
+			// P0: run final audit — scan all chapters for unresolved items
+			// and update NarrativeGoal.DriftStatus.
+			report, auditWrites := p.runFinalAudit()
+			report.NovelClosureFindings = closureFindings
+
+			// P3: populate World Engine full audit fields from cached result
+			if p.lastFullAuditReport != nil {
+				rpt := p.lastFullAuditReport
+				// Prefer nested AuditReport (new world_full_audit.py format)
+				if rpt.AuditReport.HealthReport != nil {
+					report.WorldEngineHealthReport = rpt.AuditReport.HealthReport
+					report.InterventionProposals = rpt.AuditReport.InterventionProposals
+					report.GranularityFindings = p.convertAuditSuggestionsToFindings(rpt.AuditReport.Suggestions)
+					report.SelfHealSuggestions = rpt.AuditReport.Suggestions
+				} else {
+					// Legacy flat format (event_log_audit.py fallback)
+					report.WorldEngineHealthReport = rpt.HealthReport
+					report.InterventionProposals = rpt.InterventionProposals
+					report.GranularityFindings = rpt.GranularityFindings
+					report.SelfHealSuggestions = rpt.SelfHealSuggestions
+				}
+				p.lastFullAuditReport = nil // reset to avoid stale data in re-drive
+			}
+
+			report.recalculateStatus()
+
+			// ── Auto re-drive loop ────────────────────────────
+			// If the final audit finds issues, automatically re-generate
+			// flagged chapters and re-audit, up to maxReDriveRounds.
+			maxRounds := p.maxReDriveRounds
+			if maxRounds <= 0 {
+				maxRounds = 2
+			}
+
+			beforeIssues := countReportIssues(report)
+			for round := 0; round < maxRounds && !report.Passed; round++ {
+				rewritePlan := p.buildAuditRewritePlan(report)
+				if rewritePlan == nil || len(rewritePlan.ChaptersToRewrite) == 0 {
+					break
+				}
+
+				beforeChapters := len(rewritePlan.ChaptersToRewrite)
+				fmt.Printf("  🔄 Final audit found %d issues across %d chapters, auto-triggering re-drive (round %d/%d)...\n",
+					beforeIssues, beforeChapters, round+1, maxRounds)
+
+				if err := p.executeReDrive(ctx, rewritePlan); err != nil {
+					fmt.Printf("  ⚠ Re-drive round %d failed: %v\n", round+1, err)
+					break
+				}
+
+				// Re-run audit after re-drive.
+				report, auditWrites = p.runFinalAudit()
+				report.NovelClosureFindings = closureFindings
+				report.recalculateStatus()
+
+				afterIssues := countReportIssues(report)
+				delta := afterIssues - beforeIssues
+				fmt.Printf("  📊 Re-drive round %d: %d → %d issues (Δ%+d)\n",
+					round+1, beforeIssues, afterIssues, delta)
+
+				if report.Passed {
+					fmt.Printf("  ✅ All issues resolved after re-drive round %d\n", round+1)
+					break
+				}
+				beforeIssues = afterIssues
+			}
+
+			if !report.Passed {
+				fmt.Printf("  ⚠ Max re-drive rounds (%d) reached. %d issues remain unresolved.\n",
+					maxRounds, countReportIssues(report))
+				logRemainingAuditIssues(report)
+			}
+
+			// Store audit report as artifact.
+			if p.artifactStore != nil {
+				reportJSON := report.JSON()
+				art := artifact.Artifact{
+					ID:        p.artifactStore.NewID(),
+					TaskID:    input.TaskID,
+					Type:      artifact.TypeDocument,
+					Name:      "final_audit_report.json",
+					Path:      "audit/final_audit_report.json",
+					SizeBytes: int64(len(reportJSON)),
+					Metadata: map[string]interface{}{
+						"passed":  report.Passed,
+						"summary": report.Summary,
+						"payload": string(reportJSON),
+					},
+				}
+				if err := p.artifactStore.Create(ctx, art); err != nil {
+					return fsm.HookOutput{}, fmt.Errorf("store audit report: %w", err)
+				}
+
+				// Generate and store AuditRewritePlan if issues found.
+				if !report.Passed {
+					rewritePlan := p.buildAuditRewritePlan(report)
+					if rewritePlan != nil {
+						planJSON, _ := json.MarshalIndent(rewritePlan, "", "  ")
+						planArt := artifact.Artifact{
+							ID:        p.artifactStore.NewID(),
+							TaskID:    input.TaskID,
+							Type:      artifact.TypeDocument,
+							Name:      "audit_rewrite_plan.json",
+							Path:      "audit/audit_rewrite_plan.json",
+							SizeBytes: int64(len(planJSON)),
+							Metadata: map[string]interface{}{
+								"chapters_to_rewrite": len(rewritePlan.ChaptersToRewrite),
+								"summary":             rewritePlan.Summary,
+								"payload":             string(planJSON),
+							},
+						}
+						if err := p.artifactStore.Create(ctx, planArt); err != nil {
+							return fsm.HookOutput{}, fmt.Errorf("store rewrite plan: %w", err)
+						}
+					}
+				}
+			}
+			// Append drift-status knowledge writes.
+			for _, w := range auditWrites {
+				knowledgeWrites = append(knowledgeWrites, fsm.KnowledgeWrite{
+					EntityType: w.EntityType,
+					EntityID:   w.EntityID,
+					Payload:    w.Payload,
+				})
+			}
+
+			// P3: Generate correction proposals from audit report
+			if p.worldEngineDB != "" && p.worldEngineProject != "" && p.weProvider != nil && p.artifactStore != nil {
+				reportJSON := string(report.JSON())
+				corrections := p.weProvider.GenerateCorrections(ctx, reportJSON)
+				if corrections != "" {
+					corrArt := artifact.Artifact{
+						ID:        p.artifactStore.NewID(),
+						TaskID:    input.TaskID,
+						Type:      artifact.TypeDocument,
+						Name:      "correction_proposals.json",
+						Path:      "audit/correction_proposals.json",
+						SizeBytes: int64(len(corrections)),
+						Metadata: map[string]interface{}{
+							"source":  "generate_corrections.py",
+							"payload": corrections,
+						},
+					}
+					if err := p.artifactStore.Create(ctx, corrArt); err != nil {
+						fmt.Printf("  ⚠ store correction proposals: %v\n", err)
+					} else {
+						fmt.Printf("  📋 correction proposals stored as artifact\n")
+					}
+				}
+			}
+
+			// P1: 最终评估
+			if p.worldEngineDB != "" && p.worldEngineProject != "" && p.weProvider != nil {
+				// 运行完整 E2E 评估
+				evalResult, err := p.weProvider.RunEvalP1_5(ctx, 1, "p0_tavern_world")
+				if err == nil && evalResult != nil {
+					p.lastP1_5EvalResult = evalResult
+				}
+
+				// 审计日志
+				auditEntries, err := p.runAuditRecentCLI(ctx, 50)
+				if err == nil && auditEntries != nil {
+					p.lastAuditEntries = auditEntries
+				}
+			}
+
+			return fsm.HookOutput{
+				Success:         true,
+				KnowledgeWrites: knowledgeWrites,
+			}, nil
+		},
+	}
+}
+
+func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, chapterNum int) (fsm.HookOutput, error) {
+	text := p.chapterText
+	if text == "" {
+		return fsm.HookOutput{Success: true}, nil
+	}
+
+	wordCount := len(wordSplit(text))
+
+	// Store chapter as artifact
+	if p.artifactStore != nil {
+		var volDir string
+		if len(p.chaptersDef) > 0 && chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+			ch := p.chaptersDef[chapterNum-1]
+			switch ch.VolumeNum {
+			case 1:
+				volDir = "vol1"
+			case 2:
+				volDir = "vol2"
+			case 3:
+				volDir = "vol3"
+			default:
+				volDir = "chapters"
+			}
+		} else {
+			volDir = "chapters"
+		}
+
+		chapterTitle := fmt.Sprintf("chapter_%04d", chapterNum)
+		if len(p.chaptersDef) > 0 && chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+			chapterTitle = p.chaptersDef[chapterNum-1].Title
+		}
+
+		art := artifact.Artifact{
+			ID:        p.artifactStore.NewID(),
+			TaskID:    input.TaskID,
+			Type:      artifact.TypeDocument,
+			Name:      fmt.Sprintf("ch%02d_%s.txt", chapterNum, chapterTitle),
+			Path:      fmt.Sprintf("%s/ch%02d_%s.txt", volDir, chapterNum, chapterTitle),
+			SizeBytes: int64(len(text)),
+			Metadata: map[string]interface{}{
+				"chapter": chapterNum, "words": wordCount, "state": input.FromState,
+				"text": text,
+			},
+		}
+		if err := p.artifactStore.Create(ctx, art); err != nil {
+			return fsm.HookOutput{}, fmt.Errorf("store chapter artifact: %w", err)
+		}
+	}
+
+	// Generate chapter summary for context injection in future chapters
+	summary := p.generateChapterSummary(chapterNum, text)
+	p.chapterSummaries = append(p.chapterSummaries, summary)
+
+	// 记录任务 ID（供 ReDriveFlaggedChapters 使用）
+	p.lastTaskID = input.TaskID
+
+	// ── 章节闭环报告（Enhanced 模式）──
+	if p.enhanced {
+		closureReport := p.generateChapterClosure(ctx, chapterNum, p.qualityGatePassed)
+
+		// P3: Run chapter health check and attach warnings
+		healthWarnings := p.weProvider.RunChapterHealthCheck(ctx, chapterNum)
+		if healthWarnings != "" {
+			if closureReport.Warnings == nil {
+				closureReport.Warnings = make([]string, 0)
+			}
+			closureReport.Warnings = append(closureReport.Warnings, healthWarnings)
+		}
+
+		if err := p.storeClosureReport(ctx, input.TaskID, closureReport); err != nil {
+			fmt.Printf("  ⚠ closure report ch%02d: %v\n", chapterNum, err)
+		} else {
+			fmt.Printf("  📊 ch%02d 闭环: score=%.2f, advanced=%d, stalled=%d, gates=%v\n",
+				chapterNum, closureReport.ClosureScore,
+				len(closureReport.PlotThreadsAdvanced),
+				len(closureReport.PlotThreadsStalled),
+				closureReport.QualityGatePassed)
+		}
+	}
+
+	// Produce knowledge writes from chapter definition
+	var writes []fsm.KnowledgeWrite
+
+	// Use UpdateKnowledgeFromChapter if we have chapter definitions
+	if len(p.chaptersDef) > 0 && chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
+		ch := p.chaptersDef[chapterNum-1]
+		kw := UpdateKnowledgeFromChapter(ch)
+		for _, w := range kw {
+			writes = append(writes, fsm.KnowledgeWrite{
+				EntityType: w.EntityType,
+				EntityID:   w.EntityID,
+				Payload:    w.Payload,
+			})
+		}
+
+		// Evaluate narrative goal drift based on chapter scentLevel
+		driftWrites := EvaluateNarrativeGoalDrift(chapterNum, ch.ScentLevel)
+		for _, w := range driftWrites {
+			writes = append(writes, fsm.KnowledgeWrite{
+				EntityType: w.EntityType,
+				EntityID:   w.EntityID,
+				Payload:    w.Payload,
+			})
+		}
+	}
+
+	// Always add chapter completion record
+	writes = append(writes, fsm.KnowledgeWrite{
+		EntityType: EntityPlotThread,
+		EntityID:   fmt.Sprintf("chapter_%04d", chapterNum),
+		Payload:    []byte(fmt.Sprintf(`{"chapter":%d,"words":%d,"completed":true}`, chapterNum, wordCount)),
+	})
+
+	newCtx := mergeContext(input.PluginContext, map[string]interface{}{
+		"last_chapter":       chapterNum,
+		"last_chapter_words": wordCount,
+	})
+
+	// 因果链回检：正文是否违反了水下世界的因果一致性
+	auditErr := p.auditCausalChain(ctx, chapterNum, text)
+	if auditErr != nil {
+		fmt.Printf("  ⚠ causal audit ch%02d: %v\n", chapterNum, auditErr)
+	}
+
+	// P1: 叙事指标收集
+	if p.worldEngineDB != "" && p.worldEngineProject != "" {
+		worldID := "zhongyaowei"
+		povIDs := p.povForChapter(chapterNum)
+		povChar := ""
+		if len(povIDs) > 0 {
+			povChar = povIDs[0]
+		}
+
+		// 因果密度报告
+		density, err := p.weProvider.RunDensityReport(ctx, worldID)
+		if err == nil && density != nil {
+			p.lastDensityReport = density
+		}
+
+		// 叙事选择分析（当前Viewport）
+		if povChar != "" {
+			viewport, err := p.runNarrativeSelectCLI(ctx, povChar, chapterNum)
+			if err == nil && viewport != nil {
+				p.lastViewport = viewport
+			}
+
+			// 实体投影（当前角色状态）
+			projection, err := p.weProvider.RunEntityProjection(ctx, povChar, chapterNum)
+			if err == nil && projection != nil {
+				p.lastProjection = projection
+			}
+		}
+
+		// 叙事目标状态
+		goals, err := p.weProvider.RunGoalList(ctx, worldID)
+		if err == nil && goals != nil {
+			p.lastGoalStatuses = goals
+		}
+	}
+
+	return fsm.HookOutput{
+		Success:          true,
+		NewPluginContext: newCtx,
+		KnowledgeWrites:  writes,
+	}, nil
+}
+
+// --- Legacy chapter generation ---
+
+func generateChapter(num, words int) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Chapter %d\n\n", num))
+
+	paragraphs := words / 100
+	sentences := []string{
+		"The sky stretched endlessly above, a canvas of deepening blue.",
+		"Time moved differently here, each moment stretching like warm taffy.",
+		"She paused at the threshold, heart racing with anticipation.",
+		"The old library held secrets that whispered through dusty shelves.",
+		"Morning light filtered through the curtains, painting golden patterns.",
+		"He had waited years for this moment, and now it felt surreal.",
+		"The city never truly slept; it only dreamed in neon and shadow.",
+		"A gentle breeze carried the scent of approaching rain.",
+		"Memories flooded back, unbidden and overwhelming.",
+		"The path ahead was uncertain, but the first step was clear.",
+	}
+
+	for i := 0; i < paragraphs; i++ {
+		sb.WriteString(sentences[rand.Intn(len(sentences))])
+		sb.WriteString(" ")
+		sb.WriteString(sentences[rand.Intn(len(sentences))])
+		sb.WriteString(" ")
+		sb.WriteString(sentences[rand.Intn(len(sentences))])
+		sb.WriteString("\n\n")
+	}
+
+	return sb.String()
+}
+
+// injectPreviousChaptersIntoLLM populates the APILLM's PreviousChapters field
+// with the full text of chapters N-2 and N-1 (truncation handled in doGenerate).
+// This enables style/tone continuity across chapters. No-op for non-APILLM backends
+// and for chapter 1.
+func (p *Plugin) injectPreviousChaptersIntoLLM(n int) {
+	if n <= 1 {
+		return
+	}
+	apiLLM, ok := p.llm.(*APILLM)
+	if !ok {
+		return
+	}
+	var prev []ChapterContext
+	start := n - 2
+	if start < 1 {
+		start = 1
+	}
+	for i := start; i < n; i++ {
+		idx := i - 1
+		if idx < len(p.chapters) {
+			prev = append(prev, ChapterContext{Number: i, Text: p.chapters[idx]})
+		}
+	}
+	apiLLM.PreviousChapters = prev
+}
+
+// withWETimeout returns a context with the configured World Engine timeout.
+// Defaults to 120s if p.weTimeout is zero.
+func (p *Plugin) withWETimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := p.weTimeout
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+// --- Utility funcs ---
+
+func parseChapterNum(state string) int {
+	// Try "ch02" format first
+	var n int
+	if _, err := fmt.Sscanf(state, "ch%02d", &n); err == nil && n > 0 {
+		return n
+	}
+	// Fall back to "batch_0001" format
+	fmt.Sscanf(state, "batch_%04d", &n)
+	return n
+}
+
+func wordSplit(s string) []string {
+	count := 0
+	for _, r := range s {
+		if r != ' ' && r != '\n' && r != '\t' {
+			count++
+		}
+	}
+	return make([]string, count)
+}
+
+// countFailedResults returns the count of failed validation outputs.
+func countFailedResults(results []quality.ValidationOutput) int {
+	count := 0
+	for _, r := range results {
+		if !r.Passed {
+			count++
+		}
+	}
+	return count
+}
+
+func mergeContext(base map[string]interface{}, add map[string]interface{}) map[string]interface{} {
+	if base == nil {
+		base = make(map[string]interface{})
+	}
+	out := make(map[string]interface{}, len(base)+len(add))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range add {
+		out[k] = v
+	}
+	return out
+}
+
+// configureWorldEngineCommand sets the working directory and cache env for a World Engine CLI command.
+func (p *Plugin) configureWorldEngineCommand(cmd *exec.Cmd) {
+	cmd.Dir = p.worldEngineProject
+	cacheDir := p.worldEngineProject + "/.cache/uv"
+	_ = os.MkdirAll(cacheDir, 0o755)
+	cmd.Env = append(os.Environ(), "UV_CACHE_DIR="+cacheDir)
+}

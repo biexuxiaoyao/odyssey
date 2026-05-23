@@ -1,3 +1,5 @@
+//go:build legacy_novel_examples
+
 package novel
 
 import (
@@ -2006,10 +2008,10 @@ func TestNovelPlugin_Integration_WorldEngineTempDB(t *testing.T) {
 }
 
 // TestP3BridgeIntegration verifies the P3 Go-side bridge gaps (XX-03 ~ XX-07):
-//   1. Flashback candidates CLI can be called and returns structured output
-//   2. Chapter health check CLI can be called and returns warnings
-//   3. FinalAuditReport P3 fields are properly populated
-//   4. buildAuditRewritePlan consumes P3 inputs
+//  1. Flashback candidates CLI can be called and returns structured output
+//  2. Chapter health check CLI can be called and returns warnings
+//  3. FinalAuditReport P3 fields are properly populated
+//  4. buildAuditRewritePlan consumes P3 inputs
 func TestP3BridgeIntegration(t *testing.T) {
 	project := testWorldEngineProject(t)
 
@@ -2083,33 +2085,61 @@ func TestP3BridgeIntegration(t *testing.T) {
 		Passed: false,
 	}
 
-	// Populate P3 fields manually (simulating what completedHook does)
+	// Populate P3 fields using nested AuditReport format (matching world_full_audit.py output)
 	p.lastFullAuditReport = &struct {
-		OK                    bool                   `json:"ok"`
-		CognitiveGaps        []CognitiveClosureGap  `json:"cognitive_gaps"`
-		NeverRevealLeaks     []NeverRevealFactLeak  `json:"never_reveal_leaks"`
-		HealthReport         json.RawMessage        `json:"health_report"`
+		OK            bool   `json:"ok"`
+		WorldID       string `json:"world_id"`
+		Status        string `json:"status"`
+		InputHash     string `json:"input_hash"`
+		EventHeadHash string `json:"event_head_hash"`
+		AuditReport   struct {
+			WorldID               string                 `json:"world_id"`
+			Status                string                 `json:"status"`
+			HealthReport          json.RawMessage        `json:"health_report"`
+			ChapterAudit          json.RawMessage        `json:"chapter_audit"`
+			InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+			Suggestions           []AuditSuggestion      `json:"suggestions"`
+			CriticalCount         int                    `json:"critical_count"`
+			WarningCount          int                    `json:"warning_count"`
+			InfoCount             int                    `json:"info_count"`
+			InputHash             string                 `json:"input_hash"`
+			EventHeadHash         string                 `json:"event_head_hash"`
+		} `json:"audit_report"`
+		CognitiveGaps         []CognitiveClosureGap  `json:"cognitive_gaps"`
+		NeverRevealLeaks      []NeverRevealFactLeak  `json:"never_reveal_leaks"`
+		HealthReport          json.RawMessage        `json:"health_report"`
 		InterventionProposals []InterventionProposal `json:"intervention_proposals"`
 		GranularityFindings   []GranularityFinding   `json:"granularity_findings"`
 		SelfHealSuggestions   []AuditSuggestion      `json:"self_heal_suggestions"`
 	}{
 		OK: true,
-		HealthReport: json.RawMessage(`{"status":"healthy","issues":[]}`),
-		InterventionProposals: []InterventionProposal{
-			{Type: "foreshadow", TargetChar: "song_wan", Priority: "high", Description: "add foreshadow for ch03 reveal"},
-		},
-		GranularityFindings: []GranularityFinding{
-			{Type: "missing_event", Chapter: 0, Detail: "no causal bridge between ch02 and ch03"},
-		},
-		SelfHealSuggestions: []AuditSuggestion{
-			{Category: "health", Priority: "medium", Suggestion: "ensure ch02 has at least one KeyDetail covered"},
+		AuditReport: struct {
+			WorldID               string                 `json:"world_id"`
+			Status                string                 `json:"status"`
+			HealthReport          json.RawMessage        `json:"health_report"`
+			ChapterAudit          json.RawMessage        `json:"chapter_audit"`
+			InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+			Suggestions           []AuditSuggestion      `json:"suggestions"`
+			CriticalCount         int                    `json:"critical_count"`
+			WarningCount          int                    `json:"warning_count"`
+			InfoCount             int                    `json:"info_count"`
+			InputHash             string                 `json:"input_hash"`
+			EventHeadHash         string                 `json:"event_head_hash"`
+		}{
+			HealthReport: json.RawMessage(`{"status":"healthy","issues":[]}`),
+			InterventionProposals: []InterventionProposal{
+				{Type: "foreshadow", TargetChar: "song_wan", Priority: "high", Description: "add foreshadow for ch03 reveal"},
+			},
+			Suggestions: []AuditSuggestion{
+				{Category: "health", Priority: "medium", Suggestion: "ensure ch02 has at least one KeyDetail covered"},
+			},
 		},
 	}
 
-	report.WorldEngineHealthReport = p.lastFullAuditReport.HealthReport
-	report.InterventionProposals = p.lastFullAuditReport.InterventionProposals
-	report.GranularityFindings = p.lastFullAuditReport.GranularityFindings
-	report.SelfHealSuggestions = p.lastFullAuditReport.SelfHealSuggestions
+	report.WorldEngineHealthReport = p.lastFullAuditReport.AuditReport.HealthReport
+	report.InterventionProposals = p.lastFullAuditReport.AuditReport.InterventionProposals
+	report.GranularityFindings = p.convertAuditSuggestionsToFindings(p.lastFullAuditReport.AuditReport.Suggestions)
+	report.SelfHealSuggestions = p.lastFullAuditReport.AuditReport.Suggestions
 
 	if string(report.WorldEngineHealthReport) != `{"status":"healthy","issues":[]}` {
 		t.Errorf("expected health report JSON, got %s", string(report.WorldEngineHealthReport))

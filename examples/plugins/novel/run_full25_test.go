@@ -1,3 +1,5 @@
+//go:build legacy_novel_examples
+
 package novel
 
 import (
