@@ -140,12 +140,72 @@ func (p *Plugin) storeClosureReport(ctx context.Context, taskID string, report C
 		Path:      fmt.Sprintf("closure/ch%02d_closure_report.json", report.ChapterNumber),
 		SizeBytes: int64(len(reportJSON)),
 		Metadata: map[string]interface{}{
-			"chapter":              report.ChapterNumber,
-			"title":                report.Title,
-			"closure_score":        report.ClosureScore,
+			"chapter":             report.ChapterNumber,
+			"title":               report.Title,
+			"closure_score":       report.ClosureScore,
 			"quality_gate_passed": report.QualityGatePassed,
 			"advanced_count":      len(report.PlotThreadsAdvanced),
 			"stalled_count":       len(report.PlotThreadsStalled),
+		},
+	}
+	return p.artifactStore.Create(ctx, art)
+}
+
+func (p *Plugin) storeChapterQualityReport(ctx context.Context, taskID string, report ChapterQualityReport) error {
+	if p.artifactStore == nil {
+		return nil
+	}
+	reportJSON, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal chapter quality report: %w", err)
+	}
+	art := artifact.Artifact{
+		ID:        p.artifactStore.NewID(),
+		TaskID:    taskID,
+		Type:      artifact.TypeJSON,
+		Name:      fmt.Sprintf("ch%02d_quality_report.json", report.Chapter),
+		Path:      fmt.Sprintf("quality/ch%02d_quality_report.json", report.Chapter),
+		SizeBytes: int64(len(reportJSON)),
+		Metadata: map[string]interface{}{
+			"chapter":                  report.Chapter,
+			"score":                    report.Score,
+			"validator_pass_rate":      report.ValidatorPassRate,
+			"weighted_validator_score": report.WeightedValidatorScore,
+			"word_count":               report.WordCount,
+			"target_words":             report.TargetWords,
+			"key_detail_coverage":      report.KeyDetailCoverage,
+			"quality_gate_passed":      report.QualityGatePassed,
+			"payload":                  string(reportJSON),
+		},
+	}
+	return p.artifactStore.Create(ctx, art)
+}
+
+func (p *Plugin) storeNovelQualityReport(ctx context.Context, taskID string, report NovelQualityReport) error {
+	if p.artifactStore == nil {
+		return nil
+	}
+	reportJSON := report.JSON()
+	art := artifact.Artifact{
+		ID:        p.artifactStore.NewID(),
+		TaskID:    taskID,
+		Type:      artifact.TypeJSON,
+		Name:      "novel_quality_report.json",
+		Path:      "quality/novel_quality_report.json",
+		SizeBytes: int64(len(reportJSON)),
+		Metadata: map[string]interface{}{
+			"overall_score":            report.OverallScore,
+			"chapter_count":            report.ChapterCount,
+			"total_words":              report.TotalWords,
+			"target_words":             report.TargetWords,
+			"validator_pass_rate":      report.ValidatorPassRate,
+			"weighted_validator_score": report.WeightedValidatorScore,
+			"final_audit_passed":       report.FinalAuditPassed,
+			"quality_gate_status":      report.QualityGateStatus,
+			"blocking_reasons":         report.BlockingReasons,
+			"warning_reasons":          report.WarningReasons,
+			"input_hash":               report.InputHash,
+			"payload":                  string(reportJSON),
 		},
 	}
 	return p.artifactStore.Create(ctx, art)

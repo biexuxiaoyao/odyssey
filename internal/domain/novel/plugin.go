@@ -1208,8 +1208,15 @@ func (p *Plugin) completedHook() fsm.Hook {
 				logRemainingAuditIssues(report)
 			}
 
+			qualityReport := p.EvaluateNovelQuality(ctx, report)
+			qualitySummary := qualityReport.SummaryView()
+			report.Quality = &qualitySummary
+
 			// Store audit report as artifact.
 			if p.artifactStore != nil {
+				if err := p.storeNovelQualityReport(ctx, input.TaskID, qualityReport); err != nil {
+					return fsm.HookOutput{}, fmt.Errorf("store novel quality report: %w", err)
+				}
 				reportJSON := report.JSON()
 				art := artifact.Artifact{
 					ID:        p.artifactStore.NewID(),
@@ -1386,6 +1393,10 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 				len(closureReport.PlotThreadsAdvanced),
 				len(closureReport.PlotThreadsStalled),
 				closureReport.QualityGatePassed)
+		}
+		qualityReport := p.EvaluateChapterQuality(ctx, chapterNum, text, closureReport)
+		if err := p.storeChapterQualityReport(ctx, input.TaskID, qualityReport); err != nil {
+			fmt.Printf("  ⚠ quality report ch%02d: %v\n", chapterNum, err)
 		}
 	}
 

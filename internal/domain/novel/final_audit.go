@@ -163,23 +163,23 @@ func buildChapterRewriteFeedback(chapterNum int, issues []string) string {
 // InterventionProposal describes a recommended narrative intervention
 // identified by the full world audit.
 type InterventionProposal struct {
-	Type        string `json:"type"`         // foreshadow/escalate/plant_theme/cool_down
+	Type        string `json:"type"` // foreshadow/escalate/plant_theme/cool_down
 	TargetChar  string `json:"target_character"`
-	Priority    string `json:"priority"`     // critical/high/medium/low
+	Priority    string `json:"priority"` // critical/high/medium/low
 	Description string `json:"description"`
 }
 
 // GranularityFinding describes a missing-event or insufficient-cause
 // finding from the granularity audit pass.
 type GranularityFinding struct {
-	Type    string `json:"type"`     // missing_event/missing_trace/insufficient_cause
+	Type    string `json:"type"` // missing_event/missing_trace/insufficient_cause
 	Chapter int    `json:"chapter"`
 	Detail  string `json:"detail"`
 }
 
 // AuditSuggestion is a self-heal recommendation from the full audit.
 type AuditSuggestion struct {
-	Category   string `json:"category"`   // health/intervention/granularity
+	Category   string `json:"category"` // health/intervention/granularity
 	Priority   string `json:"priority"`
 	Suggestion string `json:"suggestion"` // "message" from Python AuditSuggestion
 }
@@ -226,6 +226,7 @@ type FinalAuditReport struct {
 	InterventionProposals   []InterventionProposal `json:"intervention_proposals,omitempty"`
 	GranularityFindings     []GranularityFinding   `json:"granularity_findings,omitempty"`
 	SelfHealSuggestions     []AuditSuggestion      `json:"self_heal_suggestions,omitempty"`
+	Quality                 *NovelQualitySummary   `json:"quality,omitempty"`
 
 	Passed  bool   `json:"passed"`
 	Summary string `json:"summary"`
@@ -834,49 +835,49 @@ func (p *Plugin) runWEFinalAudit(ctx context.Context) ([]CognitiveClosureGap, []
 	if err == nil && weResult != nil {
 		// Store parsed result on plugin for completedHook to consume
 		p.lastFullAuditReport = &struct {
-			OK           bool   `json:"ok"`
-			WorldID      string `json:"world_id"`
-			Status       string `json:"status"`
-			InputHash    string `json:"input_hash"`
+			OK            bool   `json:"ok"`
+			WorldID       string `json:"world_id"`
+			Status        string `json:"status"`
+			InputHash     string `json:"input_hash"`
 			EventHeadHash string `json:"event_head_hash"`
-			AuditReport  struct {
-				WorldID               string                  `json:"world_id"`
-				Status                string                  `json:"status"`
-				HealthReport          json.RawMessage         `json:"health_report"`
-				ChapterAudit          json.RawMessage         `json:"chapter_audit"`
-				InterventionProposals []InterventionProposal  `json:"intervention_proposals"`
-				Suggestions           []AuditSuggestion       `json:"suggestions"`
-				CriticalCount         int                     `json:"critical_count"`
-				WarningCount          int                     `json:"warning_count"`
-				InfoCount             int                     `json:"info_count"`
-				InputHash             string                  `json:"input_hash"`
-				EventHeadHash         string                  `json:"event_head_hash"`
+			AuditReport   struct {
+				WorldID               string                 `json:"world_id"`
+				Status                string                 `json:"status"`
+				HealthReport          json.RawMessage        `json:"health_report"`
+				ChapterAudit          json.RawMessage        `json:"chapter_audit"`
+				InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+				Suggestions           []AuditSuggestion      `json:"suggestions"`
+				CriticalCount         int                    `json:"critical_count"`
+				WarningCount          int                    `json:"warning_count"`
+				InfoCount             int                    `json:"info_count"`
+				InputHash             string                 `json:"input_hash"`
+				EventHeadHash         string                 `json:"event_head_hash"`
 			} `json:"audit_report"`
 			// Legacy flat fields
-			CognitiveGaps        []CognitiveClosureGap  `json:"cognitive_gaps"`
-			NeverRevealLeaks     []NeverRevealFactLeak  `json:"never_reveal_leaks"`
-			HealthReport         json.RawMessage        `json:"health_report"`
+			CognitiveGaps         []CognitiveClosureGap  `json:"cognitive_gaps"`
+			NeverRevealLeaks      []NeverRevealFactLeak  `json:"never_reveal_leaks"`
+			HealthReport          json.RawMessage        `json:"health_report"`
 			InterventionProposals []InterventionProposal `json:"intervention_proposals"`
 			GranularityFindings   []GranularityFinding   `json:"granularity_findings"`
 			SelfHealSuggestions   []AuditSuggestion      `json:"self_heal_suggestions"`
 		}{
-			OK:           weResult.OK,
-			WorldID:      weResult.WorldID,
-			Status:       weResult.Status,
-			InputHash:    weResult.InputHash,
+			OK:            weResult.OK,
+			WorldID:       weResult.WorldID,
+			Status:        weResult.Status,
+			InputHash:     weResult.InputHash,
 			EventHeadHash: weResult.EventHeadHash,
 			AuditReport: struct {
-				WorldID               string                  `json:"world_id"`
-				Status                string                  `json:"status"`
-				HealthReport          json.RawMessage         `json:"health_report"`
-				ChapterAudit          json.RawMessage         `json:"chapter_audit"`
-				InterventionProposals []InterventionProposal  `json:"intervention_proposals"`
-				Suggestions           []AuditSuggestion       `json:"suggestions"`
-				CriticalCount         int                     `json:"critical_count"`
-				WarningCount          int                     `json:"warning_count"`
-				InfoCount             int                     `json:"info_count"`
-				InputHash             string                  `json:"input_hash"`
-				EventHeadHash         string                  `json:"event_head_hash"`
+				WorldID               string                 `json:"world_id"`
+				Status                string                 `json:"status"`
+				HealthReport          json.RawMessage        `json:"health_report"`
+				ChapterAudit          json.RawMessage        `json:"chapter_audit"`
+				InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+				Suggestions           []AuditSuggestion      `json:"suggestions"`
+				CriticalCount         int                    `json:"critical_count"`
+				WarningCount          int                    `json:"warning_count"`
+				InfoCount             int                    `json:"info_count"`
+				InputHash             string                 `json:"input_hash"`
+				EventHeadHash         string                 `json:"event_head_hash"`
 			}{
 				WorldID:       weResult.WorldID,
 				Status:        weResult.Status,
