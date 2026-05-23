@@ -63,6 +63,21 @@ func TestRunWritesQualityReport(t *testing.T) {
 	if report.MotifContinuity == nil {
 		t.Fatal("expected motif_continuity in JSON report")
 	}
+	if report.StructuralReview == nil {
+		t.Fatal("expected structural_review in JSON report")
+	}
+	if report.CharacterArc == nil {
+		t.Fatal("expected character_arc in JSON report")
+	}
+	if report.ForeshadowPayoff == nil {
+		t.Fatal("expected foreshadow_payoff in JSON report")
+	}
+	if report.PacingReview == nil {
+		t.Fatal("expected pacing_review in JSON report")
+	}
+	if report.RevisionPlan == nil {
+		t.Fatal("expected revision_plan in JSON report")
+	}
 
 	summaryPath := filepath.Join(dir, "quality", "summary.txt")
 	if err := run(context.Background(), []string{"-chapters", chaptersDir, "-format", "summary", "-out", summaryPath}); err != nil {
@@ -72,7 +87,7 @@ func TestRunWritesQualityReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(summary), "Novel Quality Summary") || !strings.Contains(string(summary), "Quality gate:") || !strings.Contains(string(summary), "Recommendations:") || !strings.Contains(string(summary), "Lowest chapters:") || !strings.Contains(string(summary), "Affective score:") || !strings.Contains(string(summary), "Reader retention risk:") || !strings.Contains(string(summary), "Emotional payoff risk:") || !strings.Contains(string(summary), "Relationship score:") || !strings.Contains(string(summary), "Relationship arc risk:") || !strings.Contains(string(summary), "Weakest relationship chapters:") || !strings.Contains(string(summary), "Style score:") || !strings.Contains(string(summary), "Style risk:") || !strings.Contains(string(summary), "Weakest style chapters:") || !strings.Contains(string(summary), "Motif score:") || !strings.Contains(string(summary), "Motif risk:") || !strings.Contains(string(summary), "Underpaid motifs:") || !strings.Contains(string(summary), "Weakest motif chapters:") || !strings.Contains(string(summary), "Release stage:") || !strings.Contains(string(summary), "Readiness score:") || !strings.Contains(string(summary), "Estimated revision rounds:") {
+	if !strings.Contains(string(summary), "Novel Quality Summary") || !strings.Contains(string(summary), "Quality gate:") || !strings.Contains(string(summary), "Recommendations:") || !strings.Contains(string(summary), "Lowest chapters:") || !strings.Contains(string(summary), "Affective score:") || !strings.Contains(string(summary), "Reader retention risk:") || !strings.Contains(string(summary), "Emotional payoff risk:") || !strings.Contains(string(summary), "Relationship score:") || !strings.Contains(string(summary), "Relationship arc risk:") || !strings.Contains(string(summary), "Weakest relationship chapters:") || !strings.Contains(string(summary), "Style score:") || !strings.Contains(string(summary), "Style risk:") || !strings.Contains(string(summary), "Weakest style chapters:") || !strings.Contains(string(summary), "Motif score:") || !strings.Contains(string(summary), "Motif risk:") || !strings.Contains(string(summary), "Underpaid motifs:") || !strings.Contains(string(summary), "Weakest motif chapters:") || !strings.Contains(string(summary), "Structural score:") || !strings.Contains(string(summary), "Structural risk:") || !strings.Contains(string(summary), "Weakest structural chapters:") || !strings.Contains(string(summary), "Character arc score:") || !strings.Contains(string(summary), "Character arc risk:") || !strings.Contains(string(summary), "Weakest character beats:") || !strings.Contains(string(summary), "Stalled character arcs:") || !strings.Contains(string(summary), "Foreshadow payoff score:") || !strings.Contains(string(summary), "Foreshadow payoff risk:") || !strings.Contains(string(summary), "Underpaid foreshadowing:") || !strings.Contains(string(summary), "Pacing score:") || !strings.Contains(string(summary), "Pacing risk:") || !strings.Contains(string(summary), "Weakest pacing chapters:") || !strings.Contains(string(summary), "Low momentum streaks:") || !strings.Contains(string(summary), "Revision priority:") || !strings.Contains(string(summary), "Revision estimated rounds:") || !strings.Contains(string(summary), "Top revision tasks:") || !strings.Contains(string(summary), "Release stage:") || !strings.Contains(string(summary), "Readiness score:") || !strings.Contains(string(summary), "Estimated revision rounds:") {
 		t.Fatalf("unexpected summary output:\n%s", string(summary))
 	}
 }

@@ -77,5 +77,59 @@ type MotifCoverageCell = noveldomain.MotifCoverageCell
 // MotifArcPoint 委托给 internal/domain/novel
 type MotifArcPoint = noveldomain.MotifArcPoint
 
+// StructuralReview 委托给 internal/domain/novel
+type StructuralReview = noveldomain.StructuralReview
+
+// ChapterStructureReport 委托给 internal/domain/novel
+type ChapterStructureReport = noveldomain.ChapterStructureReport
+
+// StructuralActPoint 委托给 internal/domain/novel
+type StructuralActPoint = noveldomain.StructuralActPoint
+
+// StructuralStagePoint 委托给 internal/domain/novel
+type StructuralStagePoint = noveldomain.StructuralStagePoint
+
+// CharacterArcReview 委托给 internal/domain/novel
+type CharacterArcReview = noveldomain.CharacterArcReview
+
+// CharacterArcReport 委托给 internal/domain/novel
+type CharacterArcReport = noveldomain.CharacterArcReport
+
+// CharacterBeatReport 委托给 internal/domain/novel
+type CharacterBeatReport = noveldomain.CharacterBeatReport
+
+// CharacterGrowthPoint 委托给 internal/domain/novel
+type CharacterGrowthPoint = noveldomain.CharacterGrowthPoint
+
+// ForeshadowPayoffReview 委托给 internal/domain/novel
+type ForeshadowPayoffReview = noveldomain.ForeshadowPayoffReview
+
+// ForeshadowPayoffItem 委托给 internal/domain/novel
+type ForeshadowPayoffItem = noveldomain.ForeshadowPayoffItem
+
+// ForeshadowPayoffPoint 委托给 internal/domain/novel
+type ForeshadowPayoffPoint = noveldomain.ForeshadowPayoffPoint
+
+// PacingReview 委托给 internal/domain/novel
+type PacingReview = noveldomain.PacingReview
+
+// ChapterPacingReport 委托给 internal/domain/novel
+type ChapterPacingReport = noveldomain.ChapterPacingReport
+
+// PacingStreak 委托给 internal/domain/novel
+type PacingStreak = noveldomain.PacingStreak
+
+// RevisionPlan 委托给 internal/domain/novel
+type RevisionPlan = noveldomain.RevisionPlan
+
+// RevisionRound 委托给 internal/domain/novel
+type RevisionRound = noveldomain.RevisionRound
+
+// RevisionTask 委托给 internal/domain/novel
+type RevisionTask = noveldomain.RevisionTask
+
+// RevisionCategoryRank 委托给 internal/domain/novel
+type RevisionCategoryRank = noveldomain.RevisionCategoryRank
+
 // ChapterValidator 委托给 internal/domain/novel
 type ChapterValidator = noveldomain.ChapterValidator

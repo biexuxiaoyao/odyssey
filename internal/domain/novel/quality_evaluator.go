@@ -41,7 +41,12 @@ type NovelQualityReport struct {
 	RelationshipArc        *RelationshipArcReview     `json:"relationship_arc,omitempty"`
 	StyleConsistency       *StyleConsistencyReview    `json:"style_consistency,omitempty"`
 	MotifContinuity        *MotifContinuityReview     `json:"motif_continuity,omitempty"`
+	StructuralReview       *StructuralReview          `json:"structural_review,omitempty"`
+	CharacterArc           *CharacterArcReview        `json:"character_arc,omitempty"`
+	ForeshadowPayoff       *ForeshadowPayoffReview    `json:"foreshadow_payoff,omitempty"`
+	PacingReview           *PacingReview              `json:"pacing_review,omitempty"`
 	ReleaseReadiness       *ReleaseReadinessReview    `json:"release_readiness,omitempty"`
+	RevisionPlan           *RevisionPlan              `json:"revision_plan,omitempty"`
 	Chapters               []ChapterQualityReport     `json:"chapters"`
 	Recommendations        []QualityRecommendation    `json:"recommendations"`
 	Summary                string                     `json:"summary"`
@@ -112,24 +117,32 @@ type FinalAuditIssueCounts struct {
 }
 
 type QualityCharts struct {
-	ChapterScoreTrend      []ChapterScorePoint      `json:"chapter_score_trend"`
-	ChapterComponentBars   []ChapterComponentPoint  `json:"chapter_component_bars"`
-	ValidatorHeatmap       []ValidatorHeatmapCell   `json:"validator_heatmap"`
-	FinalAuditIssueBars    []IssueCountPoint        `json:"final_audit_issue_bars"`
-	WorldEngineHealthRadar []NamedScorePoint        `json:"world_engine_health_radar,omitempty"`
-	KeyDetailCoverageTrend []ChapterCoveragePoint   `json:"key_detail_coverage_trend"`
-	ClosureTimeline        []ChapterClosurePoint    `json:"closure_timeline"`
-	EmotionCurve           []EmotionCurvePoint      `json:"emotion_curve,omitempty"`
-	RelationshipTension    []ChapterScorePoint      `json:"relationship_tension_curve,omitempty"`
-	AudienceAlignmentBars  []AudienceAlignmentPoint `json:"audience_alignment_bars,omitempty"`
-	RelationshipStageCurve []RelationshipStagePoint `json:"relationship_stage_curve,omitempty"`
-	RelationshipArcTension []ChapterScorePoint      `json:"relationship_arc_tension_curve,omitempty"`
-	RelationshipPayoff     []ChapterScorePoint      `json:"relationship_payoff_curve,omitempty"`
-	StyleSensoryDensity    []ChapterScorePoint      `json:"style_sensory_density_curve,omitempty"`
-	StyleSummaryTone       []ChapterScorePoint      `json:"style_summary_tone_curve,omitempty"`
-	StyleRepetitionRisk    []ChapterScorePoint      `json:"style_repetition_risk_curve,omitempty"`
-	MotifCoverageMatrix    []MotifCoverageCell      `json:"motif_coverage_matrix,omitempty"`
-	MotifArcCurve          []MotifArcPoint          `json:"motif_arc_curve,omitempty"`
+	ChapterScoreTrend        []ChapterScorePoint      `json:"chapter_score_trend"`
+	ChapterComponentBars     []ChapterComponentPoint  `json:"chapter_component_bars"`
+	ValidatorHeatmap         []ValidatorHeatmapCell   `json:"validator_heatmap"`
+	FinalAuditIssueBars      []IssueCountPoint        `json:"final_audit_issue_bars"`
+	WorldEngineHealthRadar   []NamedScorePoint        `json:"world_engine_health_radar,omitempty"`
+	KeyDetailCoverageTrend   []ChapterCoveragePoint   `json:"key_detail_coverage_trend"`
+	ClosureTimeline          []ChapterClosurePoint    `json:"closure_timeline"`
+	EmotionCurve             []EmotionCurvePoint      `json:"emotion_curve,omitempty"`
+	RelationshipTension      []ChapterScorePoint      `json:"relationship_tension_curve,omitempty"`
+	AudienceAlignmentBars    []AudienceAlignmentPoint `json:"audience_alignment_bars,omitempty"`
+	RelationshipStageCurve   []RelationshipStagePoint `json:"relationship_stage_curve,omitempty"`
+	RelationshipArcTension   []ChapterScorePoint      `json:"relationship_arc_tension_curve,omitempty"`
+	RelationshipPayoff       []ChapterScorePoint      `json:"relationship_payoff_curve,omitempty"`
+	StyleSensoryDensity      []ChapterScorePoint      `json:"style_sensory_density_curve,omitempty"`
+	StyleSummaryTone         []ChapterScorePoint      `json:"style_summary_tone_curve,omitempty"`
+	StyleRepetitionRisk      []ChapterScorePoint      `json:"style_repetition_risk_curve,omitempty"`
+	MotifCoverageMatrix      []MotifCoverageCell      `json:"motif_coverage_matrix,omitempty"`
+	MotifArcCurve            []MotifArcPoint          `json:"motif_arc_curve,omitempty"`
+	ActCurve                 []StructuralActPoint     `json:"act_curve,omitempty"`
+	StructureStageCurve      []StructuralStagePoint   `json:"structure_stage_curve,omitempty"`
+	CharacterChangeCurve     []CharacterGrowthPoint   `json:"character_change_curve,omitempty"`
+	ForeshadowPayoffTimeline []ForeshadowPayoffPoint  `json:"foreshadow_payoff_timeline,omitempty"`
+	EventDensityCurve        []ChapterScorePoint      `json:"event_density_curve,omitempty"`
+	EmotionalDensityCurve    []ChapterScorePoint      `json:"emotional_density_curve,omitempty"`
+	DialogueRatioCurve       []ChapterScorePoint      `json:"dialogue_ratio_curve,omitempty"`
+	RevisionWorkload         []RevisionCategoryRank   `json:"revision_workload,omitempty"`
 }
 
 type ChapterScorePoint struct {
@@ -318,11 +331,17 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.RelationshipArc = p.EvaluateRelationshipArcReview()
 	qualityReport.StyleConsistency = p.EvaluateStyleConsistencyReview()
 	qualityReport.MotifContinuity = p.EvaluateMotifContinuityReview()
+	qualityReport.StructuralReview = p.EvaluateStructuralReview(chapters)
+	qualityReport.CharacterArc = p.EvaluateCharacterArcReview()
+	qualityReport.ForeshadowPayoff = p.EvaluateForeshadowPayoffReview(report)
+	qualityReport.PacingReview = p.EvaluatePacingReview(chapters)
 	qualityReport.QualityGateStatus, qualityReport.BlockingReasons, qualityReport.WarningReasons = evaluateSoftQualityGate(qualityReport)
 	qualityReport.ReleaseReadiness = BuildReleaseReadinessReview(qualityReport)
+	qualityReport.Recommendations = buildQualityRecommendations(qualityReport)
+	qualityReport.RevisionPlan = BuildRevisionPlan(qualityReport)
+	qualityReport.Recommendations = append(qualityReport.Recommendations, buildRevisionPlanRecommendations(qualityReport.RevisionPlan)...)
 	qualityReport.Charts = buildQualityCharts(qualityReport)
 	qualityReport.MetricLayers = buildQualityMetricLayers(qualityReport)
-	qualityReport.Recommendations = buildQualityRecommendations(qualityReport)
 	qualityReport.InputHash = p.qualityInputHash(report, chapters)
 	qualityReport.Summary = fmt.Sprintf("Novel quality: %.1f/100 across %d chapters, validator pass %.0f%%, affective %.1f, release %s, final audit issues %d",
 		qualityReport.OverallScore, qualityReport.ChapterCount, qualityReport.ValidatorPassRate*100, qualityReport.AffectiveQuality.OverallScore, qualityReport.ReleaseReadiness.Stage, qualityReport.FinalAuditIssueCounts.total())
@@ -498,6 +517,24 @@ func buildQualityCharts(report NovelQualityReport) QualityCharts {
 		charts.MotifCoverageMatrix = report.MotifContinuity.CoverageMatrix
 		charts.MotifArcCurve = report.MotifContinuity.MotifArcCurve
 	}
+	if report.StructuralReview != nil {
+		charts.ActCurve = report.StructuralReview.ActCurve
+		charts.StructureStageCurve = report.StructuralReview.StageCurve
+	}
+	if report.CharacterArc != nil {
+		charts.CharacterChangeCurve = report.CharacterArc.CharacterChangeCurve
+	}
+	if report.ForeshadowPayoff != nil {
+		charts.ForeshadowPayoffTimeline = report.ForeshadowPayoff.Timeline
+	}
+	if report.PacingReview != nil {
+		charts.EventDensityCurve = report.PacingReview.EventDensityCurve
+		charts.EmotionalDensityCurve = report.PacingReview.EmotionalDensityCurve
+		charts.DialogueRatioCurve = report.PacingReview.DialogueRatioCurve
+	}
+	if report.RevisionPlan != nil {
+		charts.RevisionWorkload = report.RevisionPlan.CategoryPriorities
+	}
 	return charts
 }
 
@@ -544,6 +581,18 @@ func evaluateSoftQualityGate(report NovelQualityReport) (string, []string, []str
 	}
 	if report.MotifContinuity != nil && report.MotifContinuity.MotifRisk == "high" {
 		warnings = append(warnings, "motif continuity risk is high")
+	}
+	if report.StructuralReview != nil && report.StructuralReview.StructuralRisk == "high" {
+		warnings = append(warnings, "structural review risk is high")
+	}
+	if report.CharacterArc != nil && report.CharacterArc.CharacterArcRisk == "high" {
+		warnings = append(warnings, "character arc risk is high")
+	}
+	if report.ForeshadowPayoff != nil && report.ForeshadowPayoff.PayoffRisk == "high" {
+		warnings = append(warnings, "foreshadow payoff risk is high")
+	}
+	if report.PacingReview != nil && report.PacingReview.PacingRisk == "high" {
+		warnings = append(warnings, "pacing risk is high")
 	}
 	for _, chapter := range report.Chapters {
 		if chapter.RuneCount == 0 {
@@ -613,6 +662,18 @@ func buildQualityRecommendations(report NovelQualityReport) []QualityRecommendat
 	if report.MotifContinuity != nil {
 		recommendations = append(recommendations, buildMotifRecommendations(report.MotifContinuity)...)
 	}
+	if report.StructuralReview != nil {
+		recommendations = append(recommendations, buildStructuralRecommendations(report.StructuralReview)...)
+	}
+	if report.CharacterArc != nil {
+		recommendations = append(recommendations, buildCharacterArcRecommendations(report.CharacterArc)...)
+	}
+	if report.ForeshadowPayoff != nil {
+		recommendations = append(recommendations, buildForeshadowPayoffRecommendations(report.ForeshadowPayoff)...)
+	}
+	if report.PacingReview != nil {
+		recommendations = append(recommendations, buildPacingRecommendations(report.PacingReview)...)
+	}
 	if report.ReleaseReadiness != nil {
 		recommendations = append(recommendations, buildReleaseReadinessRecommendations(report.ReleaseReadiness)...)
 	}
@@ -656,6 +717,15 @@ func buildQualityMetricLayers(report NovelQualityReport) QualityMetricLayers {
 	if report.WorldEngineMetrics != nil && report.WorldEngineMetrics.HealthOverallScore > 0 {
 		whiteBoxSignals["world_engine_health"] = round2(report.WorldEngineMetrics.HealthOverallScore * 100)
 	}
+	if report.StructuralReview != nil {
+		whiteBoxSignals["structural_review_score"] = report.StructuralReview.OverallScore
+	}
+	if report.ForeshadowPayoff != nil {
+		whiteBoxSignals["foreshadow_payoff_score"] = report.ForeshadowPayoff.OverallScore
+	}
+	if report.RevisionPlan != nil {
+		whiteBoxSignals["revision_plan_clearance_score"] = revisionPlanClearanceScore(report.RevisionPlan)
+	}
 	blackBoxSignals := map[string]float64{
 		"target_word_ratio":            round2(math.Min(report.TargetWordRatio, 1) * 100),
 		"length_completion_score":      round2(math.Min(report.TargetWordRatio, 1) * 100),
@@ -674,6 +744,15 @@ func buildQualityMetricLayers(report NovelQualityReport) QualityMetricLayers {
 	}
 	if report.MotifContinuity != nil {
 		blackBoxSignals["motif_continuity_score"] = report.MotifContinuity.OverallScore
+	}
+	if report.CharacterArc != nil {
+		blackBoxSignals["character_arc_score"] = report.CharacterArc.OverallScore
+	}
+	if report.ForeshadowPayoff != nil {
+		blackBoxSignals["emotional_payoff_score"] = report.ForeshadowPayoff.EmotionalPayoffScore
+	}
+	if report.PacingReview != nil {
+		blackBoxSignals["pacing_score"] = report.PacingReview.OverallScore
 	}
 	return QualityMetricLayers{
 		WhiteBox: QualityLayerMetrics{Score: averageSignalScore(whiteBoxSignals), Signals: whiteBoxSignals},

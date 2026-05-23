@@ -52,6 +52,14 @@ type ReleaseReadinessSignals struct {
 	StyleConsistencyRisk   string  `json:"style_consistency_risk"`
 	MotifContinuityScore   float64 `json:"motif_continuity_score"`
 	MotifContinuityRisk    string  `json:"motif_continuity_risk"`
+	StructuralScore        float64 `json:"structural_score"`
+	StructuralRisk         string  `json:"structural_risk"`
+	CharacterArcScore      float64 `json:"character_arc_score"`
+	CharacterArcRisk       string  `json:"character_arc_risk"`
+	ForeshadowPayoffScore  float64 `json:"foreshadow_payoff_score"`
+	ForeshadowPayoffRisk   string  `json:"foreshadow_payoff_risk"`
+	PacingScore            float64 `json:"pacing_score"`
+	PacingRisk             string  `json:"pacing_risk"`
 	QualityGateStatus      string  `json:"quality_gate_status"`
 }
 
@@ -97,6 +105,34 @@ func BuildReleaseReadinessReview(report NovelQualityReport) *ReleaseReadinessRev
 		signals.MotifContinuityScore = 100
 		signals.MotifContinuityRisk = "low"
 	}
+	if report.StructuralReview != nil {
+		signals.StructuralScore = report.StructuralReview.OverallScore
+		signals.StructuralRisk = report.StructuralReview.StructuralRisk
+	} else {
+		signals.StructuralScore = 100
+		signals.StructuralRisk = "low"
+	}
+	if report.CharacterArc != nil {
+		signals.CharacterArcScore = report.CharacterArc.OverallScore
+		signals.CharacterArcRisk = report.CharacterArc.CharacterArcRisk
+	} else {
+		signals.CharacterArcScore = 100
+		signals.CharacterArcRisk = "low"
+	}
+	if report.ForeshadowPayoff != nil {
+		signals.ForeshadowPayoffScore = report.ForeshadowPayoff.OverallScore
+		signals.ForeshadowPayoffRisk = report.ForeshadowPayoff.PayoffRisk
+	} else {
+		signals.ForeshadowPayoffScore = 100
+		signals.ForeshadowPayoffRisk = "low"
+	}
+	if report.PacingReview != nil {
+		signals.PacingScore = report.PacingReview.OverallScore
+		signals.PacingRisk = report.PacingReview.PacingRisk
+	} else {
+		signals.PacingScore = 100
+		signals.PacingRisk = "low"
+	}
 
 	review := &ReleaseReadinessReview{
 		Version:       releaseReadinessVersion,
@@ -131,17 +167,33 @@ func releaseReadinessScore(signals ReleaseReadinessSignals) float64 {
 	if motifScore == 0 {
 		motifScore = 100
 	}
-	return round2(lengthScore*0.2 + signals.OverallScore*0.16 + signals.WeightedValidatorScore*0.12 + signals.ValidatorPassRate*100*0.08 + signals.ClosureScoreAvg*100*0.08 + finalAuditScore*0.1 + affectiveScore*0.07 + relationshipScore*0.07 + styleScore*0.06 + motifScore*0.06)
+	structuralScore := signals.StructuralScore
+	if structuralScore == 0 {
+		structuralScore = 100
+	}
+	characterScore := signals.CharacterArcScore
+	if characterScore == 0 {
+		characterScore = 100
+	}
+	foreshadowScore := signals.ForeshadowPayoffScore
+	if foreshadowScore == 0 {
+		foreshadowScore = 100
+	}
+	pacingScore := signals.PacingScore
+	if pacingScore == 0 {
+		pacingScore = 100
+	}
+	return round2(lengthScore*0.16 + signals.OverallScore*0.15 + signals.WeightedValidatorScore*0.12 + signals.ValidatorPassRate*100*0.08 + signals.ClosureScoreAvg*100*0.08 + finalAuditScore*0.1 + affectiveScore*0.07 + relationshipScore*0.07 + styleScore*0.06 + motifScore*0.05 + structuralScore*0.02 + characterScore*0.015 + foreshadowScore*0.015 + pacingScore*0.01)
 }
 
 func releaseReadinessStage(signals ReleaseReadinessSignals, score float64) string {
 	if signals.TargetWordRatio < 0.4 || signals.QualityGateStatus == "fail" {
 		return "outline_draft"
 	}
-	if score < 70 || signals.TargetWordRatio < 0.7 || signals.ValidatorPassRate < 0.8 || signals.ClosureScoreAvg < 0.7 || signals.FinalAuditIssueCount > 5 || signals.ReaderRetentionRisk == "high" || signals.EmotionalPayoffRisk == "high" || signals.RelationshipArcRisk == "high" || signals.StyleConsistencyRisk == "high" || signals.MotifContinuityRisk == "high" {
+	if score < 70 || signals.TargetWordRatio < 0.7 || signals.ValidatorPassRate < 0.8 || signals.ClosureScoreAvg < 0.7 || signals.FinalAuditIssueCount > 5 || signals.ReaderRetentionRisk == "high" || signals.EmotionalPayoffRisk == "high" || signals.RelationshipArcRisk == "high" || signals.StyleConsistencyRisk == "high" || signals.MotifContinuityRisk == "high" || signals.StructuralRisk == "high" || signals.CharacterArcRisk == "high" || signals.ForeshadowPayoffRisk == "high" || signals.PacingRisk == "high" {
 		return "rough_draft"
 	}
-	if score < 82 || !signals.FinalAuditPassed || signals.FinalAuditIssueCount > 0 || signals.ReaderRetentionRisk == "medium" || signals.EmotionalPayoffRisk == "medium" || signals.RelationshipArcRisk == "medium" || signals.StyleConsistencyRisk == "medium" || signals.MotifContinuityRisk == "medium" {
+	if score < 82 || !signals.FinalAuditPassed || signals.FinalAuditIssueCount > 0 || signals.ReaderRetentionRisk == "medium" || signals.EmotionalPayoffRisk == "medium" || signals.RelationshipArcRisk == "medium" || signals.StyleConsistencyRisk == "medium" || signals.MotifContinuityRisk == "medium" || signals.StructuralRisk == "medium" || signals.CharacterArcRisk == "medium" || signals.ForeshadowPayoffRisk == "medium" || signals.PacingRisk == "medium" {
 		return "revision_ready"
 	}
 	if score < 92 || signals.TargetWordRatio < 0.95 || signals.KeyDetailCoverage < 0.98 {
@@ -181,6 +233,18 @@ func releaseReadinessRisks(signals ReleaseReadinessSignals) []ReleaseReadinessRi
 	if signals.MotifContinuityRisk != "" && signals.MotifContinuityRisk != "low" {
 		risks = append(risks, ReleaseReadinessRisk{Severity: riskSeverity(signals.MotifContinuityRisk), Category: "motif_continuity", Message: fmt.Sprintf("主题与意象连续性风险为 %s。", signals.MotifContinuityRisk)})
 	}
+	if signals.StructuralRisk != "" && signals.StructuralRisk != "low" {
+		risks = append(risks, ReleaseReadinessRisk{Severity: riskSeverity(signals.StructuralRisk), Category: "structure", Message: fmt.Sprintf("整书结构风险为 %s。", signals.StructuralRisk)})
+	}
+	if signals.CharacterArcRisk != "" && signals.CharacterArcRisk != "low" {
+		risks = append(risks, ReleaseReadinessRisk{Severity: riskSeverity(signals.CharacterArcRisk), Category: "character_arc", Message: fmt.Sprintf("人物弧线风险为 %s。", signals.CharacterArcRisk)})
+	}
+	if signals.ForeshadowPayoffRisk != "" && signals.ForeshadowPayoffRisk != "low" {
+		risks = append(risks, ReleaseReadinessRisk{Severity: riskSeverity(signals.ForeshadowPayoffRisk), Category: "foreshadow_payoff", Message: fmt.Sprintf("伏笔回报风险为 %s。", signals.ForeshadowPayoffRisk)})
+	}
+	if signals.PacingRisk != "" && signals.PacingRisk != "low" {
+		risks = append(risks, ReleaseReadinessRisk{Severity: riskSeverity(signals.PacingRisk), Category: "pacing", Message: fmt.Sprintf("节奏风险为 %s。", signals.PacingRisk)})
+	}
 	sort.SliceStable(risks, func(i, j int) bool { return riskRank(risks[i].Severity) > riskRank(risks[j].Severity) })
 	if len(risks) > 5 {
 		return risks[:5]
@@ -206,6 +270,18 @@ func releaseRevisionPriorities(report NovelQualityReport, signals ReleaseReadine
 			continue
 		}
 		priorities = append(priorities, RevisionPriority{Priority: "P1", Category: "chapter_quality", Chapter: chapter.Chapter, Title: chapter.Title, Action: fmt.Sprintf("重修 ch%02d：补正文体量、KeyDetails 命中和 closure；当前 %.1f。", chapter.Chapter, chapter.Score)})
+	}
+	if report.StructuralReview != nil && report.StructuralReview.StructuralRisk != "low" {
+		priorities = append(priorities, RevisionPriority{Priority: "P1", Category: "structure", Action: fmt.Sprintf("修复整书结构：middle sag %s，高潮强度 %.1f，结尾闭环 %.1f。", report.StructuralReview.MiddleSagRisk, report.StructuralReview.ClimaxStrength, report.StructuralReview.EndingClosureScore)})
+	}
+	if report.CharacterArc != nil && report.CharacterArc.CharacterArcRisk != "low" {
+		priorities = append(priorities, RevisionPriority{Priority: "P1", Category: "character_arc", Action: fmt.Sprintf("修复人物弧线：总分 %.1f，停滞弧线 %d 条。", report.CharacterArc.OverallScore, len(report.CharacterArc.StalledCharacterArcs))})
+	}
+	if report.ForeshadowPayoff != nil && report.ForeshadowPayoff.PayoffRisk != "low" {
+		priorities = append(priorities, RevisionPriority{Priority: "P1", Category: "foreshadow_payoff", Action: fmt.Sprintf("修复伏笔回报：总分 %.1f，未充分回报 %d 条。", report.ForeshadowPayoff.OverallScore, len(report.ForeshadowPayoff.UnderpaidShadows))})
+	}
+	if report.PacingReview != nil && report.PacingReview.PacingRisk != "low" {
+		priorities = append(priorities, RevisionPriority{Priority: "P1", Category: "pacing", Action: fmt.Sprintf("修复节奏：总分 %.1f，低动量连续段 %d 个。", report.PacingReview.OverallScore, len(report.PacingReview.LowMomentumStreaks))})
 	}
 	if report.AffectiveQuality != nil {
 		for _, chapter := range weakestAffectiveChapters(report.AffectiveQuality.ChapterReports, 3) {

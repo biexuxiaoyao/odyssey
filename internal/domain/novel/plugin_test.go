@@ -2357,6 +2357,301 @@ func TestReleaseReadinessReviewStagesAndRisks(t *testing.T) {
 	}
 }
 
+func TestStructuralReviewMarkersAndGoalAlignment(t *testing.T) {
+	p := NewPluginWithConfig(Config{
+		BatchCount:   3,
+		ChapterCount: 3,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "相遇", WordTarget: 20, EmotionalTarget: "第一次发现药味", KeyDetails: []string{"保温杯"}, BeatType: "meeting", PlotThreads: []ChapterThread{{Title: "药味联结", Status: "introduced"}}, Foreshadowing: []ChapterShadow{{Description: "保温杯回响", PlantedChapter: 1, PayoffChapter: 3}}},
+			{Number: 2, Title: "转折", WordTarget: 20, EmotionalTarget: "决定靠近", KeyDetails: []string{"宝塔路"}, BeatType: "midpoint", PlotThreads: []ChapterThread{{Title: "关系推进", Status: "progressed"}}},
+			{Number: 3, Title: "回响", WordTarget: 20, EmotionalTarget: "终于明白", KeyDetails: []string{"回响"}, BeatType: "resolution", PlotThreads: []ChapterThread{{Title: "药味联结", Status: "resolved"}}},
+		},
+	})
+	p.chapters = []string{
+		"保温杯 药味 发现 线索 铺垫",
+		"宝塔路 决定 靠近 改变 选择",
+		"回响 终于 明白 承认 继续活着 释然",
+	}
+	review := p.EvaluateStructuralReview([]ChapterQualityReport{
+		{Chapter: 1, TargetWordRatio: 1, ClosureScore: 0.6},
+		{Chapter: 2, TargetWordRatio: 1, ClosureScore: 0.7},
+		{Chapter: 3, TargetWordRatio: 1, ClosureScore: 0.9},
+	})
+	if !review.Deterministic || review.Version != structuralReviewVersion {
+		t.Fatalf("unexpected structural review header: %+v", review)
+	}
+	if len(review.ChapterReports) != 3 || len(review.ActCurve) == 0 || len(review.StageCurve) != 3 {
+		t.Fatalf("expected structural chapter reports and curves: %+v", review)
+	}
+	if review.ClimaxStrength == 0 || review.EndingClosureScore == 0 {
+		t.Fatalf("expected climax and ending signals: %+v", review)
+	}
+	again := p.EvaluateStructuralReview([]ChapterQualityReport{
+		{Chapter: 1, TargetWordRatio: 1, ClosureScore: 0.6},
+		{Chapter: 2, TargetWordRatio: 1, ClosureScore: 0.7},
+		{Chapter: 3, TargetWordRatio: 1, ClosureScore: 0.9},
+	})
+	if string(mustJSON(review, t)) != string(mustJSON(again, t)) {
+		t.Fatal("expected deterministic structural review JSON")
+	}
+}
+
+func TestStructuralReviewInNovelReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   2,
+		ChapterCount: 2,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "一", WordTarget: 4, EmotionalTarget: "发现", KeyDetails: []string{"保温杯"}, BeatType: "setup"},
+			{Number: 2, Title: "二", WordTarget: 4, EmotionalTarget: "回响", KeyDetails: []string{"宝塔路"}, BeatType: "resolution"},
+		},
+	})
+	p.chapters = []string{"保温杯 发现 选择", "宝塔路 终于 明白 回响 继续活着"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if report.StructuralReview == nil {
+		t.Fatal("expected structural_review in novel report")
+	}
+	if len(report.Charts.ActCurve) == 0 || len(report.Charts.StructureStageCurve) != 2 {
+		t.Fatalf("expected structural chart data: %+v", report.Charts)
+	}
+	if _, ok := report.MetricLayers.WhiteBox.Signals["structural_review_score"]; !ok {
+		t.Fatal("expected structural review metric signal")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "structural_review") || !strings.Contains(data, "structure_stage_curve") {
+		t.Fatalf("expected structural JSON fields, got %s", data)
+	}
+}
+
+func TestCharacterArcReviewRequiredCharacters(t *testing.T) {
+	p := NewPluginWithConfig(Config{
+		BatchCount:   3,
+		ChapterCount: 3,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "药味", EmotionalTarget: "宋晚不追问", Characters: []ChapterChar{{Name: "宋晚", State: "不追问", POV: true}, {Name: "江辞", State: "沉默回避"}}},
+			{Number: 2, Title: "旁观", EmotionalTarget: "苏念北递出真相", Characters: []ChapterChar{{Name: "苏念北", State: "克制见证", POV: true}, {Name: "宋晚", State: "知道"}}},
+			{Number: 3, Title: "回响", EmotionalTarget: "终于承认并继续活着", Characters: []ChapterChar{{Name: "宋晚", State: "选择继续活着", POV: true}, {Name: "江辞", State: "问过并留下回响"}}},
+		},
+	})
+	p.chapters = []string{
+		"宋晚 心口 药味 不追 江辞 没说 等 保护",
+		"苏念北 递 真相 见证 不解释 尊重 宋晚 知道",
+		"宋晚 终于 明白 承认 选择 继续活着 江辞 问过 回响",
+	}
+	review := p.EvaluateCharacterArcReview()
+	if !review.Deterministic || review.Version != characterArcReviewVersion {
+		t.Fatalf("unexpected character arc review header: %+v", review)
+	}
+	if len(review.CharacterReports) != 3 || len(review.ChapterReports) != 9 || len(review.CharacterChangeCurve) == 0 {
+		t.Fatalf("expected required character reports and curve: %+v", review)
+	}
+	seen := map[string]bool{}
+	for _, report := range review.CharacterReports {
+		seen[report.Character] = true
+		if report.ArcScore == 0 {
+			t.Fatalf("expected non-zero arc score for %s: %+v", report.Character, report)
+		}
+	}
+	if !seen["宋晚"] || !seen["江辞"] || !seen["苏念北"] {
+		t.Fatalf("missing required characters: %+v", review.CharacterReports)
+	}
+	again := p.EvaluateCharacterArcReview()
+	if string(mustJSON(review, t)) != string(mustJSON(again, t)) {
+		t.Fatal("expected deterministic character arc review JSON")
+	}
+}
+
+func TestCharacterArcReviewInNovelReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   2,
+		ChapterCount: 2,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "一", WordTarget: 4, EmotionalTarget: "宋晚知道", KeyDetails: []string{"宋晚"}, Characters: []ChapterChar{{Name: "宋晚", State: "知道", POV: true}, {Name: "江辞", State: "沉默"}}},
+			{Number: 2, Title: "二", WordTarget: 4, EmotionalTarget: "苏念北见证", KeyDetails: []string{"苏念北"}, Characters: []ChapterChar{{Name: "苏念北", State: "见证", POV: true}, {Name: "宋晚", State: "选择"}}},
+		},
+	})
+	p.chapters = []string{"宋晚 药味 心口 知道 选择 江辞 等", "苏念北 递 真相 见证 尊重 宋晚 继续活着"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if report.CharacterArc == nil {
+		t.Fatal("expected character_arc in novel report")
+	}
+	if len(report.Charts.CharacterChangeCurve) == 0 {
+		t.Fatalf("expected character change chart data: %+v", report.Charts)
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["character_arc_score"]; !ok {
+		t.Fatal("expected character arc metric signal")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "character_arc") || !strings.Contains(data, "character_change_curve") {
+		t.Fatalf("expected character arc JSON fields, got %s", data)
+	}
+}
+
+func TestForeshadowPayoffReviewMarkers(t *testing.T) {
+	p := NewPluginWithConfig(Config{
+		BatchCount:   3,
+		ChapterCount: 3,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "种下", EmotionalTarget: "第一次看见保温杯", KeyDetails: []string{"保温杯"}, Foreshadowing: []ChapterShadow{{Description: "保温杯回响", PlantedChapter: 1, PayoffChapter: 3, Status: "planted"}}},
+			{Number: 2, Title: "加深", EmotionalTarget: "记得药味", KeyDetails: []string{"药味"}},
+			{Number: 3, Title: "回响", EmotionalTarget: "终于明白并释然", KeyDetails: []string{"保温杯"}},
+		},
+	})
+	p.chapters = []string{"保温杯 第一次 出现 铺垫", "药味 记得", "保温杯 重现 回响 终于 明白 释然"}
+	review := p.EvaluateForeshadowPayoffReview(nil)
+	if !review.Deterministic || review.Version != foreshadowPayoffReviewVersion {
+		t.Fatalf("unexpected foreshadow payoff review header: %+v", review)
+	}
+	if len(review.Items) != 1 || len(review.Timeline) != 1 {
+		t.Fatalf("expected foreshadow payoff items and timeline: %+v", review)
+	}
+	if review.SetupVisibilityScore == 0 || review.EmotionalPayoffScore == 0 {
+		t.Fatalf("expected setup and payoff scores: %+v", review)
+	}
+	again := p.EvaluateForeshadowPayoffReview(nil)
+	if string(mustJSON(review, t)) != string(mustJSON(again, t)) {
+		t.Fatal("expected deterministic foreshadow payoff review JSON")
+	}
+}
+
+func TestForeshadowPayoffReviewInNovelReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   2,
+		ChapterCount: 2,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "一", WordTarget: 4, EmotionalTarget: "保温杯出现", KeyDetails: []string{"保温杯"}, Foreshadowing: []ChapterShadow{{Description: "保温杯回响", PlantedChapter: 1, PayoffChapter: 2, Status: "planted"}}},
+			{Number: 2, Title: "二", WordTarget: 4, EmotionalTarget: "保温杯回响", KeyDetails: []string{"保温杯"}},
+		},
+	})
+	p.chapters = []string{"保温杯 出现 铺垫", "保温杯 回响 终于 明白"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if report.ForeshadowPayoff == nil {
+		t.Fatal("expected foreshadow_payoff in novel report")
+	}
+	if len(report.Charts.ForeshadowPayoffTimeline) == 0 {
+		t.Fatalf("expected foreshadow payoff chart data: %+v", report.Charts)
+	}
+	if _, ok := report.MetricLayers.WhiteBox.Signals["foreshadow_payoff_score"]; !ok {
+		t.Fatal("expected foreshadow payoff metric signal")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "foreshadow_payoff") || !strings.Contains(data, "foreshadow_payoff_timeline") {
+		t.Fatalf("expected foreshadow payoff JSON fields, got %s", data)
+	}
+}
+
+func TestPacingReviewMarkers(t *testing.T) {
+	p := NewPluginWithConfig(Config{
+		BatchCount:   3,
+		ChapterCount: 3,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "慢热", WordTarget: 20, EmotionalTarget: "心口发苦", BeatType: "setup"},
+			{Number: 2, Title: "转折", WordTarget: 20, EmotionalTarget: "终于承认", BeatType: "midpoint"},
+			{Number: 3, Title: "收束", WordTarget: 20, EmotionalTarget: "回响释然", BeatType: "resolution"},
+		},
+	})
+	p.chapters = []string{
+		"宋晚 看着 药味 心口 发苦。她说，没事。",
+		"江辞 跑 回头 递 出 信 终于 承认 真相。",
+		"保温杯 回响 明白 释然 继续活着。",
+	}
+	review := p.EvaluatePacingReview([]ChapterQualityReport{{Chapter: 1, TargetWordRatio: 1}, {Chapter: 2, TargetWordRatio: 1}, {Chapter: 3, TargetWordRatio: 1}})
+	if !review.Deterministic || review.Version != pacingReviewVersion {
+		t.Fatalf("unexpected pacing review header: %+v", review)
+	}
+	if len(review.ChapterReports) != 3 || len(review.EventDensityCurve) != 3 || len(review.EmotionalDensityCurve) != 3 || len(review.DialogueRatioCurve) != 3 {
+		t.Fatalf("expected pacing reports and curves: %+v", review)
+	}
+	if review.OverallScore == 0 {
+		t.Fatalf("expected non-zero pacing score: %+v", review)
+	}
+	again := p.EvaluatePacingReview([]ChapterQualityReport{{Chapter: 1, TargetWordRatio: 1}, {Chapter: 2, TargetWordRatio: 1}, {Chapter: 3, TargetWordRatio: 1}})
+	if string(mustJSON(review, t)) != string(mustJSON(again, t)) {
+		t.Fatal("expected deterministic pacing review JSON")
+	}
+}
+
+func TestPacingReviewInNovelReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   2,
+		ChapterCount: 2,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "一", WordTarget: 4, EmotionalTarget: "心口", KeyDetails: []string{"宋晚"}},
+			{Number: 2, Title: "二", WordTarget: 4, EmotionalTarget: "终于承认", KeyDetails: []string{"江辞"}},
+		},
+	})
+	p.chapters = []string{"宋晚 心口 看着 药味", "江辞 跑 回头 终于 承认"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if report.PacingReview == nil {
+		t.Fatal("expected pacing_review in novel report")
+	}
+	if len(report.Charts.EventDensityCurve) != 2 || len(report.Charts.EmotionalDensityCurve) != 2 || len(report.Charts.DialogueRatioCurve) != 2 {
+		t.Fatalf("expected pacing chart data: %+v", report.Charts)
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["pacing_score"]; !ok {
+		t.Fatal("expected pacing metric signal")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "pacing_review") || !strings.Contains(data, "event_density_curve") {
+		t.Fatalf("expected pacing JSON fields, got %s", data)
+	}
+}
+
+func TestRevisionPlanBuildsDeterministicTasks(t *testing.T) {
+	report := NovelQualityReport{
+		TargetWords:           100,
+		TargetWordRatio:       0.3,
+		ClosureScoreAvg:       0.4,
+		FinalAuditPassed:      false,
+		FinalAuditIssueCounts: FinalAuditIssueCounts{UnresolvedForeshadowing: 1},
+		QualityGateStatus:     "fail",
+		ReleaseReadiness:      &ReleaseReadinessReview{RevisionRoundsEstimate: 3, Stage: "outline_draft", ReadinessScore: 45},
+		Chapters:              []ChapterQualityReport{{Chapter: 1, Title: "一", Score: 50, TargetWordRatio: 0.3, ClosureScore: 0.2}},
+		StructuralReview:      &StructuralReview{WeakestChapters: []ChapterStructureReport{{Chapter: 1, Title: "一", Function: "setup", StructureScore: 40, StructuralRisk: "medium"}}},
+		CharacterArc:          &CharacterArcReview{StalledCharacterArcs: []CharacterArcReport{{Character: "宋晚", ArcScore: 45, AgencyScore: 0.2, ChoiceScore: 0.1, CausalGrowthScore: 0.1, Risk: "medium"}}},
+		ForeshadowPayoff:      &ForeshadowPayoffReview{UnderpaidShadows: []ForeshadowPayoffItem{{Description: "保温杯回响", PayoffChapter: 1, PayoffScore: 35, SetupVisibility: 0.5, EmotionalPayoff: 0.1, UnresolvedReaderRisk: "high"}}},
+		PacingReview:          &PacingReview{LowMomentumStreaks: []PacingStreak{{StartChapter: 1, EndChapter: 2, Length: 2, AverageScore: 35}}, WeakestChapters: []ChapterPacingReport{{Chapter: 1, Title: "一", MomentumScore: 40, EventDensity: 0.1, EmotionalDensity: 0.2, PacingRisk: "medium"}}},
+	}
+	plan := BuildRevisionPlan(report)
+	if !plan.Deterministic || plan.Version != revisionPlanVersion {
+		t.Fatalf("unexpected revision plan header: %+v", plan)
+	}
+	if len(plan.Tasks) == 0 || len(plan.TopRisks) == 0 || len(plan.CategoryPriorities) == 0 || len(plan.Rounds) == 0 {
+		t.Fatalf("expected revision plan tasks, priorities and rounds: %+v", plan)
+	}
+	again := BuildRevisionPlan(report)
+	if string(mustJSON(plan, t)) != string(mustJSON(again, t)) {
+		t.Fatal("expected deterministic revision plan JSON")
+	}
+}
+
+func TestRevisionPlanInNovelReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   1,
+		ChapterCount: 1,
+		Chapters:     []ChapterDef{{Number: 1, Title: "一", WordTarget: 20, EmotionalTarget: "宋晚心口", KeyDetails: []string{"宋晚"}}},
+	})
+	p.chapters = []string{"宋晚 心口"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: false, UnresolvedThreads: []PlotThreadGap{{Title: "线索", IntroducedChapter: 1}}})
+	if report.RevisionPlan == nil {
+		t.Fatal("expected revision_plan in novel report")
+	}
+	if len(report.Charts.RevisionWorkload) == 0 {
+		t.Fatalf("expected revision workload chart data: %+v", report.Charts)
+	}
+	if _, ok := report.MetricLayers.WhiteBox.Signals["revision_plan_clearance_score"]; !ok {
+		t.Fatal("expected revision plan clearance signal")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "revision_plan") || !strings.Contains(data, "revision_workload") {
+		t.Fatalf("expected revision plan JSON fields, got %s", data)
+	}
+}
+
 func TestReleaseReadinessRecommendationsInReport(t *testing.T) {
 	ctx := context.Background()
 	p := NewPluginWithConfig(Config{
@@ -2417,11 +2712,11 @@ func TestNovelQualityEvaluator_ChartsAndMetricLayers(t *testing.T) {
 		BatchCount:   2,
 		ChapterCount: 2,
 		Chapters: []ChapterDef{
-			{Number: 1, Title: "一", WordTarget: 4, KeyDetails: []string{"保温杯"}},
+			{Number: 1, Title: "一", WordTarget: 4, KeyDetails: []string{"保温杯"}, Foreshadowing: []ChapterShadow{{Description: "保温杯回响", PlantedChapter: 1, PayoffChapter: 2, Status: "planted"}}},
 			{Number: 2, Title: "二", WordTarget: 4, KeyDetails: []string{"宝塔路"}},
 		},
 	})
-	p.chapters = []string{"保温杯 在 桌上", "宝塔路 有 风"}
+	p.chapters = []string{"保温杯 在 桌上 宋晚 药味 知道", "宝塔路 有 风 苏念北 真相 见证"}
 
 	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
 	if len(report.Charts.ChapterScoreTrend) != 2 {
@@ -2435,6 +2730,21 @@ func TestNovelQualityEvaluator_ChartsAndMetricLayers(t *testing.T) {
 	}
 	if len(report.Charts.FinalAuditIssueBars) == 0 {
 		t.Fatal("expected final audit issue bars")
+	}
+	if len(report.Charts.ActCurve) == 0 || len(report.Charts.StructureStageCurve) != 2 {
+		t.Fatal("expected structural chart data")
+	}
+	if len(report.Charts.CharacterChangeCurve) == 0 {
+		t.Fatal("expected character change chart data")
+	}
+	if len(report.Charts.ForeshadowPayoffTimeline) == 0 {
+		t.Fatal("expected foreshadow payoff chart data")
+	}
+	if len(report.Charts.EventDensityCurve) != 2 || len(report.Charts.EmotionalDensityCurve) != 2 || len(report.Charts.DialogueRatioCurve) != 2 {
+		t.Fatal("expected pacing chart data")
+	}
+	if len(report.Charts.RevisionWorkload) == 0 {
+		t.Fatal("expected revision workload chart data")
 	}
 	if report.MetricLayers.WhiteBox.Score == 0 || report.MetricLayers.BlackBox.Score == 0 {
 		t.Fatalf("expected white-box and black-box scores: %+v", report.MetricLayers)
@@ -2450,6 +2760,21 @@ func TestNovelQualityEvaluator_ChartsAndMetricLayers(t *testing.T) {
 	}
 	if _, ok := report.MetricLayers.WhiteBox.Signals["validator_weighted_score"]; !ok {
 		t.Fatal("expected white-box validator signal")
+	}
+	if _, ok := report.MetricLayers.WhiteBox.Signals["structural_review_score"]; !ok {
+		t.Fatal("expected white-box structural review signal")
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["character_arc_score"]; !ok {
+		t.Fatal("expected black-box character arc signal")
+	}
+	if _, ok := report.MetricLayers.WhiteBox.Signals["foreshadow_payoff_score"]; !ok {
+		t.Fatal("expected white-box foreshadow payoff signal")
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["pacing_score"]; !ok {
+		t.Fatal("expected black-box pacing signal")
+	}
+	if _, ok := report.MetricLayers.WhiteBox.Signals["revision_plan_clearance_score"]; !ok {
+		t.Fatal("expected white-box revision plan clearance signal")
 	}
 	if _, ok := report.MetricLayers.BlackBox.Signals["target_word_ratio"]; !ok {
 		t.Fatal("expected black-box target word signal")

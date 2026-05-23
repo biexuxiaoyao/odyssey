@@ -106,6 +106,36 @@ func formatSummary(report novel.NovelQualityReport) string {
 			}
 		}
 	}
+	if report.StructuralReview != nil {
+		fmt.Fprintf(&b, "Structural score: %.1f/100\n", report.StructuralReview.OverallScore)
+		fmt.Fprintf(&b, "Structural risk: %s\n", report.StructuralReview.StructuralRisk)
+		fmt.Fprintf(&b, "Middle sag risk: %s\n", report.StructuralReview.MiddleSagRisk)
+		fmt.Fprintf(&b, "Climax strength: %.1f/100\n", report.StructuralReview.ClimaxStrength)
+		fmt.Fprintf(&b, "Ending closure score: %.1f/100\n", report.StructuralReview.EndingClosureScore)
+	}
+	if report.CharacterArc != nil {
+		fmt.Fprintf(&b, "Character arc score: %.1f/100\n", report.CharacterArc.OverallScore)
+		fmt.Fprintf(&b, "Character arc risk: %s\n", report.CharacterArc.CharacterArcRisk)
+		fmt.Fprintf(&b, "Stalled character arcs: %d\n", len(report.CharacterArc.StalledCharacterArcs))
+	}
+	if report.ForeshadowPayoff != nil {
+		fmt.Fprintf(&b, "Foreshadow payoff score: %.1f/100\n", report.ForeshadowPayoff.OverallScore)
+		fmt.Fprintf(&b, "Foreshadow payoff risk: %s\n", report.ForeshadowPayoff.PayoffRisk)
+		fmt.Fprintf(&b, "Underpaid foreshadowing: %d\n", len(report.ForeshadowPayoff.UnderpaidShadows))
+	}
+	if report.PacingReview != nil {
+		fmt.Fprintf(&b, "Pacing score: %.1f/100\n", report.PacingReview.OverallScore)
+		fmt.Fprintf(&b, "Pacing risk: %s\n", report.PacingReview.PacingRisk)
+		fmt.Fprintf(&b, "Low momentum streaks: %d\n", len(report.PacingReview.LowMomentumStreaks))
+	}
+	if report.RevisionPlan != nil {
+		revisionPriority := "none"
+		if len(report.RevisionPlan.CategoryPriorities) > 0 {
+			revisionPriority = report.RevisionPlan.CategoryPriorities[0].Category
+		}
+		fmt.Fprintf(&b, "Revision priority: %s\n", revisionPriority)
+		fmt.Fprintf(&b, "Revision estimated rounds: %d\n", report.RevisionPlan.RevisionRoundsEstimate)
+	}
 	if report.ReleaseReadiness != nil {
 		fmt.Fprintf(&b, "Release stage: %s\n", report.ReleaseReadiness.Stage)
 		fmt.Fprintf(&b, "Readiness score: %.1f/100\n", report.ReleaseReadiness.ReadinessScore)
@@ -179,6 +209,69 @@ func formatSummary(report novel.NovelQualityReport) string {
 			}
 		}
 	}
+	if report.StructuralReview != nil {
+		fmt.Fprintf(&b, "\nWeakest structural chapters:\n")
+		for _, chapter := range firstNStructuralChapters(report.StructuralReview.WeakestChapters, 3) {
+			fmt.Fprintf(&b, "  - ch%02d %s: %.1f (act %s, stage %s, function %s, risk %s)\n",
+				chapter.Chapter, chapter.Title, chapter.StructureScore, chapter.Act, chapter.Stage, chapter.Function, chapter.StructuralRisk)
+			for _, note := range firstNStrings(chapter.Notes, 2) {
+				fmt.Fprintf(&b, "    note: %s\n", note)
+			}
+		}
+	}
+	if report.CharacterArc != nil {
+		fmt.Fprintf(&b, "\nWeakest character beats:\n")
+		for _, beat := range firstNCharacterBeats(report.CharacterArc.WeakestBeats, 5) {
+			fmt.Fprintf(&b, "  - ch%02d %s / %s: %.1f (presence %.1f%%, agency %.1f%%, voice %.1f%%, risk %s)\n",
+				beat.Chapter, beat.Title, beat.Character, beat.BeatScore, beat.PresenceScore*100, beat.AgencyScore*100, beat.VoiceAlignment*100, beat.BeatRisk)
+			for _, note := range firstNStrings(beat.Notes, 2) {
+				fmt.Fprintf(&b, "    note: %s\n", note)
+			}
+		}
+	}
+	if report.ForeshadowPayoff != nil {
+		fmt.Fprintf(&b, "\nUnderpaid foreshadowing:\n")
+		if len(report.ForeshadowPayoff.UnderpaidShadows) == 0 {
+			fmt.Fprintf(&b, "  - none\n")
+		} else {
+			for _, item := range firstNForeshadowItems(report.ForeshadowPayoff.UnderpaidShadows, 5) {
+				fmt.Fprintf(&b, "  - ch%02d→ch%02d %s: %.1f (setup %.1f%%, timing %.1f%%, payoff %.1f%%, risk %s)\n",
+					item.SetupChapter, item.PayoffChapter, item.Description, item.PayoffScore, item.SetupVisibility*100, item.RevealTiming*100, item.EmotionalPayoff*100, item.UnresolvedReaderRisk)
+			}
+		}
+	}
+	if report.PacingReview != nil {
+		fmt.Fprintf(&b, "\nWeakest pacing chapters:\n")
+		for _, chapter := range firstNPacingChapters(report.PacingReview.WeakestChapters, 3) {
+			fmt.Fprintf(&b, "  - ch%02d %s: %.1f (tempo %s, event %.1f%%, emotion %.1f%%, dialogue %.1f%%, risk %s)\n",
+				chapter.Chapter, chapter.Title, chapter.MomentumScore, chapter.ExpectedTempo, chapter.EventDensity*100, chapter.EmotionalDensity*100, chapter.DialogueRatio*100, chapter.PacingRisk)
+			for _, note := range firstNStrings(chapter.Notes, 2) {
+				fmt.Fprintf(&b, "    note: %s\n", note)
+			}
+		}
+		fmt.Fprintf(&b, "\nLow momentum streaks:\n")
+		if len(report.PacingReview.LowMomentumStreaks) == 0 {
+			fmt.Fprintf(&b, "  - none\n")
+		} else {
+			for _, streak := range report.PacingReview.LowMomentumStreaks {
+				fmt.Fprintf(&b, "  - ch%02d-ch%02d: %.1f (%d chapters)\n", streak.StartChapter, streak.EndChapter, streak.AverageScore, streak.Length)
+			}
+		}
+	}
+	if report.RevisionPlan != nil {
+		fmt.Fprintf(&b, "\nTop revision tasks:\n")
+		if len(report.RevisionPlan.TopRisks) == 0 {
+			fmt.Fprintf(&b, "  - none\n")
+		} else {
+			for _, task := range firstNRevisionTasks(report.RevisionPlan.TopRisks, 8) {
+				if task.Chapter > 0 {
+					fmt.Fprintf(&b, "  - [%s/%s] ch%02d %s: %s\n", task.Priority, task.Category, task.Chapter, task.Title, task.Action)
+				} else {
+					fmt.Fprintf(&b, "  - [%s/%s] %s\n", task.Priority, task.Category, task.Action)
+				}
+			}
+		}
+	}
 	chapters := append([]novel.ChapterQualityReport(nil), report.Chapters...)
 	sort.Slice(chapters, func(i, j int) bool { return chapters[i].Score < chapters[j].Score })
 	fmt.Fprintf(&b, "\nLowest chapters:\n")
@@ -242,6 +335,41 @@ func firstNMotifs(motifs []novel.MotifReport, n int) []novel.MotifReport {
 		return motifs
 	}
 	return motifs[:n]
+}
+
+func firstNStructuralChapters(chapters []novel.ChapterStructureReport, n int) []novel.ChapterStructureReport {
+	if len(chapters) < n {
+		return chapters
+	}
+	return chapters[:n]
+}
+
+func firstNCharacterBeats(beats []novel.CharacterBeatReport, n int) []novel.CharacterBeatReport {
+	if len(beats) < n {
+		return beats
+	}
+	return beats[:n]
+}
+
+func firstNForeshadowItems(items []novel.ForeshadowPayoffItem, n int) []novel.ForeshadowPayoffItem {
+	if len(items) < n {
+		return items
+	}
+	return items[:n]
+}
+
+func firstNPacingChapters(chapters []novel.ChapterPacingReport, n int) []novel.ChapterPacingReport {
+	if len(chapters) < n {
+		return chapters
+	}
+	return chapters[:n]
+}
+
+func firstNRevisionTasks(tasks []novel.RevisionTask, n int) []novel.RevisionTask {
+	if len(tasks) < n {
+		return tasks
+	}
+	return tasks[:n]
 }
 
 func affectiveChapterScore(report novel.AudienceAffectiveReport) float64 {
