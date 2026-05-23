@@ -1,6 +1,6 @@
 # Odyssey Novel Writer — Progress Report
 
-**Last updated**: 2026-05-20 20:53 CST (README/status sync + test revalidation)
+**Last updated**: 2026-05-23 (cross-repo bridge smoke validation)
 
 ## Status: ACTIVE PROTOTYPE, GREEN TESTS
 
@@ -77,6 +77,51 @@ a complete novella-length work).
 - README now documents `make test`, server/smoke commands, the novel plugin,
   World Engine integration points, and the domain-neutral runtime boundary.
 - World Engine remains a narrative domain layer/plugin package, not Odyssey core.
+
+## 2026-05-23 Cross-repo Bridge Smoke Validation
+
+### Baselines
+- **Odyssey**: `go test -short ./...` → all 18 packages PASS (exit 0)
+- **World Engine**: `uv run pytest -q` → 876 passed in 4.79s
+
+### World Engine CLI Verification
+- `world-engine audit --help` → 4 subcommands present: `log`, `recent`, `count`, `complete`
+- `world-engine audit complete --world-id test_world --db-path :memory: --output-format json`
+  - ✅ Output contains `audit_report`, `input_hash`, `event_head_hash`
+  - ✅ health_report, chapter_audit, intervention_proposals, suggestions all populated
+  - ✅ Status: `warning` (expected for empty world)
+
+### Bridge Contract Audit (12 scripts)
+| Script | Parameter Convention | Status |
+|--------|---------------------|--------|
+| dream_context.py | `--world-id`, `--db-path`, `--chapter-tick` | ✅ Match |
+| knowledge_context.py | `--world-id`, `--db-path`, `--character-id` | ✅ Match |
+| flashback_candidates.py | `--world-id`, `--db-path`, `--current-tick` | ✅ Match |
+| chapter_health_check.py | `--world-id`, `--db-path`, `--chapter-tick` | ✅ Match |
+| generate_corrections.py | `--world-id`, `--db-path` | ✅ Match |
+| world_full_audit.py | `--world-id`, `--db-path` | ⚠️ Fixed (was `--db`, missing `--world-id`) |
+| init_zhongyaowei.py | `--db` | ✅ Match |
+| world_snapshot.py | `--db`, `--world`, `--chapter`, `--pov` | ✅ Match |
+| commit_events.py | `--db` | ✅ Match |
+| npc_timeline_cli.py | `--chapter`, `--fixtures-dir`, `--db`, `--output` | ✅ Match |
+| novel_closure_check.py | `--db`, `--world`, `--json` | ✅ Match |
+| event_log_audit.py | `--db`, `--world`, `--json` (fallback) | ✅ Match |
+
+### Bridge Integration Tests (Go)
+- `TestNovelPlugin_Integration_WorldEngineTempDB` → PASS (0.80s): 112 events, 29 forbidden facts, epistemic validator 100%, causal chain 1.00
+- `TestP3BridgeIntegration` → PASS (0.57s): flashback_candidates + chapter_health_check both functional
+- `TestNovelPlugin_FinalAuditFlagsKeyDetailCoverageGaps` → PASS
+- `TestNovelPlugin_WithRealWorldEngineDB` → PASS
+- `TestNovelPlugin_Unit_BuildValidatorsWorldEngineDB` → PASS (17 validators without WE, 19 with WE)
+- `TestNovelPlugin_Unit_WETimeoutConfiguration` → PASS
+
+### Fix Applied
+- `internal/domain/novel/adapter/we_adapter.go:658-663`: `RunFinalAudit` changed `--db` → `--db-path` and added required `--world-id` to match `world_full_audit.py` Typer parameters.
+
+### Residual Risks
+- 6 of 12 bridge scripts use legacy argparse convention (`--db`/`--world`); 6 use Typer convention (`--db-path`/`--world-id`). Dual convention is maintainable but could be unified.
+- `fixtures/test_zhongyaowei.db` exists in World Engine but `.gitignore`d — verify it stays excluded on next commit.
+- `TestRunFull25RealLLM` times out at 10 min when run without `-short` (generates all 25 ch + 2 re-drive rounds successfully before timeout).
 
 ---
 <!-- Leave messages below this line -->

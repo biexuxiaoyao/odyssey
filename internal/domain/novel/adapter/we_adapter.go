@@ -658,7 +658,8 @@ func (a *WorldEngineAdapter) RunFinalAudit(ctx context.Context) (*WEAuditResult,
 	script := a.ProjectPath + "/scripts/world_full_audit.py"
 	args := []string{
 		"run", "python", script,
-		"--db", a.DBPath,
+		"--world-id", zhongyaoweiWorldID,
+		"--db-path", a.DBPath,
 	}
 	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
 	a.configureCommand(cmd)
