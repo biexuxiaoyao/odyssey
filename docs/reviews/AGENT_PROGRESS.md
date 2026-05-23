@@ -1,6 +1,6 @@
 # Odyssey Novel Writer — Progress Report
 
-**Last updated**: 2026-05-23 (cross-repo bridge smoke validation)
+**Last updated**: 2026-05-23 (bridge contract hardening + smoke automation)
 
 ## Status: ACTIVE PROTOTYPE, GREEN TESTS
 
@@ -119,9 +119,32 @@ a complete novella-length work).
 - `internal/domain/novel/adapter/we_adapter.go:658-663`: `RunFinalAudit` changed `--db` → `--db-path` and added required `--world-id` to match `world_full_audit.py` Typer parameters.
 
 ### Residual Risks
-- 6 of 12 bridge scripts use legacy argparse convention (`--db`/`--world`); 6 use Typer convention (`--db-path`/`--world-id`). Dual convention is maintainable but could be unified.
+- 6 of 12 bridge scripts use legacy argparse convention (`--db`/`--world`); 6 use Typer convention (`--db-path`/`--world-id`). **Resolved 2026-05-23**: all 6 argparse scripts now accept both `--db`/`--db-path` and `--world`/`--world-id` via aliases.
 - `fixtures/test_zhongyaowei.db` exists in World Engine but `.gitignore`d — verify it stays excluded on next commit.
-- `TestRunFull25RealLLM` times out at 10 min when run without `-short` (generates all 25 ch + 2 re-drive rounds successfully before timeout).
+- `TestRunFull25RealLLM` times out at 10 min when run without `-short` (generates all 25 ch + 2 re-drive rounds successfully before timeout). Deferred to nightly/manual long-run gate.
+
+## 2026-05-23 Bridge Contract Hardening
+
+### Parameter Compatibility Aliases (World Engine side)
+6 argparse scripts now accept unified parameter names via `dest=` aliases:
+- `init_zhongyaowei.py`: `--db-path` → `--db`
+- `world_snapshot.py`: `--db-path` → `--db`, `--world-id` → `--world`
+- `commit_events.py`: `--db-path` → `--db`
+- `npc_timeline_cli.py`: `--db-path` → `--db`
+- `novel_closure_check.py`: `--db-path` → `--db`, `--world-id` → `--world`
+- `event_log_audit.py`: `--db-path` → `--db`, `--world-id` → `--world`
+
+All 12 bridge scripts now accept both old and new parameter names. New calls should prefer `--db-path`/`--world-id`.
+
+### Automated Smoke Entry
+Cross-repo smoke validation is now scripted at `~/Projects/smoke-test-bridge.sh`:
+```bash
+cd ~/Projects && bash smoke-test-bridge.sh
+```
+Covers: Odyssey `go test -short`, WE `pytest -q`, WE audit CLI (4 subcommands + JSON keys), parameter alias verification, and 6 WE bridge integration tests.
+
+### Bridge Contract Documentation
+Full contract reference at `~/Projects/active/ai/world-engine/docs/bridge-contracts.md` — covers all 12 scripts + 6 CLI commands with parameter mapping, aliases, and verification commands.
 
 ---
 <!-- Leave messages below this line -->
