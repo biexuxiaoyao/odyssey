@@ -13,12 +13,12 @@ import (
 
 	"github.com/odyssey-ai/odyssey/internal/artifact"
 	"github.com/odyssey-ai/odyssey/internal/audit"
+	"github.com/odyssey-ai/odyssey/internal/domain/novel/adapter"
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/quality"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
-	"github.com/odyssey-ai/odyssey/internal/domain/novel/adapter"
 )
 
 func TestNovelPlugin_FullLifecycle(t *testing.T) {
@@ -681,18 +681,52 @@ func TestNovelPlugin_EnhancedArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(arts) < 3 {
-		t.Fatalf("expected at least 3 chapter artifacts, got %d", len(arts))
+	if len(arts) < 7 {
+		t.Fatalf("expected chapter and quality artifacts, got %d", len(arts))
 	}
 
+	foundQuality := map[string]bool{
+		"quality/ch02_quality_report.json":  false,
+		"quality/ch03_quality_report.json":  false,
+		"quality/novel_quality_report.json": false,
+	}
 	for _, a := range arts {
-		if a.Type != "document" {
-			t.Errorf("expected document type, got %s", a.Type)
+		if a.Type != artifact.TypeDocument && a.Type != artifact.TypeJSON {
+			t.Errorf("unexpected artifact type %s for %s", a.Type, a.Name)
 		}
 		if a.SizeBytes == 0 {
 			t.Errorf("expected non-zero size for %s", a.Name)
 		}
+		if _, ok := foundQuality[a.Path]; ok {
+			foundQuality[a.Path] = true
+			if a.Type != artifact.TypeJSON {
+				t.Errorf("expected JSON type for %s, got %s", a.Path, a.Type)
+			}
+			payload, ok := a.Metadata["payload"].(string)
+			if !ok || payload == "" {
+				t.Fatalf("expected payload metadata for %s", a.Path)
+			}
+			var report struct {
+				Version string `json:"version"`
+			}
+			if err := json.Unmarshal([]byte(payload), &report); err != nil {
+				t.Fatalf("parse quality payload %s: %v", a.Path, err)
+			}
+			if report.Version != novelQualityVersion {
+				t.Errorf("expected quality version %s for %s, got %s", novelQualityVersion, a.Path, report.Version)
+			}
+			if a.Path == "quality/novel_quality_report.json" {
+				if a.Metadata["quality_gate_status"] == "" {
+					t.Fatal("expected quality gate status metadata")
+				}
+			}
+		}
 		t.Logf("artifact: %s (%d bytes)", a.Name, a.SizeBytes)
+	}
+	for path, found := range foundQuality {
+		if !found {
+			t.Errorf("missing quality artifact %s", path)
+		}
 	}
 }
 
@@ -1479,6 +1513,7 @@ func TestNovelPlugin_LoadAuditRewritePlanFromArtifactPayload(t *testing.T) {
 //
 // Timeout: 180s total, 100s for LLM generation.
 func TestNovelPlugin_Ch01RealLLM(t *testing.T) {
+	skipUnlessRealLLM(t)
 	// ── API key: try env first, then macOS Keychain ───────────────
 	apiKey := os.Getenv("DEEPSEEK_API_KEY")
 	if apiKey == "" {
@@ -2005,11 +2040,512 @@ func TestNovelPlugin_Integration_WorldEngineTempDB(t *testing.T) {
 	t.Log("XX-02 integration test complete: WE-dependent validators and bridge calls exercised")
 }
 
+func TestNovelQualityEvaluator_ChapterMetricsDeterministic(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   1,
+		ChapterCount: 1,
+		Chapters: []ChapterDef{{
+			Number:     1,
+			Title:      "测试章",
+			Volume:     "测试卷",
+			WordTarget: 4,
+			KeyDetails: []string{"保温杯", "宝塔路"},
+		}},
+	})
+	p.chapters = []string{"保温杯 在 宝塔路 上 安静 放着"}
+	closure := ChapterClosureReport{ChapterNumber: 1, ClosureScore: 0.5, QualityGatePassed: true}
+
+	first := p.EvaluateChapterQuality(ctx, 1, p.chapters[0], closure)
+	second := p.EvaluateChapterQuality(ctx, 1, p.chapters[0], closure)
+	if string(mustJSON(first, t)) != string(mustJSON(second, t)) {
+		t.Fatal("expected deterministic chapter quality payload")
+	}
+	if first.Version != novelQualityVersion {
+		t.Fatalf("expected version %s, got %s", novelQualityVersion, first.Version)
+	}
+	if first.WordCount == 0 {
+		t.Fatal("expected non-zero word count")
+	}
+	if first.TargetWordRatio != round4(float64(first.WordCount)/4) {
+		t.Fatalf("unexpected target ratio %.4f for word count %d", first.TargetWordRatio, first.WordCount)
+	}
+	if first.KeyDetailsCovered != 2 || first.KeyDetailsTotal != 2 || first.KeyDetailCoverage != 1 {
+		t.Fatalf("unexpected key detail coverage: %d/%d %.4f", first.KeyDetailsCovered, first.KeyDetailsTotal, first.KeyDetailCoverage)
+	}
+	if len(first.ValidatorResults) == 0 {
+		t.Fatal("expected validator metrics")
+	}
+}
+
+func TestAudienceAffectiveQualityDeterministic(t *testing.T) {
+	p := NewPluginWithConfig(Config{
+		BatchCount:   1,
+		ChapterCount: 1,
+		Chapters: []ChapterDef{{
+			Number:          1,
+			Title:           "两个保温杯",
+			Volume:          "上卷·苦香",
+			WordTarget:      100,
+			EmotionalTarget: "压抑、心疼、克制，但有一点温暖",
+			KeyDetails:      []string{"保温杯", "宝塔路"},
+		}},
+	})
+	p.chapters = []string{"她以为自己已经忍住了，可眼眶还是发热。保温杯留在掌心，他沉默看着她，没有说话，只是等在宝塔路的风里。那一刻很压抑，也很心疼，却有一点温暖。"}
+
+	first := p.EvaluateAudienceAffectiveQuality(nil)
+	second := p.EvaluateAudienceAffectiveQuality(nil)
+	if string(mustJSON(first, t)) != string(mustJSON(second, t)) {
+		t.Fatal("expected deterministic affective quality payload")
+	}
+	if !first.Deterministic || first.Version != audienceAffectiveVersion {
+		t.Fatalf("unexpected affective metadata: %+v", first)
+	}
+	if len(first.ChapterReports) != 1 {
+		t.Fatalf("expected one affective chapter report, got %d", len(first.ChapterReports))
+	}
+}
+
+func TestAudienceAffectiveDictionaryAndAlignment(t *testing.T) {
+	def := ChapterDef{Number: 1, Title: "测试章", EmotionalTarget: "压抑 心疼 克制 温暖"}
+	report := evaluateAudienceAffectiveChapter(def, "她忍住委屈，心口发冷，胃里疼。他靠近又避开，沉默很久，终于留下。那种压抑、心疼和温暖都没有说出口。")
+	if report.EmotionAlignment < 0.75 {
+		t.Fatalf("expected target emotion alignment, got %.4f with detected %+v", report.EmotionAlignment, report.DetectedEmotions)
+	}
+	if report.SomaticMarkerDensity == 0 || report.PsychologicalDensity == 0 || report.RelationshipTension == 0 {
+		t.Fatalf("expected dictionary marker hits: %+v", report)
+	}
+	if report.PayoffScore == 0 {
+		t.Fatalf("expected payoff marker score: %+v", report)
+	}
+}
+
+func TestAudienceAffectiveSatisfactionRisk(t *testing.T) {
+	high := evaluateAudienceAffectiveChapter(ChapterDef{Number: 1, Title: "空章", EmotionalTarget: "心疼 释然"}, "桌子 椅子 窗户")
+	if high.AudienceSatisfactionRisk != "high" {
+		t.Fatalf("expected high risk, got %+v", high)
+	}
+	low := evaluateAudienceAffectiveChapter(ChapterDef{Number: 2, Title: "回响", EmotionalTarget: "心疼 温暖 释然"}, "她终于明白，眼眶发热，心口还是疼。他靠近，牵住她的手，沉默陪她等到天亮。那些心疼、温暖和释然慢慢落下来，像一个圆满的回响。")
+	if low.AudienceSatisfactionRisk == "high" {
+		t.Fatalf("expected lower risk, got %+v", low)
+	}
+}
+
+func TestNovelQualityReportIncludesAffectiveQuality(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   1,
+		ChapterCount: 1,
+		Chapters:     []ChapterDef{{Number: 1, Title: "一", WordTarget: 10, EmotionalTarget: "心疼 温暖", KeyDetails: []string{"保温杯"}}},
+	})
+	p.chapters = []string{"保温杯 让她 心疼 也 温暖 他 沉默 陪 她 等 终于 明白"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if report.AffectiveQuality == nil {
+		t.Fatal("expected affective_quality in novel report")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "affective_quality") || !strings.Contains(data, "emotion_curve") {
+		t.Fatalf("expected affective JSON fields, got %s", data)
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["affective_overall_score"]; !ok {
+		t.Fatal("expected affective chart-ready black-box signal")
+	}
+}
+
+func TestRelationshipArcReviewStageAndMarkers(t *testing.T) {
+	def := ChapterDef{Number: 4, Title: "两个人的冬天", EmotionalTarget: "他等她回来，靠近又沉默，没有说话", KeyDetails: []string{"等她", "并排走"}}
+	report := evaluateRelationshipBeat(def, "他在路口等她，靠近一步又避开。两个人沉默并肩走了一段，没有说话，掌心都发冷。")
+	if report.ExpectedStage != "回避" {
+		t.Fatalf("expected 回避 stage, got %+v", report)
+	}
+	if report.StageAlignment < 0.5 {
+		t.Fatalf("expected stage alignment, got %+v", report)
+	}
+	if report.IntimacyScore == 0 || report.AvoidanceScore == 0 || report.RelationshipTension == 0 {
+		t.Fatalf("expected relationship marker hits, got %+v", report)
+	}
+}
+
+func TestRelationshipArcReviewInNovelReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   2,
+		ChapterCount: 2,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "两个保温杯", WordTarget: 10, EmotionalTarget: "冷的、日常的认识", KeyDetails: []string{"保温杯"}},
+			{Number: 2, Title: "伞", WordTarget: 10, EmotionalTarget: "第一次温暖，他陪她等雨停", KeyDetails: []string{"伞"}},
+		},
+	})
+	p.chapters = []string{
+		"保温杯 冷 日常 他们还不认识",
+		"伞下 他靠近她 陪她 等雨停 看着她 没有说话 终于留下",
+	}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if report.RelationshipArc == nil {
+		t.Fatal("expected relationship_arc in novel report")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "relationship_arc") || !strings.Contains(data, "stage_curve") || !strings.Contains(data, "relationship_arc_tension_curve") {
+		t.Fatalf("expected relationship arc JSON fields, got %s", data)
+	}
+	if len(report.Charts.RelationshipArcTension) == 0 {
+		t.Fatal("expected relationship arc tension chart data")
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["relationship_arc_score"]; !ok {
+		t.Fatal("expected relationship arc black-box signal")
+	}
+	found := false
+	for _, rec := range report.Recommendations {
+		if rec.Category == "relationship_arc" || rec.Category == "relationship_beat" {
+			found = true
+			break
+		}
+	}
+	if report.RelationshipArc.ArcRisk != "low" && !found {
+		t.Fatalf("expected relationship recommendation for non-low risk, got %+v", report.Recommendations)
+	}
+}
+
+func TestStyleConsistencyReviewMarkers(t *testing.T) {
+	text := "本章开始说明两个人的关系。风很冷，药味很苦，她掌心发热，眼眶发酸。她走到门口又回头。她走到门口又回头。她说：“你等我吗？”"
+	report := evaluateStyleConsistencyChapter(1, "测试章", text)
+	if report.SensoryDensity == 0 || report.SomaticDensity == 0 || report.ActionDensity == 0 {
+		t.Fatalf("expected style marker hits, got %+v", report)
+	}
+	if report.SummaryToneScore == 0 {
+		t.Fatalf("expected summary tone marker hit, got %+v", report)
+	}
+	if report.RepetitionRisk == 0 {
+		t.Fatalf("expected repetition risk, got %+v", report)
+	}
+	if len(report.Notes) == 0 {
+		t.Fatal("expected style notes")
+	}
+}
+
+func TestStyleConsistencyReviewInNovelReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   1,
+		ChapterCount: 1,
+		Chapters:     []ChapterDef{{Number: 1, Title: "两个保温杯", WordTarget: 10, EmotionalTarget: "冷的日常", KeyDetails: []string{"保温杯"}}},
+	})
+	p.chapters = []string{"本章开始说明保温杯的意义。药味很苦，风很冷，她掌心发热，转身走到门口。她走到门口。她走到门口。"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if report.StyleConsistency == nil {
+		t.Fatal("expected style_consistency in novel report")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "style_consistency") || !strings.Contains(data, "sensory_density_curve") {
+		t.Fatalf("expected style consistency JSON fields, got %s", data)
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["style_consistency_score"]; !ok {
+		t.Fatal("expected style consistency black-box signal")
+	}
+	found := false
+	for _, rec := range report.Recommendations {
+		if rec.Category == "style_consistency" || rec.Category == "style_chapter" {
+			found = true
+			break
+		}
+	}
+	if report.StyleConsistency.StyleRisk != "low" && !found {
+		t.Fatalf("expected style recommendation for non-low risk, got %+v", report.Recommendations)
+	}
+}
+
+func TestMotifContinuityReviewMarkers(t *testing.T) {
+	p := NewPluginWithConfig(Config{
+		BatchCount:   2,
+		ChapterCount: 2,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "两杯热水", EmotionalTarget: "保温杯留下温暖", KeyDetails: []string{"保温杯", "中药味"}},
+			{Number: 2, Title: "宝塔路", EmotionalTarget: "宝塔路错过又回响", KeyDetails: []string{"宝塔路", "信"}},
+		},
+	})
+	p.chapters = []string{
+		"保温杯留在掌心，中药味不难闻，她记得那一点温暖。",
+		"宝塔路的路口，他们错过五米，后来终于知道那封信背面的药方有回响。",
+	}
+	review := p.EvaluateMotifContinuityReview()
+	if !review.Deterministic || review.Version != motifContinuityReviewVersion {
+		t.Fatalf("unexpected motif review metadata: %+v", review)
+	}
+	if len(review.MotifReports) == 0 || len(review.ChapterReports) != 2 || len(review.CoverageMatrix) == 0 || len(review.MotifArcCurve) == 0 {
+		t.Fatalf("expected motif report data, got %+v", review)
+	}
+	foundWarmCup := false
+	for _, motif := range review.MotifReports {
+		if motif.Motif == "保温杯" && len(motif.PresenceChapters) > 0 && motif.TransformationScore > 0 {
+			foundWarmCup = true
+		}
+	}
+	if !foundWarmCup {
+		t.Fatalf("expected 保温杯 marker and transform hits, got %+v", review.MotifReports)
+	}
+}
+
+func TestMotifContinuityReviewInNovelReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   1,
+		ChapterCount: 1,
+		Chapters:     []ChapterDef{{Number: 1, Title: "中药味", WordTarget: 10, EmotionalTarget: "中药味不难闻", KeyDetails: []string{"中药味"}}},
+	})
+	p.chapters = []string{"中药味 不难闻 保温杯 留下 掌心 温暖 宝塔路 错过 五米 终于 回响"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if report.MotifContinuity == nil {
+		t.Fatal("expected motif_continuity in novel report")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "motif_continuity") || !strings.Contains(data, "motif_coverage_matrix") {
+		t.Fatalf("expected motif JSON fields, got %s", data)
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["motif_continuity_score"]; !ok {
+		t.Fatal("expected motif continuity black-box signal")
+	}
+	found := false
+	for _, rec := range report.Recommendations {
+		if rec.Category == "motif_continuity" || rec.Category == "motif_payoff" || rec.Category == "motif_chapter" {
+			found = true
+			break
+		}
+	}
+	if report.MotifContinuity.MotifRisk != "low" && !found {
+		t.Fatalf("expected motif recommendation for non-low risk, got %+v", report.Recommendations)
+	}
+}
+
+func TestReleaseReadinessReviewStagesAndRisks(t *testing.T) {
+	draft := NovelQualityReport{
+		OverallScore:           70,
+		TargetWordRatio:        0.258,
+		ValidatorPassRate:      0.619,
+		WeightedValidatorScore: 85.1,
+		KeyDetailCoverage:      0.972,
+		ClosureScoreAvg:        0.537,
+		FinalAuditPassed:       false,
+		QualityGateStatus:      "fail",
+		FinalAuditIssueCounts:  FinalAuditIssueCounts{UnresolvedForeshadowing: 5, UnresolvedThreads: 2, OrphanedObjects: 1, MetaBeliefDrift: 2},
+		AffectiveQuality:       &AudienceAffectiveQuality{OverallScore: 58, ReaderRetentionRisk: "high", EmotionalPayoffRisk: "medium"},
+	}
+	review := BuildReleaseReadinessReview(draft)
+	if review.Stage != "outline_draft" {
+		t.Fatalf("expected outline_draft, got %+v", review)
+	}
+	if review.RevisionRoundsEstimate < 4 {
+		t.Fatalf("expected multiple revision rounds, got %+v", review)
+	}
+	if len(review.TopRisks) == 0 || review.TopRisks[0].Category != "length" {
+		t.Fatalf("expected length top risk, got %+v", review.TopRisks)
+	}
+
+	ready := NovelQualityReport{
+		OverallScore:           88,
+		TargetWordRatio:        1,
+		ValidatorPassRate:      0.95,
+		WeightedValidatorScore: 92,
+		KeyDetailCoverage:      0.99,
+		ClosureScoreAvg:        0.9,
+		FinalAuditPassed:       true,
+		QualityGateStatus:      "pass",
+		AffectiveQuality:       &AudienceAffectiveQuality{OverallScore: 86, ReaderRetentionRisk: "low", EmotionalPayoffRisk: "low"},
+	}
+	readyReview := BuildReleaseReadinessReview(ready)
+	if readyReview.Stage != "beta_reading_ready" && readyReview.Stage != "publishable" {
+		t.Fatalf("expected advanced readiness stage, got %+v", readyReview)
+	}
+}
+
+func TestReleaseReadinessRecommendationsInReport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   1,
+		ChapterCount: 1,
+		Chapters:     []ChapterDef{{Number: 1, Title: "砂锅", WordTarget: 100, EmotionalTarget: "心疼 压抑", KeyDetails: []string{"砂锅"}}},
+	})
+	p.chapters = []string{"砂锅 心疼 压抑"}
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: false, UnresolvedThreads: []PlotThreadGap{{Title: "线索"}}})
+	if report.ReleaseReadiness == nil {
+		t.Fatal("expected release_readiness in novel report")
+	}
+	data := string(mustJSON(report, t))
+	if !strings.Contains(data, "release_readiness") || !strings.Contains(data, "revision_rounds_estimate") {
+		t.Fatalf("expected release readiness JSON fields, got %s", data)
+	}
+	found := false
+	for _, rec := range report.Recommendations {
+		if rec.Category == "release_readiness" || rec.Category == "length" || rec.Category == "closure" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected readiness-linked recommendation, got %+v", report.Recommendations)
+	}
+}
+
+func TestNovelQualityEvaluator_FinalAuditIssueCounts(t *testing.T) {
+	report := &FinalAuditReport{
+		UnresolvedForeshadowing: []ForeshadowingGap{{Description: "gap"}},
+		UnresolvedThreads:       []PlotThreadGap{{Title: "thread"}},
+		OrphanedObjects:         []ObjectGap{{Name: "object"}},
+		CognitiveClosureGaps:    []CognitiveClosureGap{{GapID: "gap"}},
+		NeverRevealFactLeaks:    []NeverRevealFactLeak{{FactDescription: "fact"}},
+		KeyDetailCoverageGaps:   []KeyDetailCoverageGap{{Chapter: 1}},
+		MetaBeliefDrift:         []MetaBeliefGap{{BelieverID: "a"}},
+		DramaticIronyGaps:       []DramaticIronyGap{{Description: "irony"}},
+		NovelClosureFindings:    []adapter.ClosureFinding{{Severity: "warning", Description: "closure gap"}},
+		GranularityFindings:     []GranularityFinding{{Type: "missing_event", Chapter: 1, Detail: "detail"}},
+	}
+
+	counts := countFinalAuditIssues(report)
+	if counts.UnresolvedForeshadowing != 1 || counts.UnresolvedThreads != 1 || counts.OrphanedObjects != 1 ||
+		counts.CognitiveClosureGaps != 1 || counts.NeverRevealFactLeaks != 1 || counts.KeyDetailCoverageGaps != 1 ||
+		counts.MetaBeliefDrift != 1 || counts.DramaticIronyGaps != 1 || counts.BlockingClosureFindings != 1 ||
+		counts.WorldEngineWarning != 1 {
+		t.Fatalf("unexpected final audit issue counts: %+v", counts)
+	}
+	if counts.total() != 10 {
+		t.Fatalf("expected total 10, got %d", counts.total())
+	}
+}
+
+func TestNovelQualityEvaluator_ChartsAndMetricLayers(t *testing.T) {
+	ctx := context.Background()
+	p := NewPluginWithConfig(Config{
+		BatchCount:   2,
+		ChapterCount: 2,
+		Chapters: []ChapterDef{
+			{Number: 1, Title: "一", WordTarget: 4, KeyDetails: []string{"保温杯"}},
+			{Number: 2, Title: "二", WordTarget: 4, KeyDetails: []string{"宝塔路"}},
+		},
+	})
+	p.chapters = []string{"保温杯 在 桌上", "宝塔路 有 风"}
+
+	report := p.EvaluateNovelQuality(ctx, &FinalAuditReport{Passed: true})
+	if len(report.Charts.ChapterScoreTrend) != 2 {
+		t.Fatalf("expected 2 chapter score points, got %d", len(report.Charts.ChapterScoreTrend))
+	}
+	if len(report.Charts.ChapterComponentBars) != 2 {
+		t.Fatalf("expected 2 component bars, got %d", len(report.Charts.ChapterComponentBars))
+	}
+	if len(report.Charts.ValidatorHeatmap) == 0 {
+		t.Fatal("expected validator heatmap cells")
+	}
+	if len(report.Charts.FinalAuditIssueBars) == 0 {
+		t.Fatal("expected final audit issue bars")
+	}
+	if report.MetricLayers.WhiteBox.Score == 0 || report.MetricLayers.BlackBox.Score == 0 {
+		t.Fatalf("expected white-box and black-box scores: %+v", report.MetricLayers)
+	}
+	if report.QualityGateStatus != "warn" {
+		t.Fatalf("expected warn quality gate, got %s", report.QualityGateStatus)
+	}
+	if len(report.WarningReasons) == 0 {
+		t.Fatal("expected quality gate warning reasons")
+	}
+	if report.SummaryView().QualityGateStatus != report.QualityGateStatus {
+		t.Fatal("expected summary view quality gate status")
+	}
+	if _, ok := report.MetricLayers.WhiteBox.Signals["validator_weighted_score"]; !ok {
+		t.Fatal("expected white-box validator signal")
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["target_word_ratio"]; !ok {
+		t.Fatal("expected black-box target word signal")
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["chapter_length_balance_score"]; !ok {
+		t.Fatal("expected black-box chapter length balance signal")
+	}
+	if _, ok := report.MetricLayers.BlackBox.Signals["text_presence_score"]; !ok {
+		t.Fatal("expected black-box text presence signal")
+	}
+	if len(report.Recommendations) == 0 {
+		t.Fatal("expected quality recommendations")
+	}
+	if report.Recommendations[0].Category == "" || report.Recommendations[0].Message == "" {
+		t.Fatalf("expected actionable recommendation: %+v", report.Recommendations[0])
+	}
+}
+
+func TestNovelQualityEvaluator_SoftGateFailureReasons(t *testing.T) {
+	report := NovelQualityReport{
+		ChapterCount:      1,
+		TotalWords:        1,
+		TargetWords:       100,
+		TargetWordRatio:   0.01,
+		ValidatorPassRate: 0.4,
+		ClosureScoreAvg:   0.2,
+		Chapters: []ChapterQualityReport{{
+			Chapter:   1,
+			RuneCount: 0,
+			ValidatorResults: []ValidatorQualityMetric{{
+				Name:    "panic-validator",
+				Message: "validator panic: boom",
+			}},
+		}},
+	}
+	status, blocking, warnings := evaluateSoftQualityGate(report)
+	if status != "fail" {
+		t.Fatalf("expected fail status, got %s", status)
+	}
+	if len(blocking) < 4 {
+		t.Fatalf("expected multiple blocking reasons, got %+v", blocking)
+	}
+	if len(warnings) == 0 {
+		t.Fatal("expected final audit warning reason")
+	}
+}
+
+func TestNovelQualityEvaluator_WorldEngineRawJSONMetrics(t *testing.T) {
+	report := &FinalAuditReport{
+		WorldEngineHealthReport: json.RawMessage(`{
+			"health_index": {
+				"overall": 0.82,
+				"narrative_rhythm_score": 0.7,
+				"causal_integrity_score": 0.9,
+				"epistemic_boundary_score": 0.8,
+				"npc_lifecycle_score": 0.75,
+				"memory_health_score": 0.85,
+				"causal_density_score": 0.65
+			},
+			"warning_count": 2,
+			"critical_count": 1,
+			"high_count": 3,
+			"warnings": [{"severity":"warning"},{"severity":"critical"},{"severity":"high"}]
+		}`),
+		GranularityFindings: []GranularityFinding{{Type: "missing_event", Chapter: 2, Detail: "missing cause"}},
+	}
+
+	metrics := extractWorldEngineQualityMetrics(report)
+	if metrics == nil {
+		t.Fatal("expected world engine metrics")
+	}
+	if metrics.HealthOverallScore != 0.82 || metrics.NarrativeRhythmScore != 0.7 || metrics.CausalIntegrityScore != 0.9 {
+		t.Fatalf("unexpected health scores: %+v", metrics)
+	}
+	if metrics.HealthWarningCount != 3 || metrics.HealthCriticalCount != 2 || metrics.HealthHighCount != 4 {
+		t.Fatalf("unexpected health counts: %+v", metrics)
+	}
+	if metrics.GranularityFindingsCount != 1 || metrics.GranularityWarningCount != 1 {
+		t.Fatalf("unexpected granularity counts: %+v", metrics)
+	}
+}
+
+func mustJSON(v interface{}, t *testing.T) []byte {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 // TestP3BridgeIntegration verifies the P3 Go-side bridge gaps (XX-03 ~ XX-07):
-//   1. Flashback candidates CLI can be called and returns structured output
-//   2. Chapter health check CLI can be called and returns warnings
-//   3. FinalAuditReport P3 fields are properly populated
-//   4. buildAuditRewritePlan consumes P3 inputs
+//  1. Flashback candidates CLI can be called and returns structured output
+//  2. Chapter health check CLI can be called and returns warnings
+//  3. FinalAuditReport P3 fields are properly populated
+//  4. buildAuditRewritePlan consumes P3 inputs
 func TestP3BridgeIntegration(t *testing.T) {
 	project := testWorldEngineProject(t)
 
@@ -2085,44 +2621,44 @@ func TestP3BridgeIntegration(t *testing.T) {
 
 	// Populate P3 fields using nested AuditReport format (matching world_full_audit.py output)
 	p.lastFullAuditReport = &struct {
-		OK           bool   `json:"ok"`
-		WorldID      string `json:"world_id"`
-		Status       string `json:"status"`
-		InputHash    string `json:"input_hash"`
+		OK            bool   `json:"ok"`
+		WorldID       string `json:"world_id"`
+		Status        string `json:"status"`
+		InputHash     string `json:"input_hash"`
 		EventHeadHash string `json:"event_head_hash"`
-		AuditReport  struct {
-			WorldID               string                  `json:"world_id"`
-			Status                string                  `json:"status"`
-			HealthReport          json.RawMessage         `json:"health_report"`
-			ChapterAudit          json.RawMessage         `json:"chapter_audit"`
-			InterventionProposals []InterventionProposal  `json:"intervention_proposals"`
-			Suggestions           []AuditSuggestion       `json:"suggestions"`
-			CriticalCount         int                     `json:"critical_count"`
-			WarningCount          int                     `json:"warning_count"`
-			InfoCount             int                     `json:"info_count"`
-			InputHash             string                  `json:"input_hash"`
-			EventHeadHash         string                  `json:"event_head_hash"`
+		AuditReport   struct {
+			WorldID               string                 `json:"world_id"`
+			Status                string                 `json:"status"`
+			HealthReport          json.RawMessage        `json:"health_report"`
+			ChapterAudit          json.RawMessage        `json:"chapter_audit"`
+			InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+			Suggestions           []AuditSuggestion      `json:"suggestions"`
+			CriticalCount         int                    `json:"critical_count"`
+			WarningCount          int                    `json:"warning_count"`
+			InfoCount             int                    `json:"info_count"`
+			InputHash             string                 `json:"input_hash"`
+			EventHeadHash         string                 `json:"event_head_hash"`
 		} `json:"audit_report"`
-		CognitiveGaps        []CognitiveClosureGap  `json:"cognitive_gaps"`
-		NeverRevealLeaks     []NeverRevealFactLeak  `json:"never_reveal_leaks"`
-		HealthReport         json.RawMessage        `json:"health_report"`
+		CognitiveGaps         []CognitiveClosureGap  `json:"cognitive_gaps"`
+		NeverRevealLeaks      []NeverRevealFactLeak  `json:"never_reveal_leaks"`
+		HealthReport          json.RawMessage        `json:"health_report"`
 		InterventionProposals []InterventionProposal `json:"intervention_proposals"`
 		GranularityFindings   []GranularityFinding   `json:"granularity_findings"`
 		SelfHealSuggestions   []AuditSuggestion      `json:"self_heal_suggestions"`
 	}{
 		OK: true,
 		AuditReport: struct {
-			WorldID               string                  `json:"world_id"`
-			Status                string                  `json:"status"`
-			HealthReport          json.RawMessage         `json:"health_report"`
-			ChapterAudit          json.RawMessage         `json:"chapter_audit"`
-			InterventionProposals []InterventionProposal  `json:"intervention_proposals"`
-			Suggestions           []AuditSuggestion       `json:"suggestions"`
-			CriticalCount         int                     `json:"critical_count"`
-			WarningCount          int                     `json:"warning_count"`
-			InfoCount             int                     `json:"info_count"`
-			InputHash             string                  `json:"input_hash"`
-			EventHeadHash         string                  `json:"event_head_hash"`
+			WorldID               string                 `json:"world_id"`
+			Status                string                 `json:"status"`
+			HealthReport          json.RawMessage        `json:"health_report"`
+			ChapterAudit          json.RawMessage        `json:"chapter_audit"`
+			InterventionProposals []InterventionProposal `json:"intervention_proposals"`
+			Suggestions           []AuditSuggestion      `json:"suggestions"`
+			CriticalCount         int                    `json:"critical_count"`
+			WarningCount          int                    `json:"warning_count"`
+			InfoCount             int                    `json:"info_count"`
+			InputHash             string                 `json:"input_hash"`
+			EventHeadHash         string                 `json:"event_head_hash"`
 		}{
 			HealthReport: json.RawMessage(`{"status":"healthy","issues":[]}`),
 			InterventionProposals: []InterventionProposal{

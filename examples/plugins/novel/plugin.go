@@ -32,5 +32,50 @@ var TotalWords = noveldomain.TotalWords
 // BatchCount 委托给 internal/domain/novel
 var BatchCount = noveldomain.BatchCount
 
+// NovelQualityReport 委托给 internal/domain/novel
+type NovelQualityReport = noveldomain.NovelQualityReport
+
+// ChapterQualityReport 委托给 internal/domain/novel
+type ChapterQualityReport = noveldomain.ChapterQualityReport
+
+// QualityRecommendation 委托给 internal/domain/novel
+type QualityRecommendation = noveldomain.QualityRecommendation
+
+// AudienceAffectiveReport 委托给 internal/domain/novel
+type AudienceAffectiveReport = noveldomain.AudienceAffectiveReport
+
+// AudienceAffectiveQuality 委托给 internal/domain/novel
+type AudienceAffectiveQuality = noveldomain.AudienceAffectiveQuality
+
+// ReleaseReadinessReview 委托给 internal/domain/novel
+type ReleaseReadinessReview = noveldomain.ReleaseReadinessReview
+
+// RelationshipArcReview 委托给 internal/domain/novel
+type RelationshipArcReview = noveldomain.RelationshipArcReview
+
+// RelationshipBeatReport 委托给 internal/domain/novel
+type RelationshipBeatReport = noveldomain.RelationshipBeatReport
+
+// StyleConsistencyReview 委托给 internal/domain/novel
+type StyleConsistencyReview = noveldomain.StyleConsistencyReview
+
+// StyleConsistencyReport 委托给 internal/domain/novel
+type StyleConsistencyReport = noveldomain.StyleConsistencyReport
+
+// MotifContinuityReview 委托给 internal/domain/novel
+type MotifContinuityReview = noveldomain.MotifContinuityReview
+
+// MotifReport 委托给 internal/domain/novel
+type MotifReport = noveldomain.MotifReport
+
+// ChapterMotifReport 委托给 internal/domain/novel
+type ChapterMotifReport = noveldomain.ChapterMotifReport
+
+// MotifCoverageCell 委托给 internal/domain/novel
+type MotifCoverageCell = noveldomain.MotifCoverageCell
+
+// MotifArcPoint 委托给 internal/domain/novel
+type MotifArcPoint = noveldomain.MotifArcPoint
+
 // ChapterValidator 委托给 internal/domain/novel
 type ChapterValidator = noveldomain.ChapterValidator

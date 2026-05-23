@@ -1,0 +1,78 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/odyssey-ai/odyssey/examples/plugins/novel"
+)
+
+func TestRunWritesQualityReport(t *testing.T) {
+	dir := t.TempDir()
+	chaptersDir := filepath.Join(dir, "chapters")
+	if err := os.MkdirAll(chaptersDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for i, chapter := range novel.AllChapters {
+		text := fmt.Sprintf("%s %s 保温杯 宝塔路 中药味", chapter.Title, chapter.Volume)
+		if len(chapter.KeyDetails) > 0 {
+			text += " " + chapter.KeyDetails[0]
+		}
+		if err := os.WriteFile(filepath.Join(chaptersDir, fmt.Sprintf("ch%02d.txt", i+1)), []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outPath := filepath.Join(dir, "quality", "novel_quality_report.json")
+	if err := run(context.Background(), []string{"-chapters", chaptersDir, "-out", outPath}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report novel.NovelQualityReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.ChapterCount != len(novel.AllChapters) {
+		t.Fatalf("expected %d chapters, got %d", len(novel.AllChapters), report.ChapterCount)
+	}
+	if report.Version == "" || report.InputHash == "" {
+		t.Fatalf("expected version and input hash: %+v", report.SummaryView())
+	}
+	if len(report.Charts.ChapterScoreTrend) != len(novel.AllChapters) {
+		t.Fatalf("expected chart points for each chapter")
+	}
+	if report.AffectiveQuality == nil {
+		t.Fatal("expected affective_quality in JSON report")
+	}
+	if report.ReleaseReadiness == nil {
+		t.Fatal("expected release_readiness in JSON report")
+	}
+	if report.RelationshipArc == nil {
+		t.Fatal("expected relationship_arc in JSON report")
+	}
+	if report.StyleConsistency == nil {
+		t.Fatal("expected style_consistency in JSON report")
+	}
+	if report.MotifContinuity == nil {
+		t.Fatal("expected motif_continuity in JSON report")
+	}
+
+	summaryPath := filepath.Join(dir, "quality", "summary.txt")
+	if err := run(context.Background(), []string{"-chapters", chaptersDir, "-format", "summary", "-out", summaryPath}); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(summary), "Novel Quality Summary") || !strings.Contains(string(summary), "Quality gate:") || !strings.Contains(string(summary), "Recommendations:") || !strings.Contains(string(summary), "Lowest chapters:") || !strings.Contains(string(summary), "Affective score:") || !strings.Contains(string(summary), "Reader retention risk:") || !strings.Contains(string(summary), "Emotional payoff risk:") || !strings.Contains(string(summary), "Relationship score:") || !strings.Contains(string(summary), "Relationship arc risk:") || !strings.Contains(string(summary), "Weakest relationship chapters:") || !strings.Contains(string(summary), "Style score:") || !strings.Contains(string(summary), "Style risk:") || !strings.Contains(string(summary), "Weakest style chapters:") || !strings.Contains(string(summary), "Motif score:") || !strings.Contains(string(summary), "Motif risk:") || !strings.Contains(string(summary), "Underpaid motifs:") || !strings.Contains(string(summary), "Weakest motif chapters:") || !strings.Contains(string(summary), "Release stage:") || !strings.Contains(string(summary), "Readiness score:") || !strings.Contains(string(summary), "Estimated revision rounds:") {
+		t.Fatalf("unexpected summary output:\n%s", string(summary))
+	}
+}
