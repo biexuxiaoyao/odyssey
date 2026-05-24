@@ -257,7 +257,7 @@ func seedPlotThreads() []knowledge.Write {
 func seedObjects() []knowledge.Write {
 	objs := []Object{
 		{
-			Name: "深蓝色保温杯", Description: "旋盖，超市最便宜的那种。两人各有一个。",
+			Name: "保温杯", Description: "旋盖，超市最便宜的那种。两人各有一个。",
 			TrajectoryType: "镜像回收", CurrentHolder: "路人（米兰）",
 			FirstAppearedChapter: 1, LastSeenChapter: 22,
 			Status:       "lost",
@@ -278,7 +278,7 @@ func seedObjects() []knowledge.Write {
 			Significance: "砂锅是母亲的台词——从'煎着'到'凉了'——母亲停止煎药的时刻",
 		},
 		{
-			Name: "信封+药方", Description: "白信封折得很整齐，正面一句话'等我病好了，我跟你去意大利'，背面是手写药方。",
+			Name: "信与药方", Description: "白信封折得很整齐，正面一句话'等我病好了，我跟你去意大利'，背面是手写药方。",
 			TrajectoryType: "伏笔回收", CurrentHolder: "宋晚",
 			FirstAppearedChapter: 6, LastSeenChapter: 23,
 			Status:       "resolved",
@@ -339,7 +339,7 @@ func seedForeshadowing() []knowledge.Write {
 			PlantedChapter: 2, PayoffChapter: 21, Status: "planted",
 		},
 		{
-			Description:    "信封+药方在第6章被以为是别人的，第23章她终于看清背面是他为她调的方子",
+			Description:    "信与药方在第6章被以为是别人的，第23章她终于看清背面是他为她调的方子",
 			PlantedChapter: 6, PayoffChapter: 23, Status: "planted",
 		},
 		{

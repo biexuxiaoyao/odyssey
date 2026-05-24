@@ -91,13 +91,8 @@ type chatResponse struct {
 	} `json:"error,omitempty"`
 }
 
-// doGenerate performs the actual LLM API call without retry logic.
-func (a *APILLM) doGenerate(ctx context.Context, prompt string) (string, error) {
-	if a.apiKey == "" {
-		return "", fmt.Errorf("APILLM: no API key found (set DEEPSEEK_API_KEY or WORLD_ENGINE_LLM_API_KEY)")
-	}
-
-	systemPrompt := `你是一位中文小说作家，风格受余华和张爱玲影响。
+// defaultNovelSystemPrompt is the system prompt for chapter prose generation.
+const defaultNovelSystemPrompt = `你是一位中文小说作家，风格受余华和张爱玲影响。
 写作要求：
 - 使用克制、感官化的短句
 - 通过细节和动作传达情感，不直接描写心理活动
@@ -106,7 +101,11 @@ func (a *APILLM) doGenerate(ctx context.Context, prompt string) (string, error) 
 - 不写'命运'、'她不知道这将是'等全知视角句子
 - 不写'她几乎想起来了'等模糊心理
 - 歌词引用不超过一行
-- 保持叙事克制，不要过度渲染情绪`
+- 保持叙事克制，不要过度渲染情绪
+`
+
+// doGenerate performs the actual LLM API call without retry logic.
+func (a *APILLM) doGenerate(ctx context.Context, systemPrompt, prompt string) (string, error) {
 
 	messages := []chatMessage{
 		{Role: "system", Content: systemPrompt},
@@ -187,9 +186,15 @@ func (a *APILLM) doGenerate(ctx context.Context, prompt string) (string, error) 
 	return text, nil
 }
 
-// Generate calls the LLM API with the built prompt and returns generated text.
+// Generate calls the LLM API with the default novel-writing system prompt.
 // Implements transparent retry with exponential backoff (max 2 retries).
 func (a *APILLM) Generate(ctx context.Context, prompt string) (string, error) {
+	return a.GenerateWithSystemPrompt(ctx, defaultNovelSystemPrompt, prompt)
+}
+
+// GenerateWithSystemPrompt calls the LLM API with a custom system prompt.
+// Implements transparent retry with exponential backoff (max 2 retries).
+func (a *APILLM) GenerateWithSystemPrompt(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 	const maxRetries = 2
 	const baseDelay = 2 * time.Second
 
@@ -205,7 +210,7 @@ func (a *APILLM) Generate(ctx context.Context, prompt string) (string, error) {
 			}
 		}
 
-		result, err := a.doGenerate(ctx, prompt)
+		result, err := a.doGenerate(ctx, systemPrompt, userPrompt)
 		if err == nil {
 			return result, nil
 		}

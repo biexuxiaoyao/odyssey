@@ -216,6 +216,9 @@ func (p *Plugin) buildWorldStateSnapshot(chapterNum int) WorldStateSnapshot {
 
 	for _, cid := range snapshot.POVCharacterIDs {
 		for _, fact := range knownFactsForCharacterID(cid) {
+			if !factVisibleToReaderByChapter(fact, chapterNum) {
+				continue
+			}
 			if !containsString(snapshot.KnownFacts, fact) {
 				snapshot.KnownFacts = append(snapshot.KnownFacts, fact)
 			}

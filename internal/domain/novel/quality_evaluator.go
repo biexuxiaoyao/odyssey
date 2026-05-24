@@ -11,52 +11,56 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/odyssey-ai/odyssey/internal/domain/novel/adapter"
 	"github.com/odyssey-ai/odyssey/internal/quality"
 )
 
 const novelQualityVersion = "novel_quality_v0"
 
 type NovelQualityReport struct {
-	Version                string                     `json:"version"`
-	Deterministic          bool                       `json:"deterministic"`
-	InputHash              string                     `json:"input_hash"`
-	OverallScore           float64                    `json:"overall_score"`
-	ChapterCount           int                        `json:"chapter_count"`
-	TotalWords             int                        `json:"total_words"`
-	TargetWords            int                        `json:"target_words"`
-	TargetWordRatio        float64                    `json:"target_word_ratio"`
-	ValidatorPassRate      float64                    `json:"validator_pass_rate"`
-	WeightedValidatorScore float64                    `json:"weighted_validator_score"`
-	KeyDetailCoverage      float64                    `json:"key_detail_coverage"`
-	ClosureScoreAvg        float64                    `json:"closure_score_avg"`
-	FinalAuditPassed       bool                       `json:"final_audit_passed"`
-	FinalAuditIssueCounts  FinalAuditIssueCounts      `json:"final_audit_issue_counts"`
-	WorldEngineMetrics     *WorldEngineQualityMetrics `json:"world_engine_metrics,omitempty"`
-	QualityGateStatus      string                     `json:"quality_gate_status"`
-	SoftGateTargets        []SoftGateTarget           `json:"soft_gate_targets,omitempty"`
-	BlockingReasons        []string                   `json:"blocking_reasons"`
-	WarningReasons         []string                   `json:"warning_reasons"`
-	Charts                 QualityCharts              `json:"charts"`
-	MetricLayers           QualityMetricLayers        `json:"metric_layers"`
-	AffectiveQuality       *AudienceAffectiveQuality  `json:"affective_quality,omitempty"`
-	RelationshipArc        *RelationshipArcReview     `json:"relationship_arc,omitempty"`
-	StyleConsistency       *StyleConsistencyReview    `json:"style_consistency,omitempty"`
-	MotifContinuity        *MotifContinuityReview     `json:"motif_continuity,omitempty"`
-	StructuralReview       *StructuralReview          `json:"structural_review,omitempty"`
-	CharacterArc           *CharacterArcReview        `json:"character_arc,omitempty"`
-	ForeshadowPayoff       *ForeshadowPayoffReview    `json:"foreshadow_payoff,omitempty"`
-	PacingReview           *PacingReview              `json:"pacing_review,omitempty"`
-	ReleaseReadiness       *ReleaseReadinessReview    `json:"release_readiness,omitempty"`
-	RevisionPlan           *RevisionPlan              `json:"revision_plan,omitempty"`
-	RevisionRepairQueue    []RevisionTask             `json:"revision_repair_queue,omitempty"`
-	TopRiskPackages        []RevisionRepairPackage    `json:"top_risk_packages,omitempty"`
-	ChapterRepairBriefs    []ChapterRepairBrief       `json:"chapter_repair_briefs,omitempty"`
-	WeakChapterRepairOrder *WeakChapterRepairOrder    `json:"weak_chapter_repair_order,omitempty"`
-	RevisionPromptBundles  []RevisionPromptBundle     `json:"revision_prompt_bundles,omitempty"`
-	BaselineDiff           *RevisionBaselineDiff      `json:"revision_baseline_diff,omitempty"`
-	Chapters               []ChapterQualityReport     `json:"chapters"`
-	Recommendations        []QualityRecommendation    `json:"recommendations"`
-	Summary                string                     `json:"summary"`
+	Version                  string                     `json:"version"`
+	Deterministic            bool                       `json:"deterministic"`
+	InputHash                string                     `json:"input_hash"`
+	OverallScore             float64                    `json:"overall_score"`
+	ChapterCount             int                        `json:"chapter_count"`
+	TotalWords               int                        `json:"total_words"`
+	TargetWords              int                        `json:"target_words"`
+	TargetWordRatio          float64                    `json:"target_word_ratio"`
+	ValidatorPassRate        float64                    `json:"validator_pass_rate"`
+	WeightedValidatorScore   float64                    `json:"weighted_validator_score"`
+	KeyDetailCoverage        float64                    `json:"key_detail_coverage"`
+	ClosureScoreAvg          float64                    `json:"closure_score_avg"`
+	FinalAuditPassed         bool                       `json:"final_audit_passed"`
+	FinalAuditIssueCounts    FinalAuditIssueCounts      `json:"final_audit_issue_counts"`
+	ValidatorFailureClusters []ValidatorFailureCluster  `json:"validator_failure_clusters,omitempty"`
+	WorldEngineMetrics       *WorldEngineQualityMetrics `json:"world_engine_metrics,omitempty"`
+	QualityGateStatus        string                     `json:"quality_gate_status"`
+	SoftGateTargets          []SoftGateTarget           `json:"soft_gate_targets,omitempty"`
+	BlockingReasons          []string                   `json:"blocking_reasons"`
+	WarningReasons           []string                   `json:"warning_reasons"`
+	Charts                   QualityCharts              `json:"charts"`
+	MetricLayers             QualityMetricLayers        `json:"metric_layers"`
+	AffectiveQuality         *AudienceAffectiveQuality  `json:"affective_quality,omitempty"`
+	RelationshipArc          *RelationshipArcReview     `json:"relationship_arc,omitempty"`
+	StyleConsistency         *StyleConsistencyReview    `json:"style_consistency,omitempty"`
+	MotifContinuity          *MotifContinuityReview     `json:"motif_continuity,omitempty"`
+	StructuralReview         *StructuralReview          `json:"structural_review,omitempty"`
+	CharacterArc             *CharacterArcReview        `json:"character_arc,omitempty"`
+	ForeshadowPayoff         *ForeshadowPayoffReview    `json:"foreshadow_payoff,omitempty"`
+	PacingReview             *PacingReview              `json:"pacing_review,omitempty"`
+	ReleaseReadiness         *ReleaseReadinessReview    `json:"release_readiness,omitempty"`
+	RevisionPlan             *RevisionPlan              `json:"revision_plan,omitempty"`
+	RevisionRepairQueue      []RevisionTask             `json:"revision_repair_queue,omitempty"`
+	TopRiskPackages          []RevisionRepairPackage    `json:"top_risk_packages,omitempty"`
+	ChapterRepairBriefs      []ChapterRepairBrief       `json:"chapter_repair_briefs,omitempty"`
+	WeakChapterRepairOrder   *WeakChapterRepairOrder    `json:"weak_chapter_repair_order,omitempty"`
+	RevisionPromptBundles    []RevisionPromptBundle     `json:"revision_prompt_bundles,omitempty"`
+	BaselineDiff             *RevisionBaselineDiff      `json:"revision_baseline_diff,omitempty"`
+	AestheticSummary         *AestheticSummary          `json:"aesthetic_summary,omitempty"`
+	AestheticRevisionTasks   []IntentRevisionTask       `json:"aesthetic_revision_tasks,omitempty"`
+	Chapters                 []ChapterQualityReport     `json:"chapters"`
+	Recommendations          []QualityRecommendation    `json:"recommendations"`
+	Summary                  string                     `json:"summary"`
 }
 
 type NovelQualitySummary struct {
@@ -101,6 +105,16 @@ type ValidatorQualityMetric struct {
 	Details  map[string]interface{} `json:"details,omitempty"`
 }
 
+type ValidatorFailureCluster struct {
+	Validator string   `json:"validator"`
+	Key       string   `json:"key"`
+	Message   string   `json:"message"`
+	Severity  string   `json:"severity"`
+	Count     int      `json:"count"`
+	Chapters  []int    `json:"chapters"`
+	Examples  []string `json:"examples,omitempty"`
+}
+
 type QualityRecommendation struct {
 	Priority string `json:"priority"`
 	Category string `json:"category"`
@@ -121,6 +135,16 @@ type FinalAuditIssueCounts struct {
 	BlockingClosureFindings int `json:"blocking_closure_findings"`
 	WorldEngineCritical     int `json:"world_engine_critical"`
 	WorldEngineWarning      int `json:"world_engine_warning"`
+
+	ForeshadowingDetails     []ForeshadowingGap       `json:"foreshadowing_details,omitempty"`
+	ThreadDetails            []PlotThreadGap          `json:"thread_details,omitempty"`
+	ObjectDetails            []ObjectGap              `json:"object_details,omitempty"`
+	CognitiveClosureDetails  []CognitiveClosureGap    `json:"cognitive_closure_details,omitempty"`
+	NeverRevealLeakDetails   []NeverRevealFactLeak    `json:"never_reveal_leak_details,omitempty"`
+	KeyDetailCoverageDetails []KeyDetailCoverageGap   `json:"key_detail_coverage_details,omitempty"`
+	MetaBeliefDetails        []MetaBeliefGap          `json:"meta_belief_details,omitempty"`
+	DramaticIronyDetails     []DramaticIronyGap       `json:"dramatic_irony_details,omitempty"`
+	ClosureFindingDetails    []adapter.ClosureFinding `json:"closure_finding_details,omitempty"`
 }
 
 type QualityCharts struct {
@@ -342,6 +366,23 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.CharacterArc = p.EvaluateCharacterArcReview()
 	qualityReport.ForeshadowPayoff = p.EvaluateForeshadowPayoffReview(report)
 	qualityReport.PacingReview = p.EvaluatePacingReview(chapters)
+	qualityReport.AestheticSummary, qualityReport.AestheticRevisionTasks = p.runAestheticReview()
+
+	// Truncate report-level tasks to top N; full tasks live only in the artifact bundle.
+	const defaultAestheticTopN = 20
+	if len(qualityReport.AestheticRevisionTasks) > defaultAestheticTopN {
+		qualityReport.AestheticRevisionTasks = qualityReport.AestheticRevisionTasks[:defaultAestheticTopN]
+	}
+
+	// Persist P5 aesthetic artifacts (non-blocking to evaluation flow).
+	if p.aestheticArtifactBundle != nil {
+		bundle := p.aestheticArtifactBundle
+		p.aestheticArtifactBundle = nil
+		if err := p.storeAestheticArtifacts(ctx, p.lastTaskID, bundle); err != nil {
+			_ = err
+		}
+	}
+	qualityReport.ValidatorFailureClusters = buildValidatorFailureClusters(chapters)
 	qualityReport.QualityGateStatus, qualityReport.BlockingReasons, qualityReport.WarningReasons = evaluateSoftQualityGate(qualityReport)
 	qualityReport.ReleaseReadiness = BuildReleaseReadinessReview(qualityReport)
 	qualityReport.Recommendations = buildQualityRecommendations(qualityReport)
@@ -424,6 +465,130 @@ func validatorMetric(name string, out quality.ValidationOutput) ValidatorQuality
 		Message:  out.Message,
 		Details:  normalizeDetails(out.Details),
 	}
+}
+
+func buildValidatorFailureClusters(chapters []ChapterQualityReport) []ValidatorFailureCluster {
+	clustersByKey := make(map[string]*ValidatorFailureCluster)
+	for _, chapter := range chapters {
+		for _, metric := range chapter.ValidatorResults {
+			if metric.Passed {
+				continue
+			}
+			failureKey, example := validatorFailureKey(metric)
+			clusterKey := metric.Name + "|" + failureKey
+			cluster := clustersByKey[clusterKey]
+			if cluster == nil {
+				cluster = &ValidatorFailureCluster{
+					Validator: metric.Name,
+					Key:       failureKey,
+					Message:   metric.Message,
+					Severity:  metric.Severity,
+				}
+				clustersByKey[clusterKey] = cluster
+			}
+			cluster.Count++
+			if !containsChapterInt(cluster.Chapters, chapter.Chapter) {
+				cluster.Chapters = append(cluster.Chapters, chapter.Chapter)
+			}
+			if example != "" && !containsString(cluster.Examples, example) && len(cluster.Examples) < 3 {
+				cluster.Examples = append(cluster.Examples, example)
+			}
+			if severityRank(metric.Severity) > severityRank(cluster.Severity) {
+				cluster.Severity = metric.Severity
+			}
+		}
+	}
+
+	clusters := make([]ValidatorFailureCluster, 0, len(clustersByKey))
+	for _, cluster := range clustersByKey {
+		sort.Ints(cluster.Chapters)
+		clusters = append(clusters, *cluster)
+	}
+	sort.Slice(clusters, func(i, j int) bool {
+		if clusters[i].Count != clusters[j].Count {
+			return clusters[i].Count > clusters[j].Count
+		}
+		if clusters[i].Validator != clusters[j].Validator {
+			return clusters[i].Validator < clusters[j].Validator
+		}
+		return clusters[i].Key < clusters[j].Key
+	})
+	return clusters
+}
+
+func validatorFailureKey(metric ValidatorQualityMetric) (string, string) {
+	if issues, ok := stringSliceDetail(metric.Details["issues"]); ok && len(issues) > 0 {
+		return normalizeValidatorFailureText(issues[0]), issues[0]
+	}
+	if metric.Message != "" {
+		return normalizeValidatorFailureText(metric.Message), metric.Message
+	}
+	return "failed", ""
+}
+
+func stringSliceDetail(value interface{}) ([]string, bool) {
+	switch typed := value.(type) {
+	case []string:
+		return typed, true
+	case []interface{}:
+		items := make([]string, 0, len(typed))
+		for _, item := range typed {
+			items = append(items, fmt.Sprint(item))
+		}
+		return items, true
+	default:
+		return nil, false
+	}
+}
+
+func normalizeValidatorFailureText(text string) string {
+	text = strings.ToLower(strings.TrimSpace(text))
+	var b strings.Builder
+	lastSpace := false
+	inNumber := false
+	for _, r := range text {
+		if r >= '0' && r <= '9' {
+			if !inNumber {
+				b.WriteRune('#')
+				inNumber = true
+			}
+			lastSpace = false
+			continue
+		}
+		inNumber = false
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+			if !lastSpace {
+				b.WriteRune(' ')
+				lastSpace = true
+			}
+			continue
+		}
+		b.WriteRune(r)
+		lastSpace = false
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func severityRank(severity string) int {
+	switch strings.ToLower(severity) {
+	case "error", "critical":
+		return 3
+	case "warn", "warning":
+		return 2
+	case "info":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func containsChapterInt(items []int, target int) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
 }
 
 func summarizeValidatorMetrics(metrics []ValidatorQualityMetric) (float64, float64) {
@@ -872,12 +1037,32 @@ func countFinalAuditIssues(report *FinalAuditReport) FinalAuditIssueCounts {
 		MetaBeliefDrift:         len(report.MetaBeliefDrift),
 		DramaticIronyGaps:       len(report.DramaticIronyGaps),
 		BlockingClosureFindings: countBlockingNovelClosureFindings(report.NovelClosureFindings),
+
+		ForeshadowingDetails:     append([]ForeshadowingGap(nil), report.UnresolvedForeshadowing...),
+		ThreadDetails:            append([]PlotThreadGap(nil), report.UnresolvedThreads...),
+		ObjectDetails:            append([]ObjectGap(nil), report.OrphanedObjects...),
+		CognitiveClosureDetails:  append([]CognitiveClosureGap(nil), report.CognitiveClosureGaps...),
+		NeverRevealLeakDetails:   append([]NeverRevealFactLeak(nil), report.NeverRevealFactLeaks...),
+		KeyDetailCoverageDetails: append([]KeyDetailCoverageGap(nil), report.KeyDetailCoverageGaps...),
+		MetaBeliefDetails:        append([]MetaBeliefGap(nil), report.MetaBeliefDrift...),
+		DramaticIronyDetails:     append([]DramaticIronyGap(nil), report.DramaticIronyGaps...),
+		ClosureFindingDetails:    blockingNovelClosureFindings(report.NovelClosureFindings),
 	}
 	if metrics := extractWorldEngineQualityMetrics(report); metrics != nil {
 		counts.WorldEngineCritical = metrics.HealthCriticalCount + metrics.GranularityCriticalCount
 		counts.WorldEngineWarning = metrics.HealthWarningCount + metrics.GranularityWarningCount
 	}
 	return counts
+}
+
+func blockingNovelClosureFindings(findings []adapter.ClosureFinding) []adapter.ClosureFinding {
+	blocking := make([]adapter.ClosureFinding, 0, len(findings))
+	for _, finding := range findings {
+		if novelClosureFindingBlocks(finding) {
+			blocking = append(blocking, finding)
+		}
+	}
+	return blocking
 }
 
 func (c FinalAuditIssueCounts) total() int {

@@ -211,3 +211,44 @@ func (p *Plugin) storeNovelQualityReport(ctx context.Context, taskID string, rep
 	}
 	return p.artifactStore.Create(ctx, art)
 }
+
+// storeAestheticArtifacts writes P5 aesthetic review artifacts to the artifact store.
+// These contain full evidence, unlike the lightweight summary in NovelQualityReport.
+func (p *Plugin) storeAestheticArtifacts(ctx context.Context, taskID string, bundle *AestheticArtifactBundle) error {
+	if p.artifactStore == nil || bundle == nil {
+		return nil
+	}
+
+	artifacts := []struct {
+		name string
+		path string
+		data interface{}
+	}{
+		{"aesthetic_contract.json", "quality/aesthetic_contract.json", bundle.Contract},
+		{"aesthetic_reviews.json", "quality/aesthetic_reviews.json", bundle.Reviews},
+		{"aesthetic_revision_tasks.json", "quality/aesthetic_revision_tasks.json", bundle.RevisionTasks},
+		{"aesthetic_evidence_refs.json", "quality/aesthetic_evidence_refs.json", bundle.EvidenceRefs},
+	}
+
+	for _, item := range artifacts {
+		data, err := json.MarshalIndent(item.data, "", "  ")
+		if err != nil {
+			continue
+		}
+		art := artifact.Artifact{
+			ID:        p.artifactStore.NewID(),
+			TaskID:    taskID,
+			Type:      artifact.TypeJSON,
+			Name:      item.name,
+			Path:      item.path,
+			SizeBytes: int64(len(data)),
+			Metadata: map[string]interface{}{
+				"payload": string(data),
+			},
+		}
+		if err := p.artifactStore.Create(ctx, art); err != nil {
+			return err
+		}
+	}
+	return nil
+}

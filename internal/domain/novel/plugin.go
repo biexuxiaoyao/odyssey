@@ -137,6 +137,9 @@ type Plugin struct {
 	// 上一次运行的任务 ID（供 ReDriveFlaggedChapters 使用）
 	lastTaskID string
 
+	// P5: aesthetic artifact bundle stashed by runAestheticReview, consumed by EvaluateNovelQuality.
+	aestheticArtifactBundle *AestheticArtifactBundle
+
 	// A3: 跨章 KeyDetails 追踪
 	keyDetailTracker *CrossChapterKeyDetailTracker
 

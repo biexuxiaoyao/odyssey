@@ -1189,6 +1189,23 @@ func byteToRuneIndex(text string, byteIndex int) int {
 	return len([]rune(text[:byteIndex]))
 }
 
+func runeContextWindow(text string, byteIndex, matchRuneLen, radius int) string {
+	runes := []rune(text)
+	matchStart := byteToRuneIndex(text, byteIndex)
+	ctxStart := matchStart - radius
+	if ctxStart < 0 {
+		ctxStart = 0
+	}
+	ctxEnd := matchStart + matchRuneLen + radius
+	if ctxEnd > len(runes) {
+		ctxEnd = len(runes)
+	}
+	if ctxStart > ctxEnd {
+		ctxStart = ctxEnd
+	}
+	return string(runes[ctxStart:ctxEnd])
+}
+
 // checkForbiddenKnowledge cross-references text against NeverRevealFacts and
 // character knowledge boundaries.
 //
@@ -1232,19 +1249,7 @@ func checkForbiddenKnowledge(ctx context.Context, p *Plugin, text string, contra
 			if idx < 0 {
 				continue
 			}
-			// Context window: extract ±60 runes around the match
-			runes := []rune(text)
-			ctxStart := byteToRuneIndex(text, idx)
-			if ctxStart > 60 {
-				ctxStart -= 60
-			} else {
-				ctxStart = 0
-			}
-			ctxEnd := idx + len([]rune(kw)) + 60
-			if ctxEnd > len(runes) {
-				ctxEnd = len(runes)
-			}
-			contextWindow := string(runes[ctxStart:ctxEnd])
+			contextWindow := runeContextWindow(text, idx, len([]rune(kw)), 60)
 
 			// Check if other forbidden keywords cluster in the same window
 			clusterCount := countForbiddenCluster(contextWindow, contract.NeverRevealFacts, kw)
@@ -1456,19 +1461,7 @@ func checkForbiddenKnowledge(ctx context.Context, p *Plugin, text string, contra
 				if idx < 0 || knownSet[secret] {
 					continue
 				}
-				// Context window: check if other secrets from same character cluster nearby
-				runes := []rune(text)
-				ctxStart := byteToRuneIndex(text, idx)
-				if ctxStart > 60 {
-					ctxStart -= 60
-				} else {
-					ctxStart = 0
-				}
-				ctxEnd := idx + len([]rune(secret)) + 60
-				if ctxEnd > len(runes) {
-					ctxEnd = len(runes)
-				}
-				contextWindow := string(runes[ctxStart:ctxEnd])
+				contextWindow := runeContextWindow(text, idx, len([]rune(secret)), 60)
 				clusterCount := countSecretCluster(contextWindow, otherChar.Secrets, secret)
 				if clusterCount > 0 {
 					issues = append(issues, fmt.Sprintf(
@@ -1508,18 +1501,7 @@ func countForbiddenFactCluster(text, matchedStmt string, allFacts []adapter.Forb
 	if idx < 0 {
 		return 0
 	}
-	runes := []rune(text)
-	ctxStart := byteToRuneIndex(text, idx)
-	if ctxStart > 60 {
-		ctxStart -= 60
-	} else {
-		ctxStart = 0
-	}
-	ctxEnd := idx + len([]rune(matchedStmt)) + 60
-	if ctxEnd > len(runes) {
-		ctxEnd = len(runes)
-	}
-	contextWindow := string(runes[ctxStart:ctxEnd])
+	contextWindow := runeContextWindow(text, idx, len([]rune(matchedStmt)), 60)
 	count := 0
 	for _, fb := range allFacts {
 		if fb.Statement != matchedStmt && strings.Contains(contextWindow, fb.Statement) {
@@ -1614,19 +1596,7 @@ func checkCausalReferences(text string, chapterNum int) []string {
 				"ch01 contains temporal marker %q implying prior events, but there is no prior chapter", marker))
 			continue
 		}
-		// For ch02+, check if any prior event term appears within ±80 runes
-		runes := []rune(text)
-		ctxStart := markerIdx
-		if ctxStart > 80 {
-			ctxStart -= 80
-		} else {
-			ctxStart = 0
-		}
-		ctxEnd := markerIdx + len([]rune(marker)) + 80
-		if ctxEnd > len(runes) {
-			ctxEnd = len(runes)
-		}
-		contextWindow := string(runes[ctxStart:ctxEnd])
+		contextWindow := runeContextWindow(text, markerIdx, len([]rune(marker)), 80)
 
 		hasPriorRef := false
 		for _, term := range priorEventTerms {

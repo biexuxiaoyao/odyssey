@@ -47,6 +47,9 @@ func (p *Plugin) buildReaderKnowledgeSnapshot(chapterNum int, povIDs []string) *
 	for _, povID := range povIDs {
 		facts := knownFactsForCharacterID(povID)
 		for _, fact := range facts {
+			if !factVisibleToReaderByChapter(fact, chapterNum) {
+				continue
+			}
 			if !containsString(snap.POVKnownFacts, fact) {
 				snap.POVKnownFacts = append(snap.POVKnownFacts, fact)
 			}
@@ -62,6 +65,9 @@ func (p *Plugin) buildReaderKnowledgeSnapshot(chapterNum int, povIDs []string) *
 		for _, povID := range chPOVs {
 			facts := knownFactsForCharacterID(povID)
 			for _, fact := range facts {
+				if !factVisibleToReaderByChapter(fact, chapterNum) {
+					continue
+				}
 				if !seenReader[fact] {
 					seenReader[fact] = true
 					snap.ReaderKnownFacts = append(snap.ReaderKnownFacts, fact)
@@ -120,6 +126,32 @@ func (p *Plugin) buildReaderKnowledgeSnapshot(chapterNum int, povIDs []string) *
 // isEmpty returns true if the snapshot has no meaningful data.
 func (s *ReaderKnowledgeSnapshot) isEmpty() bool {
 	return len(s.ReaderOnlyFacts) == 0 && len(s.POVOnlyFacts) == 0 && s.IronyScore == 0
+}
+
+func factVisibleToReaderByChapter(fact string, chapterNum int) bool {
+	firstVisible := map[string]int{
+		"小学三年级心脏手术，住院两个月":  1,
+		"最好的朋友来一次就不再来了":    1,
+		"母亲从来不问父亲什么时候回家":   1,
+		"江辞在宝塔路上绕路等她":      1,
+		"初中毕业收到一封信，以为是别人的": 6,
+		"小学被孤立——'他有怪味'":    1,
+		"初中被叫'药罐子'但宋晚不嫌弃":  2,
+		"宋晚的药味在变淡":         7,
+		"她跑完了八百米":          8,
+		"她结婚了":             18,
+		"看过江辞半夜哮喘发作":       10,
+		"江辞在躲宋晚":           10,
+		"江辞存着宋晚的照片":        24,
+		"婚礼红包是江辞给的":        24,
+		"江辞烧了一些东西但不知道是什么":  21,
+		"出轨导致离婚":           23,
+		"没有孩子":             23,
+	}
+	if chapter, ok := firstVisible[fact]; ok {
+		return chapter <= chapterNum
+	}
+	return true
 }
 
 // SomaticMarkerCategory defines the sensory channel of a marker.

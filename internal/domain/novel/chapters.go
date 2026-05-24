@@ -60,7 +60,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 1, Title: "两个保温杯", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "1999年秋，初二重新分班", POV: "宋晚", ScentLevel: 1.0, WordTarget: 12000,
+		TimeLabel: "1999年秋，初二重新分班", POV: "宋晚", ScentLevel: 1.0, WordTarget: 5000,
 		EmotionalTarget: "让读者认识'药味'，但还不觉得温暖。是冷的、日常的。",
 		KeyDetails: []string{
 			"保温杯：深蓝色，旋盖，超市最便宜的那种",
@@ -80,7 +80,7 @@ var AllChapters = []ChapterDef{
 			{Name: "江辞", State: "初二，不高，瘦，皮肤偏黄（长期吃药），眼睛安静不飘，不敢看她", POV: false},
 		},
 		Objects: []ChapterObj{
-			{Name: "深蓝色保温杯", FirstApp: true, Note: "两人各有一个，超市最便宜的"},
+			{Name: "保温杯", FirstApp: true, Note: "两人各有一个，超市最便宜的"},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "药味联结", Status: "introduced"},
@@ -94,7 +94,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 2, Title: "宝塔路", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "初二上学期，秋天", POV: "宋晚", ScentLevel: 1.0, WordTarget: 7500,
+		TimeLabel: "初二上学期，秋天", POV: "宋晚", ScentLevel: 1.0, WordTarget: 5000,
 		EmotionalTarget: "第一次温暖。伞。他湿了书包。她没说破他绕路。",
 		KeyDetails: []string{
 			"下雨，宋晚没带伞，江辞从后面递过来一把黑色旧伞，伞骨是歪的",
@@ -113,6 +113,7 @@ var AllChapters = []ChapterDef{
 		},
 		Objects: []ChapterObj{
 			{Name: "黑色歪骨伞", FirstApp: true, Note: "旧伞，一根伞骨是歪的，第21章重现"},
+			{Name: "保温杯", FirstApp: false, Note: "两人的保温杯碰在一起，药味在梧桐树下汇合"},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "药味联结", Status: "active"},
@@ -125,7 +126,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 3, Title: "砂锅", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "初二上学期，冬天将至", POV: "宋晚", ScentLevel: 1.0, WordTarget: 12000,
+		TimeLabel: "初二上学期，冬天将至", POV: "宋晚", ScentLevel: 1.0, WordTarget: 8000,
 		EmotionalTarget: "他第一次看她很久——因为她说'不觉得难闻'。",
 		KeyDetails: []string{
 			"宋晚去江辞家借课堂笔记，老小区四楼没电梯，上楼闻到中药味越往上越浓",
@@ -148,9 +149,10 @@ var AllChapters = []ChapterDef{
 		Objects: []ChapterObj{
 			{Name: "砂锅", FirstApp: true, Note: "黑褐色陶罐，盖子有缺口，和宋晚家的一模一样"},
 			{Name: "盗版磁带", FirstApp: true, Note: "《黑色幽默》盗版，音质很差"},
+			{Name: "保温杯", FirstApp: false, Note: "保温杯在书包侧袋露出半截，靠在鞋柜边沿"},
 		},
 		PlotThreads: []ChapterThread{
-			{Title: "药味联结", Status: "active"},
+			{Title: "药味联结", Status: "progressed"},
 			{Title: "江辞的退缩", Status: "introduced"},
 		},
 		JayChouSong: "黑色幽默", JayChouUsage: "江辞在房间放盗版磁带，她不知道他在听什么",
@@ -159,7 +161,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 4, Title: "两个人的冬天", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "初二冬天", POV: "宋晚+江辞", ScentLevel: 0.85, WordTarget: 7500,
+		TimeLabel: "初二冬天", POV: "宋晚+江辞", ScentLevel: 0.85, WordTarget: 7000,
 		EmotionalTarget: "他等她回来。准备了七天的那句话。并排走了很短一段路。",
 		KeyDetails: []string{
 			"宋晚心脏不舒服请假一周，在家躺了七天每天喝药",
@@ -178,6 +180,9 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "请假一周后回来，药味变淡了，说'习惯了'", POV: true},
 			{Name: "江辞", State: "一个人走了四天另一条路又回来，准备了七天那句'苦不苦'", POV: true},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false, Note: "保温杯不在桌上——在他的桌上，蒸汽还往外冒"},
+		},
 		PlotThreads: []ChapterThread{
 			{Title: "药味联结", Status: "active"},
 			{Title: "江辞的退缩", Status: "active"},
@@ -187,7 +192,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 5, Title: "初三的倒计时", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "初三，2000年下半年", POV: "宋晚+江辞", ScentLevel: 0.7, WordTarget: 7500,
+		TimeLabel: "初三，2000年下半年", POV: "宋晚+江辞", ScentLevel: 0.7, WordTarget: 5000,
 		EmotionalTarget: "毕业照。裙子。风。他在最后一排没看镜头。",
 		KeyDetails: []string{
 			"中考压力，她在意考去哪个高中，他在意她的药量减了",
@@ -208,9 +213,10 @@ var AllChapters = []ChapterDef{
 		},
 		Objects: []ChapterObj{
 			{Name: "日记本", FirstApp: true, Note: "第一次出现——写了一行字又划掉，纸都破了"},
+			{Name: "保温杯", FirstApp: false, Note: "保温杯里已经没有药了——习惯性地伸手去拿"},
 		},
 		PlotThreads: []ChapterThread{
-			{Title: "江辞的退缩", Status: "active"},
+			{Title: "江辞的退缩", Status: "progressed"},
 		},
 		Foreshadowing: []ChapterShadow{
 			{Description: "日记本在第24章到宋晚手上，她摸到被划破的纸痕但永远不会知道写的是什么", PlantedChapter: 5, PayoffChapter: 24, Status: "planted"},
@@ -220,7 +226,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 6, Title: "信", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "初中毕业，2001年夏天", POV: "宋晚", ScentLevel: 0.6, WordTarget: 12000,
+		TimeLabel: "初中毕业，2001年夏天", POV: "宋晚", ScentLevel: 0.6, WordTarget: 8000,
 		EmotionalTarget: "读者知道这是写给她的。她不知道。",
 		KeyDetails: []string{
 			"毕业，宋晚收拾书包发现里面有一封信，没贴邮票没写名字，白信封折得很整齐",
@@ -240,7 +246,8 @@ var AllChapters = []ChapterDef{
 			{Name: "江辞", State: "偷偷把信放进她书包（隐含，不直接写）", POV: false},
 		},
 		Objects: []ChapterObj{
-			{Name: "信封+药方", FirstApp: true, Note: "全书最重要伏笔——正面一句话，背面药方"},
+			{Name: "信与药方", FirstApp: true, Note: "全书最重要伏笔——正面一句话，背面药方"},
+			{Name: "保温杯", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "药味联结", Status: "progressed"},
@@ -253,7 +260,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 7, Title: "同一所学校，不同的班", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "高一开学，2001年秋", POV: "宋晚+江辞", ScentLevel: 0.55, WordTarget: 7500,
+		TimeLabel: "高一开学，2001年秋", POV: "宋晚+江辞", ScentLevel: 0.55, WordTarget: 6000,
 		EmotionalTarget: "开始变淡。两种生活在同一栋楼里分岔。第一次退缩。",
 		KeyDetails: []string{
 			"都考进市重点，不在一个班，她在三班他在七班，不在同一层楼",
@@ -275,6 +282,10 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "高一三班，第一次和别人一起走不是宝塔路的路，去还笔记", POV: true},
 			{Name: "江辞", State: "高七班，哮喘加重，激素脸肿，改用矿泉水瓶装药，翻她笔记纸边都毛了", POV: true},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false, Note: "改用矿泉水瓶装——不再喝保温杯里的药了"},
+			{Name: "信与药方", FirstApp: false},
+		},
 		PlotThreads: []ChapterThread{
 			{Title: "江辞的退缩", Status: "progressed"},
 			{Title: "宋晚的不追问", Status: "active"},
@@ -285,7 +296,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 8, Title: "八百米", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "高一下学期，2002年春", POV: "宋晚+江辞", ScentLevel: 0.0, WordTarget: 21000,
+		TimeLabel: "高一下学期，2002年春", POV: "宋晚+江辞", ScentLevel: 0.0, WordTarget: 6000,
 		EmotionalTarget: "她跑完了。他关窗了。这是上卷最痛的一章。",
 		KeyDetails: []string{
 			"体育课，宋晚第一次跑完八百米——小学初中体育课都坐在操场边",
@@ -308,6 +319,10 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "跑完八百米，满头大汗冲去找他——身上彻底没有药味了", POV: true},
 			{Name: "江辞", State: "闻到她没有药味了，关窗，让她走——第二次退缩", POV: true},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
+		},
 		PlotThreads: []ChapterThread{
 			{Title: "江辞的退缩", Status: "progressed"},
 			{Title: "药味联结", Status: "progressed"},
@@ -318,7 +333,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 9, Title: "他决定退出", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "高二", POV: "江辞", ScentLevel: 0.0, WordTarget: 12000,
+		TimeLabel: "高二", POV: "江辞", ScentLevel: 0.0, WordTarget: 5000,
 		EmotionalTarget: "不是决定的瞬间——是承认的瞬间。从'decision'变成'confession'。",
 		KeyDetails: []string{
 			"她约他去图书馆，他说要复习——第一次主动拒绝",
@@ -340,6 +355,8 @@ var AllChapters = []ChapterDef{
 		},
 		Objects: []ChapterObj{
 			{Name: "日记本", FirstApp: false, Note: "第二次出现——三行字，第三行是《安静》歌词"},
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "江辞的退缩", Status: "resolved"},
@@ -351,7 +368,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 10, Title: "苏念北的眼睛", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "高二", POV: "苏念北", ScentLevel: 0.0, WordTarget: 12000,
+		TimeLabel: "高二", POV: "苏念北", ScentLevel: 0.0, WordTarget: 6000,
 		EmotionalTarget: "让读者知道江辞在想什么——通过苏念北。",
 		KeyDetails: []string{
 			"苏念北是江辞发小——看过他半夜哮喘发作，看过他被叫'猪头'，看过他把'怪味'刻在课桌下",
@@ -372,6 +389,10 @@ var AllChapters = []ChapterDef{
 			{Name: "江辞", State: "对苏念北说出真实想法：'她在变好，我会拖慢她'", POV: false},
 			{Name: "宋晚", State: "在教室和同学笑着翻课外书——从苏念北的远处视角", POV: false},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
+		},
 		PlotThreads: []ChapterThread{
 			{Title: "苏念北的契约", Status: "introduced"},
 		},
@@ -381,7 +402,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 11, Title: "高三的走廊", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "高三，2004年", POV: "宋晚", ScentLevel: 0.0, WordTarget: 12000,
+		TimeLabel: "高三，2004年", POV: "宋晚", ScentLevel: 0.0, WordTarget: 10000,
 		EmotionalTarget: "最后一次机会。两个人都没走过去。",
 		KeyDetails: []string{
 			"高三，教室灯从早上六点亮到晚上十点，她很久没去过七班了",
@@ -400,13 +421,17 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "路过七班，远远看见他在走廊尽头，转身走了——不需要再问了", POV: true},
 			{Name: "江辞", State: "在走廊尽头靠着栏杆，没看到她或者假装没看到", POV: false},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
+		},
 		JayChouSong: "搁浅", JayChouUsage: "那天晚上他在宿舍听——'我只能永远读着对白 / 读着我给你的伤害'",
 		BeatType: "pretend_normal", MonoNoAware: "走廊五十米，谁都没有走过去——从五米到五十米，时间把距离拉长了十倍",
 	},
 
 	{
 		Number: 12, Title: "高考后的分岔", Volume: "上卷·苦香", VolumeNum: 1,
-		TimeLabel: "高考后，2004年夏", POV: "宋晚", ScentLevel: 0.0, WordTarget: 21000,
+		TimeLabel: "高考后，2004年夏", POV: "宋晚", ScentLevel: 0.0, WordTarget: 12000,
 		EmotionalTarget: "上卷结束。她回头他躲在柱子后面。两个人都不知道对方在做什么。",
 		KeyDetails: []string{
 			"宋晚考上南京，江辞留在徐州",
@@ -425,6 +450,10 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "去南京上大学，在车站回头看了一眼——是在等他", POV: true},
 			{Name: "江辞", State: "穿着黑色外套站在柱子后面，走了——他以为她只是看了一眼", POV: false},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
+		},
 		PlotThreads: []ChapterThread{
 			{Title: "车站错过", Status: "introduced"},
 		},
@@ -438,7 +467,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 13, Title: "南京的新生活", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "大一，2004-2005年", POV: "宋晚", ScentLevel: 0.0, WordTarget: 7500,
+		TimeLabel: "大一，2004-2005年", POV: "宋晚", ScentLevel: 0.6, WordTarget: 5000,
 		EmotionalTarget: "她在往前走。他留在原地。读者比她知道得多。",
 		KeyDetails: []string{
 			"宋晚在大学彻底停药，医生说她不需要再喝中药了",
@@ -458,7 +487,8 @@ var AllChapters = []ChapterDef{
 			{Name: "陈凛", State: "篮球队男友，健康、薄荷糖——是'健康'的具象化", POV: false},
 		},
 		Objects: []ChapterObj{
-			{Name: "深蓝色保温杯", FirstApp: false, Note: "被她收进行李箱最下面——'以前用的'"},
+			{Name: "保温杯", FirstApp: false, Note: "被她收进行李箱最下面——'以前用的'"},
+			{Name: "信与药方", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "宋晚的不追问", Status: "progressed"},
@@ -469,7 +499,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 14, Title: "徐州的冬天", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "大学期间", POV: "江辞", ScentLevel: 0.0, WordTarget: 12000,
+		TimeLabel: "大学期间", POV: "江辞", ScentLevel: 0.6, WordTarget: 8000,
 		EmotionalTarget: "他的日常。急诊室。朋友圈。'这样也挺好。'",
 		KeyDetails: []string{
 			"师范学校在老城区，宿舍六人间，他在靠窗下铺，床头放着雾化器",
@@ -491,13 +521,17 @@ var AllChapters = []ChapterDef{
 			{Name: "王海", State: "室友，习惯了他的喘息声，在床头放一瓶水", POV: false},
 			{Name: "林晓", State: "急诊室护士，初中同学——认出了孤独", POV: false},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
+		},
 		JayChouSong: "世界末日", JayChouUsage: "输液室里手机在播——'想哭来试探自己麻痹了没'——他关了屏幕",
 		BeatType: "separate_lives", MonoNoAware: "急诊室的钟永远停在凌晨三点——他每次去看都是凌晨三点",
 	},
 
 	{
 		Number: 15, Title: "苏念北来找他", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "大三", POV: "苏念北", ScentLevel: 0.0, WordTarget: 7500,
+		TimeLabel: "大三", POV: "苏念北", ScentLevel: 0.6, WordTarget: 6000,
 		EmotionalTarget: "苏念北确认——江辞不会主动。他决定以后替他说。",
 		KeyDetails: []string{
 			"苏念北在苏州读书，来徐州看江辞",
@@ -519,6 +553,8 @@ var AllChapters = []ChapterDef{
 		},
 		Objects: []ChapterObj{
 			{Name: "照片（走廊背影）", FirstApp: true, Note: "高三毕业拍的，存了四年，夹在书里"},
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "苏念北的契约", Status: "progressed"},
@@ -529,7 +565,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 16, Title: "她忘了味道", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "大三或大四", POV: "宋晚", ScentLevel: 0.0, WordTarget: 7500,
+		TimeLabel: "大三或大四", POV: "宋晚", ScentLevel: 0.6, WordTarget: 5000,
 		EmotionalTarget: "全书最安静的章节。读者一个人记得。整章不出现'江辞'两个字。",
 		KeyDetails: []string{
 			"宋晚的某一天——早上起床，坐地铁去新街口，见一个朋友，吃饭，一个人走回地铁站",
@@ -551,13 +587,17 @@ var AllChapters = []ChapterDef{
 		Characters: []ChapterChar{
 			{Name: "宋晚", State: "普通的一天，路过中药房，站了一秒，走了，没想起来", POV: true},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
+		},
 		JayChouSong: "东风破", JayChouUsage: "路边音像店在放——'岁月在墙上剥落看见小时候'——她没有往音像店方向看",
 		BeatType: "look_back", MonoNoAware: "路过中药房站了一秒，什么也没想起来——隔壁奶茶店的甜味盖住了一切",
 	},
 
 	{
 		Number: 17, Title: "大学最后的夏天", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "大四毕业", POV: "宋晚+江辞", ScentLevel: 0.0, WordTarget: 12000,
+		TimeLabel: "大四毕业", POV: "宋晚+江辞", ScentLevel: 0.6, WordTarget: 6000,
 		EmotionalTarget: "宝塔路错过——两个人走同一条路隔了几个小时。",
 		KeyDetails: []string{
 			"宋晚和篮球队男友分手——他在看台上说'你不爱我'，她也确实没说过那三个字",
@@ -575,6 +615,10 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "和篮球队男友分手，回苏北，从车窗看到宝塔路，想到江辞", POV: true},
 			{Name: "江辞", State: "在县中学教初二物理，下课走宝塔路，低头走没看梧桐树", POV: true},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
+		},
 		PlotThreads: []ChapterThread{
 			{Title: "宝塔路错过", Status: "introduced"},
 		},
@@ -584,7 +628,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 18, Title: "宋晚结婚", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "毕业后，约2011年", POV: "宋晚+江辞", ScentLevel: 0.0, WordTarget: 21000,
+		TimeLabel: "毕业后，约2011年", POV: "宋晚+江辞", ScentLevel: 0.6, WordTarget: 6000,
 		EmotionalTarget: "他的缺席。他的存在。五米（宝塔路）→ 四十米（婚礼）。",
 		KeyDetails: []string{
 			"宋晚考上公务员，和条件合适的男人结婚——婚礼在酒店办，不大",
@@ -606,6 +650,10 @@ var AllChapters = []ChapterDef{
 			{Name: "江辞", State: "在酒店对面街上淋雨，说'我没带伞'——和初二一样但没人递伞", POV: true},
 			{Name: "苏念北", State: "替江辞带红包——'一个同学'，出来找他", POV: false},
 		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
+		},
 		PlotThreads: []ChapterThread{
 			{Title: "婚礼的雨", Status: "introduced"},
 			{Title: "苏念北的契约", Status: "progressed"},
@@ -616,7 +664,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 19, Title: "药盒", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "婚后某年，约2012年", POV: "宋晚+江辞", ScentLevel: 0.0, WordTarget: 7500,
+		TimeLabel: "婚后某年，约2012年", POV: "宋晚+江辞", ScentLevel: 0.6, WordTarget: 6000,
 		EmotionalTarget: "两个'不能说的秘密'同时存在。",
 		KeyDetails: []string{
 			"宋晚听说江辞身体越来越差——托人带了一盒进口药回去",
@@ -635,6 +683,8 @@ var AllChapters = []ChapterDef{
 		},
 		Objects: []ChapterObj{
 			{Name: "药盒", FirstApp: true, Note: "放了六年没拆——他以为是苏念北送的"},
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "药盒误信", Status: "introduced"},
@@ -645,7 +695,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 20, Title: "宋晚离婚", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "婚后第四年，约2016年", POV: "宋晚", ScentLevel: 0.1, WordTarget: 21000,
+		TimeLabel: "婚后第四年，约2016年", POV: "宋晚", ScentLevel: 0.6, WordTarget: 12000,
 		EmotionalTarget: "身体记忆触发。中卷最重要章节。动作先于意识。",
 		KeyDetails: []string{
 			"婚姻维持四年，没有孩子，对方出轨——细节不重要，她哭了两次就不再哭了",
@@ -667,6 +717,10 @@ var AllChapters = []ChapterDef{
 			{Name: "宋晚", State: "离婚后在出租屋，闻到隔壁药味，右手按胸口——动作先于意识", POV: true},
 			{Name: "江辞", State: "不在场——被她的身体记忆触发", POV: false},
 		},
+		Objects: []ChapterObj{
+			{Name: "信与药方", FirstApp: false, Note: "离婚时她带走两个行李箱，初中那封信压在箱子最下面"},
+			{Name: "保温杯", FirstApp: false},
+		},
 		PlotThreads: []ChapterThread{
 			{Title: "宋晚的不追问", Status: "resolved"},
 		},
@@ -679,7 +733,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 21, Title: "江辞的最后一个冬天", Volume: "中卷·散了", VolumeNum: 2,
-		TimeLabel: "三十四岁，约2016年", POV: "江辞", ScentLevel: 0.0, WordTarget: 21000,
+		TimeLabel: "三十四岁，约2016年", POV: "江辞", ScentLevel: 0.6, WordTarget: 6000,
 		EmotionalTarget: "中卷结束。他的世界整理完毕。他准备好了离开。她刚刚发现自己的从没离开过。",
 		KeyDetails: []string{
 			"哮喘恶化成肺心病——请了长假，回到宝塔路旧房子",
@@ -705,6 +759,8 @@ var AllChapters = []ChapterDef{
 			{Name: "铁盒子", FirstApp: true, LastApp: true, Note: "烧掉了——不知道里面是什么，永不揭示"},
 			{Name: "盗版磁带", FirstApp: false, LastApp: true, Note: "绕回去——绕的时候手很稳"},
 			{Name: "砂锅", FirstApp: false, Note: "还在煎药，母亲倒掉又重新煎"},
+			{Name: "信与药方", FirstApp: false, Note: "初三那年找她父亲抄的药方——压在枕头底下——她永远不知道"},
+			{Name: "保温杯", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "婚礼的雨", Status: "progressed"},
@@ -719,7 +775,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 22, Title: "米兰大教堂", Volume: "下卷·回响", VolumeNum: 3,
-		TimeLabel: "约2017年，离婚后出国旅行", POV: "宋晚", ScentLevel: 1.0, WordTarget: 21000,
+		TimeLabel: "约2017年，离婚后出国旅行", POV: "宋晚", ScentLevel: 1.0, WordTarget: 10000,
 		EmotionalTarget: "全书情绪最高点。击穿。只有动作，没有心理描写。极短句子。没有形容词。",
 		KeyDetails: []string{
 			"她离婚后一个人去欧洲——罗马、佛罗伦萨、威尼斯——都没想起他",
@@ -746,7 +802,8 @@ var AllChapters = []ChapterDef{
 			{Name: "江辞", State: "不在场——已经走了，但药味回来了", POV: false},
 		},
 		Objects: []ChapterObj{
-			{Name: "深蓝色保温杯", FirstApp: false, LastApp: true, Note: "路人拧开的——风把味道吹了二十米——从两个人的信物变成陌生人的随机物品"},
+			{Name: "保温杯", FirstApp: false, LastApp: true, Note: "路人拧开的——风把味道吹了二十米——从两个人的信物变成陌生人的随机物品"},
+			{Name: "信与药方", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "米兰味道", Status: "introduced"},
@@ -756,7 +813,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 23, Title: "药方", Volume: "下卷·回响", VolumeNum: 3,
-		TimeLabel: "约2017年，回国后", POV: "宋晚", ScentLevel: 0.5, WordTarget: 21000,
+		TimeLabel: "约2017年，回国后", POV: "宋晚", ScentLevel: 0.7, WordTarget: 12000,
 		EmotionalTarget: "两个事实同时击中。她才知道。",
 		KeyDetails: []string{
 			"回国，回到苏北",
@@ -781,8 +838,9 @@ var AllChapters = []ChapterDef{
 			{Name: "江辞母亲", State: "开门，手上有旧疤，砂锅灶是凉的，说'去年秋天走了'，给她药方", POV: false},
 		},
 		Objects: []ChapterObj{
-			{Name: "信封+药方", FirstApp: false, LastApp: true, Note: "她终于看清了背面——他十六岁那年为她调的方子"},
+			{Name: "信与药方", FirstApp: false, LastApp: true, Note: "她终于看清了背面——他十六岁那年为她调的方子"},
 			{Name: "砂锅", FirstApp: false, LastApp: true, Note: "灶是凉的——母亲停止煎药的时刻"},
+			{Name: "保温杯", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "药盒误信", Status: "progressed"},
@@ -793,7 +851,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 24, Title: "苏念北的信", Volume: "下卷·回响", VolumeNum: 3,
-		TimeLabel: "同一个月", POV: "宋晚", ScentLevel: 0.0, WordTarget: 21000,
+		TimeLabel: "同一个月", POV: "宋晚", ScentLevel: 0.7, WordTarget: 6000,
 		EmotionalTarget: "所有认知鸿沟填平 + 道德完成。'你哪怕问过我一次呢。'",
 		KeyDetails: []string{
 			"苏念北来找她，带着江辞高中的信——只有一句话：'你的药味没了。我该走了。'",
@@ -822,6 +880,8 @@ var AllChapters = []ChapterDef{
 		Objects: []ChapterObj{
 			{Name: "药盒", FirstApp: false, LastApp: true, Note: "她认出包装——六年，没拆——一句话都不用说"},
 			{Name: "日记本", FirstApp: false, LastApp: true, Note: "她翻到高二那页——认出《安静》歌词——把日记放进自己书包里"},
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "苏念北的契约", Status: "resolved"},
@@ -836,7 +896,7 @@ var AllChapters = []ChapterDef{
 
 	{
 		Number: 25, Title: "没有味道的空气（尾声）", Volume: "下卷·回响", VolumeNum: 3,
-		TimeLabel: "几个月后", POV: "宋晚", ScentLevel: 0.0, WordTarget: 12000,
+		TimeLabel: "几个月后", POV: "宋晚", ScentLevel: 0.8, WordTarget: 5000,
 		EmotionalTarget: "归零。呼出来。没有释怀——就是继续活着。",
 		KeyDetails: []string{
 			"宝塔路——梧桐树还在——化肥厂的烟囱拆了——天空比二十年前干净了很多",
@@ -861,6 +921,10 @@ var AllChapters = []ChapterDef{
 		},
 		Characters: []ChapterChar{
 			{Name: "宋晚", State: "回到宝塔路，看到两个少年像当年的他们，做了最后一次按胸口的动作，回家，看天气预报，翻身——故事结束", POV: true},
+		},
+		Objects: []ChapterObj{
+			{Name: "保温杯", FirstApp: false},
+			{Name: "信与药方", FirstApp: false},
 		},
 		JayChouSong: "稻香", JayChouUsage: "小女孩书包上挂件在放——'回家吧回到最初的美好'——但她回不去了——他也回不去了",
 		BeatType: "release", MonoNoAware: "空气里什么味道都没有——安静得像一段音乐结束以后那几秒钟",

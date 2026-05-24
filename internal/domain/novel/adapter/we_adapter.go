@@ -132,6 +132,10 @@ func (a *WorldEngineAdapter) runInit(ctx context.Context, checkOnly bool) (*Worl
 // ═══════════════════════════════════════════════════════════════
 
 func (a *WorldEngineAdapter) QueryForbiddenFacts(ctx context.Context, characterIDs []string) ([]ForbiddenFact, error) {
+	if a.DBPath == "" || a.ProjectPath == "" {
+		return nil, nil
+	}
+
 	ctxWithTimeout, cancel := a.withTimeout(ctx)
 	defer cancel()
 

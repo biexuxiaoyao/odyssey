@@ -454,10 +454,13 @@ func TestNovelPlugin_EnhancedQualityGateRejection(t *testing.T) {
 	s := store.NewMemoryStore()
 
 	// Use very high word count so the mock generates too-short chapters
+	mockLLM := NewMockLLM()
+	mockLLM.BypassMinWords = false
 	p := NewPluginWithConfig(Config{
 		BatchCount:    5,
-		WordsPerBatch: 10000, // mock generates ~500 words, min check is 10% = 1000
+		WordsPerBatch: 10000, // mock generates ~500 words, min is 60% = 6000
 		Enhanced:      true,
+		LLM:           mockLLM,
 	})
 
 	irt, err := runtime.NewIntegratedRuntime(s, runtime.DefaultConfig())
@@ -485,6 +488,31 @@ func TestNovelPlugin_EnhancedQualityGateRejection(t *testing.T) {
 	// Task should complete (quality gate might warn but not block)
 	if result.Task.Status != runtime.TaskStatusDone {
 		t.Logf("task status: %s (quality gate may have intervened)", result.Task.Status)
+	}
+}
+
+func TestChapterValidator_MinWordsRejection(t *testing.T) {
+	t.Parallel()
+
+	mockLLM := NewMockLLM()
+	mockLLM.BypassMinWords = false
+	p := NewPluginWithConfig(Config{
+		WordsPerBatch: 10000, // minWords = 6000
+		LLM:           mockLLM,
+	})
+	p.chapterText = "短文本"
+	p.chapterNum = 1
+
+	v := &ChapterValidator{p: p}
+	out, err := v.Validate(context.Background(), quality.ValidationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Passed {
+		t.Errorf("expected failed validation for short chapter, got passed")
+	}
+	if !strings.Contains(out.Message, "chapter too short") {
+		t.Errorf("expected 'chapter too short' in message, got: %s", out.Message)
 	}
 }
 
@@ -827,15 +855,17 @@ func TestNovelPlugin_ValidatorRegistration(t *testing.T) {
 
 	// Verify validators are registered
 	validators := irt.ListValidators()
-	found := false
-	for _, name := range validators {
-		if name == "chapter_output" {
-			found = true
-			break
+	for _, expected := range []string{"chapter_output", "near_miss"} {
+		found := false
+		for _, name := range validators {
+			if name == expected {
+				found = true
+				break
+			}
 		}
-	}
-	if !found {
-		t.Errorf("chapter_output validator not found in %v", validators)
+		if !found {
+			t.Errorf("%s validator not found in %v", expected, validators)
+		}
 	}
 }
 
@@ -1193,7 +1223,7 @@ func TestNovelPlugin_WorldStateSnapshotPrefersWorldEngineFacts(t *testing.T) {
 	}
 	hasThermos := false
 	for _, obj := range pkg.Snapshot.RelevantObjects {
-		if obj.Name == "深蓝色保温杯" {
+		if obj.Name == "深蓝色保温杯" || obj.Name == "保温杯" {
 			hasThermos = true
 			if obj.Significance == "" {
 				t.Fatalf("expected World Engine event-derived object significance, got %+v", obj)
@@ -1202,7 +1232,7 @@ func TestNovelPlugin_WorldStateSnapshotPrefersWorldEngineFacts(t *testing.T) {
 		}
 	}
 	if !hasThermos {
-		t.Fatalf("expected World Engine object 深蓝色保温杯, got %+v", pkg.Snapshot.RelevantObjects)
+		t.Fatalf("expected World Engine object 保温杯/深蓝色保温杯, got %+v", pkg.Snapshot.RelevantObjects)
 	}
 }
 
@@ -3321,4 +3351,120 @@ func TestP3BridgeIntegration(t *testing.T) {
 	}
 
 	t.Log("P3 bridge integration test complete: XX-03 ~ XX-07 Go side verified")
+}
+
+func TestNearMissValidator_PathACh12Pass(t *testing.T) {
+	p := &Plugin{chapterNum: 12, chapterText: strings.Repeat("客运站里，候车室的安检门旁边停着大巴车。宋晚靠窗坐下，回头看了一眼，却没看见柱子后面的人。她不知道他没有走到她面前，也没有露面，只觉得心里空了一下，沉默得难受。", 2)}
+	out, err := (&nearMissValidator{p: p}).Validate(context.Background(), quality.ValidationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Passed || out.Score != 100 {
+		t.Fatalf("expected path A pass with score 100, got passed=%v score=%.1f message=%s details=%v", out.Passed, out.Score, out.Message, out.Details)
+	}
+}
+
+func TestNearMissValidator_PathACh12DetectsWeakMiss(t *testing.T) {
+	p := &Plugin{chapterNum: 12, chapterText: "宋晚在候车室看见安检门和大巴车，靠窗坐下后回头。"}
+	out, err := (&nearMissValidator{p: p}).Validate(context.Background(), quality.ValidationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Passed {
+		t.Fatalf("expected path A failure for missing miss awareness/tension, got passed with details=%v", out.Details)
+	}
+	issues := nearMissIssues(t, out)
+	if !strings.Contains(strings.Join(issues, "\n"), "miss awareness") {
+		t.Fatalf("expected miss awareness issue, got %v", issues)
+	}
+}
+
+func TestNearMissValidator_PathARejectsDirectReveal(t *testing.T) {
+	p := &Plugin{chapterNum: 12, chapterText: strings.Repeat("客运站里，候车室的安检门旁边停着大巴车。宋晚靠窗坐下，回头看了一眼，却没看见柱子后面的人。她不知道他没有走到她面前，也没有露面，心里空了一下。她不知道的是，江辞就在柱子后面。", 2)}
+	out, err := (&nearMissValidator{p: p}).Validate(context.Background(), quality.ValidationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Passed {
+		t.Fatalf("expected direct reveal failure, got details=%v", out.Details)
+	}
+	issues := strings.Join(nearMissIssues(t, out), "\n")
+	if !strings.Contains(issues, "no direct reveal") {
+		t.Fatalf("expected no direct reveal issue, got %s", issues)
+	}
+}
+
+func TestNearMissValidator_PathBCh24RevelationPass(t *testing.T) {
+	text := strings.Join([]string{
+		"后来她才知道，原来那天早上车站里，柱子后面送她的人是江辞；她才明白，回头看的那一眼，他也看见了。",
+		"宝塔路那天，他们在同一条路，却隔了几个小时，后来才知道彼此都经过那排梧桐。",
+		"婚礼那天，酒店对面淋雨的人也是他，红色红包没有带会，只留在婚礼那天。",
+	}, "")
+	p := &Plugin{chapterNum: 24, chapterText: text}
+	out, err := (&nearMissValidator{p: p}).Validate(context.Background(), quality.ValidationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Passed || out.Score != 100 {
+		t.Fatalf("expected path B pass with score 100, got passed=%v score=%.1f details=%v", out.Passed, out.Score, out.Details)
+	}
+}
+
+func TestNearMissValidator_PathBDetectsIncompleteReveal(t *testing.T) {
+	p := &Plugin{chapterNum: 24, chapterText: "后来她才知道，原来那天还有人在车站。"}
+	out, err := (&nearMissValidator{p: p}).Validate(context.Background(), quality.ValidationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Passed {
+		t.Fatalf("expected incomplete reveal failure, got details=%v", out.Details)
+	}
+	issues := strings.Join(nearMissIssues(t, out), "\n")
+	if !strings.Contains(issues, "reveal coverage") {
+		t.Fatalf("expected reveal coverage issue, got %s", issues)
+	}
+}
+
+func TestNearMissValidator_CrossChapterProtection(t *testing.T) {
+	clean := &Plugin{chapterNum: 15, chapterText: "宋晚回到学校，宝塔路树影很淡，她没有再问。"}
+	cleanOut, err := (&nearMissValidator{p: clean}).Validate(context.Background(), quality.ValidationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cleanOut.Passed {
+		t.Fatalf("expected clean protection pass, got %v", cleanOut.Details)
+	}
+
+	leaky := &Plugin{chapterNum: 20, chapterText: "后来有人说，那天早上的车站里，柱子后面送她。"}
+	leakyOut, err := (&nearMissValidator{p: leaky}).Validate(context.Background(), quality.ValidationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leakyOut.Passed {
+		t.Fatalf("expected protection leak failure, got %v", leakyOut.Details)
+	}
+}
+
+func TestNearMissValidator_SkipAndEmptyText(t *testing.T) {
+	for _, p := range []*Plugin{
+		{chapterNum: 5, chapterText: "普通章节"},
+		{chapterNum: 12, chapterText: ""},
+	} {
+		out, err := (&nearMissValidator{p: p}).Validate(context.Background(), quality.ValidationInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !out.Passed || out.Score != 100 {
+			t.Fatalf("expected skip/empty pass, got passed=%v score=%.1f", out.Passed, out.Score)
+		}
+	}
+}
+
+func nearMissIssues(t *testing.T, out quality.ValidationOutput) []string {
+	t.Helper()
+	issues, ok := out.Details["issues"].([]string)
+	if !ok || len(issues) == 0 {
+		t.Fatalf("expected issue details, got %v", out.Details)
+	}
+	return issues
 }

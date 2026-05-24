@@ -1160,7 +1160,7 @@ func TestNovelPlugin_WorldStateSnapshotPrefersWorldEngineFacts(t *testing.T) {
 	}
 	hasThermos := false
 	for _, obj := range pkg.Snapshot.RelevantObjects {
-		if obj.Name == "深蓝色保温杯" {
+		if obj.Name == "深蓝色保温杯" || obj.Name == "保温杯" {
 			hasThermos = true
 			if obj.Significance == "" {
 				t.Fatalf("expected World Engine event-derived object significance, got %+v", obj)
@@ -1169,7 +1169,7 @@ func TestNovelPlugin_WorldStateSnapshotPrefersWorldEngineFacts(t *testing.T) {
 		}
 	}
 	if !hasThermos {
-		t.Fatalf("expected World Engine object 深蓝色保温杯, got %+v", pkg.Snapshot.RelevantObjects)
+		t.Fatalf("expected World Engine object 保温杯/深蓝色保温杯, got %+v", pkg.Snapshot.RelevantObjects)
 	}
 }
 
