@@ -8,6 +8,7 @@ odyssey-server
 odyssey-stress-test
 odyssey-worker
 odysseyctl
+odyssey-novel-quality
 bin/
 dist/
 coverage.out
