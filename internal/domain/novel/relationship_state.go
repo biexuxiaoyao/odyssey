@@ -163,7 +163,7 @@ func applySongWanJiangCiDeltas(state *RelationshipState, ch int) {
 		case "knowledge_asymmetry":
 			switch {
 			case ch >= 23:
-				d.Actual -= 0.70 // truth revealed
+				d.Actual -= 0.70     // truth revealed
 				d.PerceivedA += 0.70 // Song Wan now knows
 			}
 		}

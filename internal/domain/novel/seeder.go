@@ -131,8 +131,8 @@ func seedCharacters() []knowledge.Write {
 			},
 			Goals:             []string{"让女儿的心脏好起来"},
 			LastActiveChapter: 0,
-			KnownFacts:         []string{"从来不问丈夫什么时候回家"},
-			Secrets:            []string{},
+			KnownFacts:        []string{"从来不问丈夫什么时候回家"},
+			Secrets:           []string{},
 		},
 		{
 			Name: "宋远志",
@@ -156,8 +156,8 @@ func seedCharacters() []knowledge.Write {
 			},
 			Goals:             []string{"和宋晚在一起"},
 			LastActiveChapter: 0,
-			KnownFacts:         []string{"嘴里有薄荷糖味道", "健康、运动型"},
-			Secrets:            []string{},
+			KnownFacts:        []string{"嘴里有薄荷糖味道", "健康、运动型"},
+			Secrets:           []string{},
 		},
 		{
 			Name: "周昀",
@@ -167,14 +167,14 @@ func seedCharacters() []knowledge.Write {
 			},
 			Goals:             []string{"维持体面的婚姻"},
 			LastActiveChapter: 0,
-			KnownFacts:         []string{"出轨导致离婚", "没有孩子"},
-			Secrets:            []string{},
+			KnownFacts:        []string{"出轨导致离婚", "没有孩子"},
+			Secrets:           []string{},
 		},
 		{
-			Name: "王海",
-			Role: "江辞大学室友",
+			Name:    "王海",
+			Role:    "江辞大学室友",
 			Beliefs: []Belief{},
-			Goals:  []string{},
+			Goals:   []string{},
 			KnownFacts: []string{
 				"习惯了半夜被江辞的喘息声吵醒",
 				"在江辞床头备一瓶水",
@@ -182,10 +182,10 @@ func seedCharacters() []knowledge.Write {
 			Secrets: []string{},
 		},
 		{
-			Name: "林晓",
-			Role: "急诊室护士，江辞初中同学",
+			Name:    "林晓",
+			Role:    "急诊室护士，江辞初中同学",
 			Beliefs: []Belief{},
-			Goals:  []string{},
+			Goals:   []string{},
 			KnownFacts: []string{
 				"急诊室的钟永远停在凌晨三点",
 				"认识江辞——不需要登记",
@@ -206,44 +206,44 @@ func seedCharacters() []knowledge.Write {
 func seedPlotThreads() []knowledge.Write {
 	threads := []PlotThread{
 		{
-			Title: "药味联结",
+			Title:       "药味联结",
 			Description: "中药味是两个人之间距离的物理量度。从初二保温杯碰在一起，到药味变淡，到遗忘，到米兰触发——药味浓度=亲密度的代理变量。",
-			Status: "active", IntroducedChapter: 1, ResolvedChapter: 22,
+			Status:      "active", IntroducedChapter: 1, ResolvedChapter: 22,
 		},
 		{
-			Title: "江辞的退缩",
+			Title:       "江辞的退缩",
 			Description: "江辞因为'我会拖慢她'的信念，在高中时期完成三次退缩：不挽留、关窗、主动拒绝。第9章正式承认退出。是所有错过的因果源头。",
-			Status: "active", IntroducedChapter: 3, ResolvedChapter: 9,
+			Status:      "active", IntroducedChapter: 3, ResolvedChapter: 9,
 		},
 		{
-			Title: "宋晚的不追问",
+			Title:       "宋晚的不追问",
 			Description: "宋晚从母亲那里学会'人走了就不要追'。江辞后退时她不追问——不是冷漠，是性格使然。这个不追问导致了遗忘。在第20章因身体记忆被打破。",
-			Status: "active", IntroducedChapter: 1, ResolvedChapter: 20,
+			Status:      "active", IntroducedChapter: 1, ResolvedChapter: 20,
 		},
 		{
-			Title: "苏念北的契约",
+			Title:       "苏念北的契约",
 			Description: "苏念北是唯一知道江辞真实想法的人。他在第10章确认江辞不会主动，在第15章决定'以后替他说'。这个契约等了14年，在第24章完成。",
-			Status: "active", IntroducedChapter: 10, ResolvedChapter: 24,
+			Status:      "active", IntroducedChapter: 10, ResolvedChapter: 24,
 		},
 		{
-			Title: "车站错过",
+			Title:       "车站错过",
 			Description: "第12章宋晚去南京上学，在车站回头看了一眼——是在等他。江辞穿着黑色外套站在柱子后面——没走过去。两个人都以为对方没来。",
-			Status: "active", IntroducedChapter: 12, ResolvedChapter: 24,
+			Status:      "active", IntroducedChapter: 12, ResolvedChapter: 24,
 		},
 		{
-			Title: "婚礼的雨",
+			Title:       "婚礼的雨",
 			Description: "第18章宋晚结婚。江辞站在酒店对面街上淋雨——四十米外。说'我没带伞'——和初二那年一样但没人递伞。红包塞了一个月工资。",
-			Status: "active", IntroducedChapter: 18, ResolvedChapter: 24,
+			Status:      "active", IntroducedChapter: 18, ResolvedChapter: 24,
 		},
 		{
-			Title: "药盒误信",
+			Title:       "药盒误信",
 			Description: "第19章宋晚听说江辞身体差，托人带进口药没有署名。他放在床头六年没拆——以为是苏念北送的。第24章她发现那盒没拆的药——六年，没拆本身就是回执。",
-			Status: "active", IntroducedChapter: 19, ResolvedChapter: 24,
+			Status:      "active", IntroducedChapter: 19, ResolvedChapter: 24,
 		},
 		{
-			Title: "米兰味道",
+			Title:       "米兰味道",
 			Description: "第22章宋晚在米兰大教堂广场闻到中药味——路人拧开深蓝色保温杯。她在广场转三圈喊'江辞'。全书情绪峰值。药味从两个人的信物变成陌生人的随机物品。",
-			Status: "active", IntroducedChapter: 22, ResolvedChapter: 22,
+			Status:      "active", IntroducedChapter: 22, ResolvedChapter: 22,
 		},
 	}
 
@@ -260,63 +260,63 @@ func seedObjects() []knowledge.Write {
 			Name: "深蓝色保温杯", Description: "旋盖，超市最便宜的那种。两人各有一个。",
 			TrajectoryType: "镜像回收", CurrentHolder: "路人（米兰）",
 			FirstAppearedChapter: 1, LastSeenChapter: 22,
-			Status: "lost",
+			Status:       "lost",
 			Significance: "从两个人的信物变成陌生人的随机物品——'他们的保温杯'最后只是'一个保温杯'",
 		},
 		{
 			Name: "黑色歪骨伞", Description: "一把旧伞，一根伞骨是歪的，从来没有人修过它。",
 			TrajectoryType: "伏笔回收", CurrentHolder: "江辞（墙角）",
 			FirstAppearedChapter: 2, LastSeenChapter: 21,
-			Status: "abandoned",
+			Status:       "abandoned",
 			Significance: "从'他给她的伞'变成'没有人给他的伞'——第2章和第18章镜面对称",
 		},
 		{
 			Name: "砂锅", Description: "黑褐色陶罐，盖子有一个缺口。江辞家和宋晚家各有一个。",
 			TrajectoryType: "贯穿", CurrentHolder: "江辞母亲",
 			FirstAppearedChapter: 3, LastSeenChapter: 23,
-			Status: "cold",
+			Status:       "cold",
 			Significance: "砂锅是母亲的台词——从'煎着'到'凉了'——母亲停止煎药的时刻",
 		},
 		{
 			Name: "信封+药方", Description: "白信封折得很整齐，正面一句话'等我病好了，我跟你去意大利'，背面是手写药方。",
 			TrajectoryType: "伏笔回收", CurrentHolder: "宋晚",
 			FirstAppearedChapter: 6, LastSeenChapter: 23,
-			Status: "resolved",
+			Status:       "resolved",
 			Significance: "全书最重要伏笔回收——认知鸿沟从第6章建立到第23章闭合",
 		},
 		{
 			Name: "日记本", Description: "江辞的日记。第5章划掉一行字（纸都破了），第9章写三行字（含《安静》歌词）。",
 			TrajectoryType: "贯穿", CurrentHolder: "宋晚",
 			FirstAppearedChapter: 5, LastSeenChapter: 24,
-			Status: "transferred",
+			Status:       "transferred",
 			Significance: "两处墨迹——一处她认出了（歌词），一处她永远不知道（第5章划掉的字）",
 		},
 		{
 			Name: "药盒", Description: "进口药，没有署名。",
 			TrajectoryType: "伏笔回收", CurrentHolder: "宋晚（回收后）",
 			FirstAppearedChapter: 19, LastSeenChapter: 24,
-			Status: "resolved",
+			Status:       "resolved",
 			Significance: "全书最安静的认知鸿沟闭合——六年，没拆，一句话都不用说",
 		},
 		{
 			Name: "照片（走廊背影）", Description: "宋晚在高中走廊上的背影——高三毕业那天远远用手机拍的，像素很差。",
 			TrajectoryType: "暗线", CurrentHolder: "未知（可能已烧毁）",
 			FirstAppearedChapter: 10, LastSeenChapter: 15,
-			Status: "unknown",
+			Status:       "unknown",
 			Significance: "他保存她的方式——不是正面，是背影。不是近的，是远的。不是合照，是她不知道被拍的时候",
 		},
 		{
 			Name: "盗版磁带", Description: "《十一月的萧邦》盗版磁带，音质很差。",
 			TrajectoryType: "回收", CurrentHolder: "江辞（已故）",
 			FirstAppearedChapter: 3, LastSeenChapter: 21,
-			Status: "destroyed",
+			Status:       "destroyed",
 			Significance: "绕磁带的手很稳——和初中帮她整理卷子时一样稳。不是说什么，是动作。",
 		},
 		{
 			Name: "铁盒子", Description: "金属盒子。里面装了什么——永不揭示。被烧掉了。",
 			TrajectoryType: "永不揭示", CurrentHolder: "无（已烧毁）",
 			FirstAppearedChapter: 21, LastSeenChapter: 21,
-			Status: "destroyed",
+			Status:       "destroyed",
 			Significance: "不可追溯的随机种子——不是所有因果都能被解释。空洞本身就是世界的真实感。",
 		},
 	}
@@ -331,23 +331,23 @@ func seedObjects() []knowledge.Write {
 func seedForeshadowing() []knowledge.Write {
 	items := []Foreshadowing{
 		{
-			Description: "深蓝色保温杯在第22章米兰广场作为路人随机物品重现——风把味道吹了二十米",
+			Description:    "深蓝色保温杯在第22章米兰广场作为路人随机物品重现——风把味道吹了二十米",
 			PlantedChapter: 1, PayoffChapter: 22, Status: "planted",
 		},
 		{
-			Description: "黑色歪骨伞在第2章递给她，第21章他撑开又合上——放在墙角一个她以后也不会看见的地方",
+			Description:    "黑色歪骨伞在第2章递给她，第21章他撑开又合上——放在墙角一个她以后也不会看见的地方",
 			PlantedChapter: 2, PayoffChapter: 21, Status: "planted",
 		},
 		{
-			Description: "信封+药方在第6章被以为是别人的，第23章她终于看清背面是他为她调的方子",
+			Description:    "信封+药方在第6章被以为是别人的，第23章她终于看清背面是他为她调的方子",
 			PlantedChapter: 6, PayoffChapter: 23, Status: "planted",
 		},
 		{
-			Description: "日记本第5章划掉一行字（纸都破了），第24章她摸到纸痕但永远不会知道写的是什么",
+			Description:    "日记本第5章划掉一行字（纸都破了），第24章她摸到纸痕但永远不会知道写的是什么",
 			PlantedChapter: 5, PayoffChapter: 24, Status: "planted",
 		},
 		{
-			Description: "身体记忆——右手按左胸口——第20章触发，第25章做最后一次（已经不疼了）",
+			Description:    "身体记忆——右手按左胸口——第20章触发，第25章做最后一次（已经不疼了）",
 			PlantedChapter: 20, PayoffChapter: 25, Status: "planted",
 		},
 	}
@@ -417,55 +417,55 @@ func seedWorldFacts() []knowledge.Write {
 	factSet := map[string]WorldFact{
 		"宝塔路": {
 			Statement: "宝塔路两旁全是梧桐树，秋天叶子落一地。路不宽。两侧是老旧小区。",
-			Category: "地点", KnownBy: []string{"宋晚", "江辞", "苏念北"}, RevealedChapter: 1,
+			Category:  "地点", KnownBy: []string{"宋晚", "江辞", "苏念北"}, RevealedChapter: 1,
 		},
 		"化肥厂烟囱": {
 			Statement: "化肥厂在宝塔路附近，白色的烟，味道刺鼻。第1章出现，第25章拆了。",
-			Category: "地点", KnownBy: []string{"宋晚", "江辞"}, RevealedChapter: 1,
+			Category:  "地点", KnownBy: []string{"宋晚", "江辞"}, RevealedChapter: 1,
 		},
 		"江辞家": {
 			Statement: "老小区四楼，没有电梯。楼梯间有中药味。砂锅在煤气灶上。",
-			Category: "地点", KnownBy: []string{"宋晚", "江辞", "江辞母亲", "苏念北"}, RevealedChapter: 3,
+			Category:  "地点", KnownBy: []string{"宋晚", "江辞", "江辞母亲", "苏念北"}, RevealedChapter: 3,
 		},
 		"市重点高中": {
 			Statement: "城东。三班和七班不在同一层。课间操广播站放歌。",
-			Category: "地点", KnownBy: []string{"宋晚", "江辞", "苏念北"}, RevealedChapter: 7,
+			Category:  "地点", KnownBy: []string{"宋晚", "江辞", "苏念北"}, RevealedChapter: 7,
 		},
 		"徐州客运站": {
 			Statement: "第12章车站送别。候车室有柱子。便利店放音乐。",
-			Category: "地点", KnownBy: []string{"宋晚", "江辞"}, RevealedChapter: 12,
+			Category:  "地点", KnownBy: []string{"宋晚", "江辞"}, RevealedChapter: 12,
 		},
 		"南京大学": {
 			Statement: "宋晚就读。有操场看台（第13章初吻）、食堂、宿舍。",
-			Category: "地点", KnownBy: []string{"宋晚", "陈凛"}, RevealedChapter: 13,
+			Category:  "地点", KnownBy: []string{"宋晚", "陈凛"}, RevealedChapter: 13,
 		},
 		"县中学": {
 			Statement: "江辞工作的地方。带初二物理。",
-			Category: "地点", KnownBy: []string{"江辞"}, RevealedChapter: 17,
+			Category:  "地点", KnownBy: []string{"江辞"}, RevealedChapter: 17,
 		},
 		"新街口中药房": {
 			Statement: "南京新街口小巷子里。隔壁是奶茶店。第16章宋晚路过但没想起来。",
-			Category: "地点", KnownBy: []string{"宋晚"}, RevealedChapter: 16,
+			Category:  "地点", KnownBy: []string{"宋晚"}, RevealedChapter: 16,
 		},
 		"米兰大教堂广场": {
 			Statement: "鸽子。石柱。钟声。游客。附近有一个中药铺但第22章不出现。",
-			Category: "地点", KnownBy: []string{"宋晚"}, RevealedChapter: 22,
+			Category:  "地点", KnownBy: []string{"宋晚"}, RevealedChapter: 22,
 		},
 		"中药味": {
 			Statement: "中药味是core sensory system。药味浓度=两个人之间距离的物理量度。苦香苦香的，像煮了一下午的砂锅。",
-			Category: "感官系统", KnownBy: []string{"宋晚", "江辞", "江辞母亲"}, RevealedChapter: 1,
+			Category:  "感官系统", KnownBy: []string{"宋晚", "江辞", "江辞母亲"}, RevealedChapter: 1,
 		},
 		"周杰伦": {
 			Statement: "仅5个锚点：第3章盗版磁带、第8章广播站《晴天》、第9章日记歌词、第23章歌名、第25章挂件。不是歌单，是一个人的半生。",
-			Category: "文化标记", KnownBy: []string{"宋晚", "江辞"}, RevealedChapter: 3,
+			Category:  "文化标记", KnownBy: []string{"宋晚", "江辞"}, RevealedChapter: 3,
 		},
 		"非典": {
 			Statement: "2003年3月。校门口量体温。江辞被拦住——激素药让他体温偏高。",
-			Category: "历史事件", KnownBy: []string{"江辞"}, RevealedChapter: 10,
+			Category:  "历史事件", KnownBy: []string{"江辞"}, RevealedChapter: 10,
 		},
 		"汶川地震": {
 			Statement: "2008年5月。大学里组织捐款。宋晚捐了。江辞从伙食费里扣的——没告诉任何人。",
-			Category: "历史事件", KnownBy: []string{"宋晚", "江辞"}, RevealedChapter: 17,
+			Category:  "历史事件", KnownBy: []string{"宋晚", "江辞"}, RevealedChapter: 17,
 		},
 	}
 

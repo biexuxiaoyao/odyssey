@@ -175,7 +175,7 @@ func (v *silenceDensityValidator) Validate(_ context.Context, _ quality.Validati
 // a curve conformance report.
 func AnalyzeCrossChapterSilence(chapters []string, chapterDefs []ChapterDef) CrossChapterSilenceReport {
 	report := CrossChapterSilenceReport{
-		WorldID:  zhongyaoweiWorldID,
+		WorldID: zhongyaoweiWorldID,
 	}
 
 	var chapterMetrics []SilenceChapterMetrics

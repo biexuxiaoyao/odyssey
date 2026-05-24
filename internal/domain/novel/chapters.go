@@ -2,14 +2,14 @@ package noveldomain
 
 // ChapterDef defines the metadata and knowledge context for a single chapter.
 type ChapterDef struct {
-	Number      int
-	Title       string
-	Volume      string // "上卷·苦香", "中卷·散了", "下卷·回响"
-	VolumeNum   int    // 1, 2, 3
-	TimeLabel   string // e.g. "1999年秋，初二重新分班"
-	POV         string // "宋晚", "江辞", "苏念北", "宋晚+江辞"
-	ScentLevel  float64 // 0.0 (none) to 1.0 (strong)
-	WordTarget  int    // ~6000
+	Number     int
+	Title      string
+	Volume     string  // "上卷·苦香", "中卷·散了", "下卷·回响"
+	VolumeNum  int     // 1, 2, 3
+	TimeLabel  string  // e.g. "1999年秋，初二重新分班"
+	POV        string  // "宋晚", "江辞", "苏念北", "宋晚+江辞"
+	ScentLevel float64 // 0.0 (none) to 1.0 (strong)
+	WordTarget int     // ~6000
 
 	// Writing guidance
 	EmotionalTarget string
@@ -17,7 +17,7 @@ type ChapterDef struct {
 	Constraints     []string // forbidden sentences / traps
 	JayChouSong     string   // song name, empty if none
 	JayChouUsage    string   // how the song appears
-	BeatType        string   `json:"beat_type,omitempty"`    // 情感节拍类型
+	BeatType        string   `json:"beat_type,omitempty"`     // 情感节拍类型
 	MonoNoAware     string   `json:"mono_no_aware,omitempty"` // 物哀瞬间描述
 
 	// Knowledge entities present in this chapter
@@ -34,10 +34,10 @@ type ChapterChar struct {
 }
 
 type ChapterObj struct {
-	Name      string
-	FirstApp  bool // first appearance in the novel
-	LastApp   bool // last appearance
-	Note      string
+	Name     string
+	FirstApp bool // first appearance in the novel
+	LastApp  bool // last appearance
+	Note     string
 }
 
 type ChapterThread struct {

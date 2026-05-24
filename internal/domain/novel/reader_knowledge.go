@@ -9,7 +9,8 @@ import (
 // knows and what the POV character knows at a specific chapter point.
 //
 // "The reader holds her breath because she knows the bomb is under the table,
-//  but the characters are arguing about wine." — Hitchcock on dramatic irony.
+//
+//	but the characters are arguing about wine." — Hitchcock on dramatic irony.
 type ReaderKnowledgeGap struct {
 	FactStatement    string  `json:"fact_statement"`
 	ReaderConfidence float64 `json:"reader_confidence"`
@@ -22,11 +23,11 @@ type ReaderKnowledgeGap struct {
 type ReaderKnowledgeSnapshot struct {
 	ChapterNum       int
 	POVCharacter     string
-	ReaderKnownFacts []string  `json:"reader_known_facts"`
-	POVKnownFacts    []string  `json:"pov_known_facts"`
-	ReaderOnlyFacts  []string  `json:"reader_only_facts"` // dramatic irony
-	POVOnlyFacts     []string  `json:"pov_only_facts"`    // hidden from reader
-	IronyScore       float64   `json:"irony_score"`       // 0-1 scale
+	ReaderKnownFacts []string             `json:"reader_known_facts"`
+	POVKnownFacts    []string             `json:"pov_known_facts"`
+	ReaderOnlyFacts  []string             `json:"reader_only_facts"` // dramatic irony
+	POVOnlyFacts     []string             `json:"pov_only_facts"`    // hidden from reader
+	IronyScore       float64              `json:"irony_score"`       // 0-1 scale
 	Gaps             []ReaderKnowledgeGap `json:"gaps"`
 }
 

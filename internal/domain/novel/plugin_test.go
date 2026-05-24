@@ -2669,6 +2669,236 @@ func TestRevisionBriefBuildsRepairQueueAndChapterBriefs(t *testing.T) {
 	}
 }
 
+func TestRevisionPackageBuildsTopRiskPackages(t *testing.T) {
+	report := NovelQualityReport{
+		OverallScore:      70.2,
+		TargetWordRatio:   0.258,
+		ClosureScoreAvg:   0.537,
+		ValidatorPassRate: 0.619,
+		FinalAuditPassed:  false,
+		FinalAuditIssueCounts: FinalAuditIssueCounts{
+			UnresolvedForeshadowing: 2,
+			UnresolvedThreads:       1,
+			CognitiveClosureGaps:    1,
+		},
+		ChapterCount: 6,
+		Chapters: []ChapterQualityReport{
+			{Chapter: 3, Title: "砂锅", Score: 40, TargetWordRatio: 0.2, ClosureScore: 0.3, ValidatorPassRate: 0.4, KeyDetailCoverage: 0.5},
+			{Chapter: 5, Title: "初三的倒计时", Score: 42, TargetWordRatio: 0.25, ClosureScore: 0.35, ValidatorPassRate: 0.45, KeyDetailCoverage: 0.6},
+			{Chapter: 4, Title: "两个人的冬天", Score: 45, TargetWordRatio: 0.3, ClosureScore: 0.4, ValidatorPassRate: 0.5, KeyDetailCoverage: 0.7},
+			{Chapter: 6, Title: "城东", Score: 48, TargetWordRatio: 0.35, ClosureScore: 0.45, ValidatorPassRate: 0.55, KeyDetailCoverage: 0.75},
+			{Chapter: 1, Title: "两个保温杯", Score: 50, TargetWordRatio: 0.4, ClosureScore: 0.5, ValidatorPassRate: 0.6, KeyDetailCoverage: 0.8},
+		},
+		CharacterArc: &CharacterArcReview{
+			OverallScore:         76.4,
+			StalledCharacterArcs: []CharacterArcReport{{Character: "宋晚", ArcScore: 50, AgencyScore: 0.3, ChoiceScore: 0.2, CausalGrowthScore: 0.2, Risk: "medium"}},
+			WeakestBeats:         []CharacterBeatReport{{Chapter: 4, Title: "两个人的冬天", Character: "宋晚", BeatRisk: "medium"}},
+		},
+		ForeshadowPayoff: &ForeshadowPayoffReview{
+			OverallScore:     61.2,
+			UnderpaidShadows: []ForeshadowPayoffItem{{Description: "保温杯回响", SetupChapter: 1, PayoffChapter: 5, PayoffScore: 35, SetupVisibility: 0.5, EmotionalPayoff: 0.1, UnresolvedReaderRisk: "high"}},
+		},
+		PacingReview: &PacingReview{
+			OverallScore:       25.6,
+			LowMomentumStreaks: []PacingStreak{{StartChapter: 3, EndChapter: 6, Length: 4, AverageScore: 25.6}},
+			WeakestChapters:    []ChapterPacingReport{{Chapter: 3, Title: "砂锅", PacingRisk: "high", MomentumScore: 25}},
+		},
+	}
+	report.RevisionPlan = BuildRevisionPlan(report)
+	report.RevisionRepairQueue = BuildRevisionRepairQueue(report)
+	report.BaselineDiff = BuildRevisionBaselineDiff(report)
+	if report.CharacterArc == nil {
+		t.Fatal("expected character arc fixture")
+	}
+	packages := BuildTopRiskRevisionPackages(report)
+	if len(packages) != 6 {
+		t.Fatalf("expected six top risk packages, got %d: %+v", len(packages), packages)
+	}
+	categories := map[string]bool{}
+	covered := map[int]bool{}
+	for _, pkg := range packages {
+		categories[pkg.Category] = true
+		if pkg.PackageID == "" || pkg.Priority == "" || len(pkg.TargetChapters) == 0 || pkg.WhyNow == "" || len(pkg.RequiredTasks) == 0 || len(pkg.AcceptanceCriteria) == 0 || pkg.PromptBundleText == "" || len(pkg.RecheckHints) == 0 {
+			t.Fatalf("incomplete revision package: %+v", pkg)
+		}
+		for _, chapter := range pkg.TargetChapters {
+			covered[chapter] = true
+		}
+	}
+	for _, category := range []string{"closure", "final_audit", "length", "character_arc", "foreshadow_payoff", "pacing"} {
+		if !categories[category] {
+			t.Fatalf("missing package category %s: %+v", category, packages)
+		}
+	}
+	for _, chapter := range []int{3, 5, 4, 6, 1} {
+		if !covered[chapter] {
+			t.Fatalf("expected weak chapter ch%02d covered: %+v", chapter, packages)
+		}
+	}
+	again := BuildTopRiskRevisionPackages(report)
+	if string(mustJSON(packages, t)) != string(mustJSON(again, t)) {
+		t.Fatal("expected deterministic revision package JSON")
+	}
+}
+
+func TestWeakChapterRepairOrderBuildsFirstBatch(t *testing.T) {
+	report := NovelQualityReport{
+		OverallScore:      70.2,
+		TargetWordRatio:   0.258,
+		ClosureScoreAvg:   0.537,
+		ValidatorPassRate: 0.619,
+		FinalAuditPassed:  false,
+		FinalAuditIssueCounts: FinalAuditIssueCounts{
+			UnresolvedForeshadowing: 2,
+			UnresolvedThreads:       1,
+		},
+		ChapterCount: 10,
+		Chapters: []ChapterQualityReport{
+			{Chapter: 3, Title: "砂锅", Score: 40, TargetWordRatio: 0.2, ClosureScore: 0.3, ValidatorPassRate: 0.4, KeyDetailCoverage: 0.5},
+			{Chapter: 5, Title: "初三的倒计时", Score: 42, TargetWordRatio: 0.25, ClosureScore: 0.35, ValidatorPassRate: 0.45, KeyDetailCoverage: 0.6},
+			{Chapter: 4, Title: "两个人的冬天", Score: 45, TargetWordRatio: 0.3, ClosureScore: 0.4, ValidatorPassRate: 0.5, KeyDetailCoverage: 0.7},
+			{Chapter: 6, Title: "信", Score: 48, TargetWordRatio: 0.35, ClosureScore: 0.45, ValidatorPassRate: 0.55, KeyDetailCoverage: 0.75},
+			{Chapter: 1, Title: "两个保温杯", Score: 50, TargetWordRatio: 0.4, ClosureScore: 0.5, ValidatorPassRate: 0.6, KeyDetailCoverage: 0.8},
+			{Chapter: 21, Title: "二十一", Score: 51, TargetWordRatio: 0.41, ClosureScore: 0.51, ValidatorPassRate: 0.61, KeyDetailCoverage: 0.81},
+			{Chapter: 18, Title: "十八", Score: 52, TargetWordRatio: 0.42, ClosureScore: 0.52, ValidatorPassRate: 0.62, KeyDetailCoverage: 0.82},
+			{Chapter: 10, Title: "十", Score: 53, TargetWordRatio: 0.43, ClosureScore: 0.53, ValidatorPassRate: 0.63, KeyDetailCoverage: 0.83},
+			{Chapter: 16, Title: "十六", Score: 54, TargetWordRatio: 0.44, ClosureScore: 0.54, ValidatorPassRate: 0.64, KeyDetailCoverage: 0.84},
+			{Chapter: 22, Title: "二十二", Score: 55, TargetWordRatio: 0.45, ClosureScore: 0.55, ValidatorPassRate: 0.65, KeyDetailCoverage: 0.85},
+		},
+	}
+	report.RevisionPlan = BuildRevisionPlan(report)
+	report.RevisionRepairQueue = BuildRevisionRepairQueue(report)
+	report.TopRiskPackages = BuildTopRiskRevisionPackages(report)
+	p := NewPluginWithConfig(Config{Chapters: AllChapters})
+	report.ChapterRepairBriefs = p.BuildChapterRepairBriefs(report, 5)
+	order := BuildWeakChapterRepairOrder(report)
+	if order == nil || len(order.FirstBatch) != 5 || len(order.SecondBatchCandidates) != 5 {
+		t.Fatalf("expected weak chapter batches, got %+v", order)
+	}
+	for i, chapter := range []int{3, 5, 4, 6, 1} {
+		if order.FirstBatch[i].Chapter != chapter {
+			t.Fatalf("expected first batch ch%02d at %d, got %+v", chapter, i, order.FirstBatch)
+		}
+		if len(order.FirstBatch[i].WeakReasons) == 0 || len(order.FirstBatch[i].LinkedPackages) == 0 || len(order.FirstBatch[i].AcceptanceCriteria) == 0 || len(order.FirstBatch[i].RecheckHints) == 0 || len(order.FirstBatch[i].PromptInputPriority) == 0 {
+			t.Fatalf("incomplete weak chapter item: %+v", order.FirstBatch[i])
+		}
+	}
+	for i, chapter := range []int{21, 18, 10, 16, 22} {
+		if order.SecondBatchCandidates[i].Chapter != chapter {
+			t.Fatalf("expected second batch candidate ch%02d at %d, got %+v", chapter, i, order.SecondBatchCandidates)
+		}
+	}
+	if !strings.Contains(order.PromptInputOrderText, "ch03") || !strings.Contains(order.PromptInputOrderText, "第二批候选") {
+		t.Fatalf("unexpected prompt input order text: %s", order.PromptInputOrderText)
+	}
+	report.WeakChapterRepairOrder = order
+	bundles := BuildRevisionPromptBundles(report)
+	if len(bundles) != 5 {
+		t.Fatalf("expected five revision prompt bundles, got %+v", bundles)
+	}
+	for i, chapter := range []int{3, 5, 4, 6, 1} {
+		bundle := bundles[i]
+		if bundle.Chapter != chapter || bundle.Order != i+1 {
+			t.Fatalf("expected prompt bundle ch%02d at %d, got %+v", chapter, i, bundles)
+		}
+		if len(bundle.WeakReasons) == 0 || len(bundle.RequiredRepairs) == 0 || len(bundle.PreservedFacts) == 0 || len(bundle.KeyDetails) == 0 || len(bundle.AcceptanceCriteria) == 0 || len(bundle.RecheckHints) == 0 || bundle.PromptText == "" {
+			t.Fatalf("incomplete prompt bundle: %+v", bundle)
+		}
+		if !strings.Contains(bundle.PromptText, "修订第") || !strings.Contains(bundle.PromptText, "验收标准") || !strings.Contains(bundle.PromptText, "复验提示") {
+			t.Fatalf("unexpected prompt text: %s", bundle.PromptText)
+		}
+	}
+}
+
+func TestSoftGateTargetsSplitStageGoals(t *testing.T) {
+	report := NovelQualityReport{
+		TargetWordRatio:       0.35,
+		ClosureScoreAvg:       0.72,
+		FinalAuditIssueCounts: FinalAuditIssueCounts{UnresolvedThreads: 6},
+		RevisionRepairQueue: []RevisionTask{
+			{TaskID: "length", Category: "length"},
+			{TaskID: "closure", Category: "closure"},
+			{TaskID: "audit", Category: "final_audit"},
+		},
+		WeakChapterRepairOrder: &WeakChapterRepairOrder{FirstBatch: []WeakChapterRepairItem{{Chapter: 3}, {Chapter: 5}}},
+		RevisionPromptBundles:  []RevisionPromptBundle{{Chapter: 3}, {Chapter: 5}},
+	}
+	targets := BuildSoftGateTargets(report)
+	if len(targets) != 2 {
+		t.Fatalf("expected two soft gate targets, got %+v", targets)
+	}
+	if targets[0].TargetID != "soft-gate-stage-1" || targets[1].TargetID != "soft-gate-stage-2" {
+		t.Fatalf("unexpected target ids: %+v", targets)
+	}
+	if targets[0].Status != "warn" || targets[1].Status != "warn" {
+		t.Fatalf("unexpected statuses: %+v", targets)
+	}
+	if len(targets[0].Metrics) != 3 || targets[0].Metrics[0].RemainingGap != 0.05 || targets[0].Metrics[2].RemainingGap != 1 {
+		t.Fatalf("unexpected first target metrics: %+v", targets[0].Metrics)
+	}
+	if len(targets[0].LinkedTasks) != 3 || len(targets[0].LinkedWeakChapters) != 2 || len(targets[0].LinkedPromptBundles) != 2 {
+		t.Fatalf("expected linked repair context: %+v", targets[0])
+	}
+	data := string(mustJSON(targets, t))
+	if !strings.Contains(data, "soft_gate_targets_v0") || !strings.Contains(data, "soft-gate-stage-1") {
+		t.Fatalf("expected soft gate target JSON, got %s", data)
+	}
+}
+
+func TestPostRevisionBaselineDiffComparesReports(t *testing.T) {
+	before := NovelQualityReport{
+		OverallScore:          60,
+		TargetWordRatio:       0.25,
+		ClosureScoreAvg:       0.4,
+		ValidatorPassRate:     0.5,
+		QualityGateStatus:     "fail",
+		FinalAuditIssueCounts: FinalAuditIssueCounts{UnresolvedThreads: 3},
+		PacingReview:          &PacingReview{OverallScore: 30, PacingRisk: "high"},
+		ForeshadowPayoff:      &ForeshadowPayoffReview{OverallScore: 50, PayoffRisk: "high"},
+		ReleaseReadiness:      &ReleaseReadinessReview{ReadinessScore: 45, Stage: "outline_draft"},
+		Chapters: []ChapterQualityReport{
+			{Chapter: 3, Title: "砂锅", Score: 58},
+			{Chapter: 5, Title: "初三的倒计时", Score: 59},
+		},
+		WeakChapterRepairOrder: &WeakChapterRepairOrder{FirstBatch: []WeakChapterRepairItem{{Order: 1, Chapter: 3, Title: "砂锅"}, {Order: 2, Chapter: 5, Title: "初三的倒计时"}}},
+		RevisionPromptBundles:  []RevisionPromptBundle{{Order: 1, Chapter: 3, Title: "砂锅"}, {Order: 2, Chapter: 5, Title: "初三的倒计时"}},
+	}
+	after := NovelQualityReport{
+		OverallScore:          72,
+		TargetWordRatio:       0.42,
+		ClosureScoreAvg:       0.68,
+		ValidatorPassRate:     0.75,
+		QualityGateStatus:     "warn",
+		FinalAuditIssueCounts: FinalAuditIssueCounts{UnresolvedThreads: 1},
+		PacingReview:          &PacingReview{OverallScore: 55, PacingRisk: "medium"},
+		ForeshadowPayoff:      &ForeshadowPayoffReview{OverallScore: 65, PayoffRisk: "medium"},
+		ReleaseReadiness:      &ReleaseReadinessReview{ReadinessScore: 62, Stage: "revision_needed"},
+		Chapters: []ChapterQualityReport{
+			{Chapter: 3, Title: "砂锅", Score: 75},
+			{Chapter: 5, Title: "初三的倒计时", Score: 65},
+			{Chapter: 8, Title: "新弱章", Score: 50},
+		},
+		WeakChapterRepairOrder: &WeakChapterRepairOrder{FirstBatch: []WeakChapterRepairItem{{Order: 1, Chapter: 5, Title: "初三的倒计时"}, {Order: 2, Chapter: 8, Title: "新弱章"}}},
+	}
+	diff := BuildPostRevisionBaselineDiff(before, after)
+	if diff.Verdict != "improved" {
+		t.Fatalf("expected improved verdict, got %+v", diff)
+	}
+	if diff.Deltas.OverallScore != 12 || diff.Deltas.FinalAuditIssues != -2 {
+		t.Fatalf("unexpected deltas: %+v", diff.Deltas)
+	}
+	if len(diff.WeakChapterFirstBatch.ExitedFirstBatch) != 1 || diff.WeakChapterFirstBatch.ExitedFirstBatch[0] != 3 {
+		t.Fatalf("expected ch03 to exit first batch: %+v", diff.WeakChapterFirstBatch)
+	}
+	if len(diff.PromptBundleRecheckHints) != 2 || diff.PromptBundleRecheckHints[0].Verdict != "improved" {
+		t.Fatalf("expected prompt bundle recheck summaries: %+v", diff.PromptBundleRecheckHints)
+	}
+	data := string(mustJSON(diff, t))
+	if !strings.Contains(data, "post_revision_baseline_diff_v0") || !strings.Contains(data, "weak_chapter_first_batch") {
+		t.Fatalf("expected post revision diff JSON, got %s", data)
+	}
+}
+
 func TestRevisionPlanInNovelReport(t *testing.T) {
 	ctx := context.Background()
 	p := NewPluginWithConfig(Config{
@@ -2688,7 +2918,7 @@ func TestRevisionPlanInNovelReport(t *testing.T) {
 		t.Fatal("expected revision plan clearance signal")
 	}
 	data := string(mustJSON(report, t))
-	if !strings.Contains(data, "revision_plan") || !strings.Contains(data, "revision_workload") {
+	if !strings.Contains(data, "revision_plan") || !strings.Contains(data, "revision_workload") || !strings.Contains(data, "top_risk_packages") || !strings.Contains(data, "revision_prompt_bundles") {
 		t.Fatalf("expected revision plan JSON fields, got %s", data)
 	}
 }

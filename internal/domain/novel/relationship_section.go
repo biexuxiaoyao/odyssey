@@ -25,9 +25,9 @@ func buildRelationshipBidirectionalSection(pkg ChapterRenderPackage) string {
 
 	// Name mapping for readability
 	pairLabels := map[string]string{
-		"song_wan-jiang_ci":     "宋晚 ↔ 江辞",
-		"song_wan-su_nianbei":   "宋晚 ↔ 苏念北",
-		"jiang_ci-su_nianbei":   "江辞 ↔ 苏念北",
+		"song_wan-jiang_ci":   "宋晚 ↔ 江辞",
+		"song_wan-su_nianbei": "宋晚 ↔ 苏念北",
+		"jiang_ci-su_nianbei": "江辞 ↔ 苏念北",
 	}
 
 	idToName := map[string]string{
@@ -92,14 +92,14 @@ func buildRelationshipBidirectionalSection(pkg ChapterRenderPackage) string {
 // dimensionLabel returns a human-readable Chinese label for a relationship dimension.
 func dimensionLabel(name string) string {
 	labels := map[string]string{
-		"emotional_distance":         "情感距离",
-		"trust":                      "信任度",
-		"knowledge_asymmetry":        "信息不对称",
-		"mutual_concern":             "相互关心",
-		"unresolved_tension":         "未解张力",
-		"information_broker":         "信息枢纽",
-		"shared_history":             "共同经历",
-		"unspoken_contract":          "默契约",
+		"emotional_distance":  "情感距离",
+		"trust":               "信任度",
+		"knowledge_asymmetry": "信息不对称",
+		"mutual_concern":      "相互关心",
+		"unresolved_tension":  "未解张力",
+		"information_broker":  "信息枢纽",
+		"shared_history":      "共同经历",
+		"unspoken_contract":   "默契约",
 	}
 	if l, ok := labels[name]; ok {
 		return l

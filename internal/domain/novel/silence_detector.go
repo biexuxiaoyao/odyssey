@@ -386,13 +386,13 @@ func DetectSomaticSilence(text string) []SilenceInstance {
 
 // ParagraphRhythm contains computed rhythm metrics for a chapter.
 type ParagraphRhythm struct {
-	ParagraphLengths        []int    // character count per paragraph
-	MeanLength              float64
-	StdDev                  float64
-	ShortBurstCount         int     // sequences of 3+ consecutive short (<30 char) paragraphs
-	LongToShortTransitions  int     // long (>100 char) -> short (<30 char) transitions
-	TrailingSilence         bool    // last paragraph is significantly shorter than average
-	OpeningSilence          bool    // first paragraph is short, establishing quiet
+	ParagraphLengths       []int // character count per paragraph
+	MeanLength             float64
+	StdDev                 float64
+	ShortBurstCount        int  // sequences of 3+ consecutive short (<30 char) paragraphs
+	LongToShortTransitions int  // long (>100 char) -> short (<30 char) transitions
+	TrailingSilence        bool // last paragraph is significantly shorter than average
+	OpeningSilence         bool // first paragraph is short, establishing quiet
 }
 
 const (
@@ -604,7 +604,7 @@ func DetectNarrativeSilence(text string) []SilenceInstance {
 // quotation marks and speech verbs as indicators.
 // ─────────────────────────────────────────────────────────────
 
-// ChineseQuotePairs: 「」 and "" and '' and 『』
+// ChineseQuotePairs: 「」 and "" and ” and 『』
 var dialogueOpeners = []rune{'「', '"', '\'', '『', '"', '"'}
 var dialogueClosers = []rune{'」', '"', '\'', '』', '"', '"'}
 
@@ -752,27 +752,27 @@ func AnalyzeChapterSilence(chapterNum int, title string, text string) SilenceCha
 	clusterScore := ComputeClusterScore(text, allInstances)
 
 	metrics := SilenceChapterMetrics{
-		ChapterNumber:          chapterNum,
-		Title:                  title,
-		StructuralCount:        len(structural),
-		DialogicCount:          len(dialogic),
-		NarrativeCount:         len(narrative),
-		SomaticCount:           len(somatic),
-		TotalCount:             len(allInstances),
-		SilenceDensity:         float64(len(allInstances)) * 1000.0 / totalLen,
-		DialogicDensity:        float64(len(dialogic)) * 1000.0 / totalLen,
-		ActionSubstitutionRate: safeDivide(float64(promptsByAction), float64(emotionPrompts)),
-		SomaticDensity:         float64(len(somatic)) * 1000.0 / totalLen,
-		ParagraphLengthStdDev:  rhythm.StdDev,
-		ShortParaBurstCount:   rhythm.ShortBurstCount,
-		LongToShortTransitions: rhythm.LongToShortTransitions,
-		DialoguePercentage:    dialoguePct,
-		SaidCount:             saidCount,
-		SilenceActionRatio:    safeDivide(float64(silenceActionCount), float64(saidCount+1)),
-		EmotionalPrompts:      emotionPrompts,
+		ChapterNumber:           chapterNum,
+		Title:                   title,
+		StructuralCount:         len(structural),
+		DialogicCount:           len(dialogic),
+		NarrativeCount:          len(narrative),
+		SomaticCount:            len(somatic),
+		TotalCount:              len(allInstances),
+		SilenceDensity:          float64(len(allInstances)) * 1000.0 / totalLen,
+		DialogicDensity:         float64(len(dialogic)) * 1000.0 / totalLen,
+		ActionSubstitutionRate:  safeDivide(float64(promptsByAction), float64(emotionPrompts)),
+		SomaticDensity:          float64(len(somatic)) * 1000.0 / totalLen,
+		ParagraphLengthStdDev:   rhythm.StdDev,
+		ShortParaBurstCount:     rhythm.ShortBurstCount,
+		LongToShortTransitions:  rhythm.LongToShortTransitions,
+		DialoguePercentage:      dialoguePct,
+		SaidCount:               saidCount,
+		SilenceActionRatio:      safeDivide(float64(silenceActionCount), float64(saidCount+1)),
+		EmotionalPrompts:        emotionPrompts,
 		PromptsAnsweredByAction: promptsByAction,
-		ClusterScore:          clusterScore,
-		Instances:             allInstances,
+		ClusterScore:            clusterScore,
+		Instances:               allInstances,
 	}
 
 	return metrics

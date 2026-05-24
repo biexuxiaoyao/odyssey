@@ -202,6 +202,7 @@ func (p *Plugin) storeNovelQualityReport(ctx context.Context, taskID string, rep
 			"weighted_validator_score": report.WeightedValidatorScore,
 			"final_audit_passed":       report.FinalAuditPassed,
 			"quality_gate_status":      report.QualityGateStatus,
+			"top_risk_package_count":   len(report.TopRiskPackages),
 			"blocking_reasons":         report.BlockingReasons,
 			"warning_reasons":          report.WarningReasons,
 			"input_hash":               report.InputHash,

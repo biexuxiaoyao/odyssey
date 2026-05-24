@@ -323,10 +323,10 @@ func (v *echoValidator) checkPathAEarlyImplant(text string, chapterNum int, pair
 	}
 
 	details := map[string]interface{}{
-		"chapter":     chapterNum,
-		"path":        "A (early implant)",
-		"echo_pairs":  len(relevant),
-		"coverages":   allCoverages,
+		"chapter":    chapterNum,
+		"path":       "A (early implant)",
+		"echo_pairs": len(relevant),
+		"coverages":  allCoverages,
 	}
 	if len(issues) > 0 {
 		details["issues"] = issues
@@ -338,10 +338,10 @@ func (v *echoValidator) checkPathAEarlyImplant(text string, chapterNum int, pair
 	}
 
 	return quality.ValidationOutput{
-		Passed:   passed,
-		Score:    score,
-		Weight:   0.5,
-		Message:  fmt.Sprintf("echo (path A): ch%02d — %d echo pairs, %d/%d keywords, %d issues",
+		Passed: passed,
+		Score:  score,
+		Weight: 0.5,
+		Message: fmt.Sprintf("echo (path A): ch%02d — %d echo pairs, %d/%d keywords, %d issues",
 			chapterNum, len(relevant), totalCovered, totalEarlyKeywords, len(issues)),
 		Details:  details,
 		Severity: severity,
@@ -439,10 +439,10 @@ func (v *echoValidator) checkPathBLateEcho(text string, chapterNum int, pairs []
 	}
 
 	details := map[string]interface{}{
-		"chapter":     chapterNum,
-		"path":        "B (late echo)",
-		"echo_pairs":  len(relevant),
-		"coverages":   allCoverages,
+		"chapter":    chapterNum,
+		"path":       "B (late echo)",
+		"echo_pairs": len(relevant),
+		"coverages":  allCoverages,
 	}
 	if len(issues) > 0 {
 		details["issues"] = issues
@@ -454,10 +454,10 @@ func (v *echoValidator) checkPathBLateEcho(text string, chapterNum int, pairs []
 	}
 
 	return quality.ValidationOutput{
-		Passed:   passed,
-		Score:    score,
-		Weight:   0.5,
-		Message:  fmt.Sprintf("echo (path B): ch%02d — %d echo pairs, %d/%d keywords, %d issues",
+		Passed: passed,
+		Score:  score,
+		Weight: 0.5,
+		Message: fmt.Sprintf("echo (path B): ch%02d — %d echo pairs, %d/%d keywords, %d issues",
 			chapterNum, len(relevant), totalCovered, totalLateKeywords, len(issues)),
 		Details:  details,
 		Severity: severity,

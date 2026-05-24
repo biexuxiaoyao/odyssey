@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/odyssey-ai/odyssey/examples/plugins/novel"
 )
@@ -23,9 +25,20 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("odyssey-novel-quality", flag.ContinueOnError)
 	chaptersDir := flags.String("chapters", ".odyssey-data/zhongyaowei/chapters", "directory containing ch01.txt ... ch25.txt")
 	output := flags.String("out", "", "output path for novel_quality_report.json; stdout when empty")
-	format := flags.String("format", "json", "output format: json, summary, revision, or brief")
+	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, or brief")
+	beforePath := flags.String("before", "", "before novel_quality_report.json for baseline-diff")
+	afterPath := flags.String("after", "", "after novel_quality_report.json for baseline-diff")
+	archive := flags.Bool("archive", false, "write timestamped quality baseline archive")
+	archiveDir := flags.String("archive-dir", "quality_baselines", "directory for timestamped quality baseline archives")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *format == "baseline-diff" {
+		before, after, err := readBaselineDiffReports(*beforePath, *afterPath)
+		if err != nil {
+			return err
+		}
+		return writeOutput(*output, []byte(formatBaselineDiff(novel.BuildPostRevisionBaselineDiff(before, after))))
 	}
 
 	chapters, err := readChapters(*chaptersDir)
@@ -39,6 +52,13 @@ func run(ctx context.Context, args []string) error {
 	})
 	p.LoadChaptersForQuality(chapters)
 	report := p.EvaluateLoadedNovelQuality(ctx)
+	if *archive {
+		archivePath, err := writeQualityArchive(*archiveDir, *chaptersDir, report)
+		if err != nil {
+			return err
+		}
+		return writeOutput(*output, []byte(archivePath))
+	}
 	var data []byte
 	switch *format {
 	case "json":
@@ -47,22 +67,147 @@ func run(ctx context.Context, args []string) error {
 		data = []byte(formatSummary(report))
 	case "revision":
 		data = []byte(formatRevision(report))
+	case "packages":
+		data = []byte(formatPackages(report))
+	case "weak-chapters":
+		data = []byte(formatWeakChapters(report))
+	case "prompts":
+		data = []byte(formatPrompts(report))
 	case "brief":
 		data = []byte(formatBriefs(report))
 	default:
 		return fmt.Errorf("unknown format %q", *format)
 	}
-	if *output == "" {
-		_, err = os.Stdout.Write(data)
+	return writeOutput(*output, data)
+}
+
+func writeOutput(output string, data []byte) error {
+	if output == "" {
+		_, err := os.Stdout.Write(data)
 		if err == nil && len(data) > 0 && data[len(data)-1] != '\n' {
 			_, err = os.Stdout.Write([]byte("\n"))
 		}
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(*output), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(*output, data, 0644)
+	return os.WriteFile(output, data, 0644)
+}
+
+type QualityArchiveManifest struct {
+	Version       string   `json:"version"`
+	Deterministic bool     `json:"deterministic"`
+	GeneratedAt   string   `json:"generated_at"`
+	InputHash     string   `json:"input_hash"`
+	ChaptersDir   string   `json:"chapters_dir"`
+	ReportVersion string   `json:"report_version"`
+	ArchiveFiles  []string `json:"archive_files"`
+}
+
+func writeQualityArchive(root, chaptersDir string, report novel.NovelQualityReport) (string, error) {
+	generatedAt := time.Now().UTC()
+	archivePath := filepath.Join(root, generatedAt.Format("20060102T150405.000000000Z"))
+	if err := os.MkdirAll(archivePath, 0755); err != nil {
+		return "", err
+	}
+	files := map[string][]byte{
+		"novel_quality_report.json": report.JSON(),
+		"summary.txt":               []byte(formatSummary(report)),
+		"revision.txt":              []byte(formatRevision(report)),
+		"packages.txt":              []byte(formatPackages(report)),
+		"weak-chapters.txt":         []byte(formatWeakChapters(report)),
+		"prompts.txt":               []byte(formatPrompts(report)),
+	}
+	archiveFiles := []string{"novel_quality_report.json", "summary.txt", "revision.txt", "packages.txt", "weak-chapters.txt", "prompts.txt"}
+	for _, name := range archiveFiles {
+		if err := os.WriteFile(filepath.Join(archivePath, name), files[name], 0644); err != nil {
+			return "", err
+		}
+	}
+	manifest := QualityArchiveManifest{
+		Version:       "quality_archive_v0",
+		Deterministic: true,
+		GeneratedAt:   generatedAt.Format(time.RFC3339Nano),
+		InputHash:     report.InputHash,
+		ChaptersDir:   chaptersDir,
+		ReportVersion: report.Version,
+		ArchiveFiles:  append([]string(nil), archiveFiles...),
+	}
+	manifest.ArchiveFiles = append(manifest.ArchiveFiles, "manifest.json")
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(archivePath, "manifest.json"), data, 0644); err != nil {
+		return "", err
+	}
+	return archivePath, nil
+}
+
+func readBaselineDiffReports(beforePath, afterPath string) (novel.NovelQualityReport, novel.NovelQualityReport, error) {
+	if beforePath == "" || afterPath == "" {
+		return novel.NovelQualityReport{}, novel.NovelQualityReport{}, fmt.Errorf("baseline-diff requires -before and -after report paths")
+	}
+	before, err := readQualityReport(beforePath)
+	if err != nil {
+		return novel.NovelQualityReport{}, novel.NovelQualityReport{}, fmt.Errorf("read before report: %w", err)
+	}
+	after, err := readQualityReport(afterPath)
+	if err != nil {
+		return novel.NovelQualityReport{}, novel.NovelQualityReport{}, fmt.Errorf("read after report: %w", err)
+	}
+	return before, after, nil
+}
+
+func readQualityReport(path string) (novel.NovelQualityReport, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return novel.NovelQualityReport{}, err
+	}
+	var report novel.NovelQualityReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		return novel.NovelQualityReport{}, err
+	}
+	return report, nil
+}
+
+func formatBaselineDiff(diff *novel.PostRevisionBaselineDiff) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Post-Revision Baseline Diff\n")
+	if diff == nil {
+		fmt.Fprintf(&b, "  - none\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Verdict: %s\n", diff.Verdict)
+	fmt.Fprintf(&b, "Overall delta: %+0.1f\n", diff.Deltas.OverallScore)
+	fmt.Fprintf(&b, "Word ratio delta: %+0.1f%%\n", diff.Deltas.TargetWordRatio*100)
+	fmt.Fprintf(&b, "Closure delta: %+0.1f%%\n", diff.Deltas.ClosureScoreAvg*100)
+	fmt.Fprintf(&b, "Validator pass delta: %+0.1f%%\n", diff.Deltas.ValidatorPassRate*100)
+	fmt.Fprintf(&b, "Final audit issues delta: %+d\n", diff.Deltas.FinalAuditIssues)
+	fmt.Fprintf(&b, "Pacing delta: %+0.1f\n", diff.Deltas.PacingScore)
+	fmt.Fprintf(&b, "Payoff delta: %+0.1f\n", diff.Deltas.PayoffScore)
+	fmt.Fprintf(&b, "Readiness delta: %+0.1f\n", diff.Deltas.ReadinessScore)
+	fmt.Fprintf(&b, "\nRisk changes:\n")
+	for _, change := range diff.RiskChanges {
+		fmt.Fprintf(&b, "  - %s: %s -> %s (%s)\n", change.Category, change.Before, change.After, change.Verdict)
+	}
+	fmt.Fprintf(&b, "\nWeak chapter first batch:\n")
+	fmt.Fprintf(&b, "  before: %s\n", formatChapterList(diff.WeakChapterFirstBatch.BeforeFirstBatch))
+	fmt.Fprintf(&b, "  after: %s\n", formatChapterList(diff.WeakChapterFirstBatch.AfterFirstBatch))
+	fmt.Fprintf(&b, "  exited: %s\n", formatChapterList(diff.WeakChapterFirstBatch.ExitedFirstBatch))
+	fmt.Fprintf(&b, "  entered: %s\n", formatChapterList(diff.WeakChapterFirstBatch.EnteredFirstBatch))
+	fmt.Fprintf(&b, "  unchanged: %s\n", formatChapterList(diff.WeakChapterFirstBatch.Unchanged))
+	fmt.Fprintf(&b, "\nPrompt bundle recheck:\n")
+	if len(diff.PromptBundleRecheckHints) == 0 {
+		fmt.Fprintf(&b, "  - none\n")
+	} else {
+		for _, summary := range diff.PromptBundleRecheckHints {
+			fmt.Fprintf(&b, "  - ch%02d %s: %.1f -> %.1f (%+0.1f), weak-set %v -> %v, %s\n", summary.Chapter, summary.Title, summary.BeforeScore, summary.AfterScore, summary.ScoreDelta, summary.BeforeInWeakSet, summary.AfterInWeakSet, summary.Verdict)
+		}
+	}
+	fmt.Fprintf(&b, "\nSummary: %s\n", diff.Summary)
+	return b.String()
 }
 
 func formatRevision(report novel.NovelQualityReport) string {
@@ -86,6 +231,126 @@ func formatRevision(report novel.NovelQualityReport) string {
 			fmt.Fprintf(&b, "    acceptance: %s\n", task.Acceptance)
 			fmt.Fprintf(&b, "    prompt: %s\n", strings.ReplaceAll(task.SuggestedPrompt, "\n", " | "))
 		}
+	}
+	fmt.Fprintf(&b, "\nTop risk packages:\n")
+	writePackageSummary(&b, report.TopRiskPackages)
+	return b.String()
+}
+
+func formatPackages(report novel.NovelQualityReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Top Risk Revision Packages\n")
+	fmt.Fprintf(&b, "Overall baseline: %.1f/100\n", report.OverallScore)
+	if len(report.TopRiskPackages) == 0 {
+		fmt.Fprintf(&b, "  - none\n")
+		return b.String()
+	}
+	for _, pkg := range report.TopRiskPackages {
+		fmt.Fprintf(&b, "\n[%s/%s/%s]\n", pkg.PackageID, pkg.Priority, pkg.Category)
+		if len(pkg.TargetChapters) > 0 {
+			fmt.Fprintf(&b, "Target chapters: %s\n", formatChapterList(pkg.TargetChapters))
+		}
+		if pkg.ChapterSpan != "" {
+			fmt.Fprintf(&b, "Chapter span: %s\n", pkg.ChapterSpan)
+		}
+		fmt.Fprintf(&b, "Why now: %s\n", pkg.WhyNow)
+		fmt.Fprintf(&b, "Required tasks:\n")
+		for _, task := range pkg.RequiredTasks {
+			if task.Chapter > 0 {
+				fmt.Fprintf(&b, "  - [%s/%s/%s] ch%02d %s: %s\n", task.TaskID, task.Priority, task.Category, task.Chapter, task.Title, task.Action)
+			} else {
+				fmt.Fprintf(&b, "  - [%s/%s/%s] %s\n", task.TaskID, task.Priority, task.Category, task.Action)
+			}
+		}
+		fmt.Fprintf(&b, "Acceptance criteria:\n")
+		for _, criterion := range pkg.AcceptanceCriteria {
+			fmt.Fprintf(&b, "  - %s\n", criterion)
+		}
+		fmt.Fprintf(&b, "Recheck hints:\n")
+		for _, hint := range pkg.RecheckHints {
+			fmt.Fprintf(&b, "  - %s\n", hint)
+		}
+		fmt.Fprintf(&b, "Prompt bundle:\n%s\n", pkg.PromptBundleText)
+	}
+	return b.String()
+}
+
+func formatWeakChapters(report novel.NovelQualityReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Weak Chapter Repair Order\n")
+	if report.WeakChapterRepairOrder == nil {
+		fmt.Fprintf(&b, "  - none\n")
+		return b.String()
+	}
+	writeWeakChapterItems(&b, "First batch", report.WeakChapterRepairOrder.FirstBatch)
+	writeWeakChapterItems(&b, "Second batch candidates", report.WeakChapterRepairOrder.SecondBatchCandidates)
+	fmt.Fprintf(&b, "\nPrompt input order:\n%s", report.WeakChapterRepairOrder.PromptInputOrderText)
+	return b.String()
+}
+
+func writeWeakChapterItems(b *strings.Builder, title string, items []novel.WeakChapterRepairItem) {
+	fmt.Fprintf(b, "\n%s:\n", title)
+	if len(items) == 0 {
+		fmt.Fprintf(b, "  - none\n")
+		return
+	}
+	for _, item := range items {
+		fmt.Fprintf(b, "  %d. ch%02d %s — %.1f/100\n", item.Order, item.Chapter, item.Title, item.CurrentScore)
+		fmt.Fprintf(b, "     linked packages: %s\n", strings.Join(item.LinkedPackages, ", "))
+		fmt.Fprintf(b, "     weak reasons:\n")
+		for _, reason := range firstNStrings(item.WeakReasons, 6) {
+			fmt.Fprintf(b, "       - %s\n", reason)
+		}
+		fmt.Fprintf(b, "     required repairs:\n")
+		for _, task := range firstNRevisionTasks(item.RequiredRepairs, 6) {
+			if task.Chapter > 0 {
+				fmt.Fprintf(b, "       - [%s/%s/%s] ch%02d %s: %s\n", task.TaskID, task.Priority, task.Category, task.Chapter, task.Title, task.Action)
+			} else {
+				fmt.Fprintf(b, "       - [%s/%s/%s] %s\n", task.TaskID, task.Priority, task.Category, task.Action)
+			}
+		}
+		fmt.Fprintf(b, "     acceptance criteria:\n")
+		for _, criterion := range firstNStrings(item.AcceptanceCriteria, 6) {
+			fmt.Fprintf(b, "       - %s\n", criterion)
+		}
+		fmt.Fprintf(b, "     recheck hints:\n")
+		for _, hint := range firstNStrings(item.RecheckHints, 6) {
+			fmt.Fprintf(b, "       - %s\n", hint)
+		}
+	}
+}
+
+func formatPrompts(report novel.NovelQualityReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Revision Prompt Bundles\n")
+	if len(report.RevisionPromptBundles) == 0 {
+		fmt.Fprintf(&b, "  - none\n")
+		return b.String()
+	}
+	for _, bundle := range report.RevisionPromptBundles {
+		fmt.Fprintf(&b, "\n%d. ch%02d %s — %.1f/100\n", bundle.Order, bundle.Chapter, bundle.Title, bundle.CurrentScore)
+		fmt.Fprintf(&b, "linked packages: %s\n", strings.Join(bundle.LinkedPackages, ", "))
+		fmt.Fprintf(&b, "rewrite objectives:\n")
+		for _, objective := range firstNStrings(bundle.RewriteObjectives, 8) {
+			fmt.Fprintf(&b, "  - %s\n", objective)
+		}
+		fmt.Fprintf(&b, "preserved facts:\n")
+		for _, fact := range firstNStrings(bundle.PreservedFacts, 8) {
+			fmt.Fprintf(&b, "  - %s\n", fact)
+		}
+		fmt.Fprintf(&b, "key details:\n")
+		for _, detail := range firstNStrings(bundle.KeyDetails, 8) {
+			fmt.Fprintf(&b, "  - %s\n", detail)
+		}
+		fmt.Fprintf(&b, "acceptance criteria:\n")
+		for _, criterion := range firstNStrings(bundle.AcceptanceCriteria, 8) {
+			fmt.Fprintf(&b, "  - %s\n", criterion)
+		}
+		fmt.Fprintf(&b, "recheck hints:\n")
+		for _, hint := range firstNStrings(bundle.RecheckHints, 8) {
+			fmt.Fprintf(&b, "  - %s\n", hint)
+		}
+		fmt.Fprintf(&b, "prompt:\n%s\n", bundle.PromptText)
 	}
 	return b.String()
 }
@@ -113,6 +378,24 @@ func formatBriefs(report novel.NovelQualityReport) string {
 	return b.String()
 }
 
+func writeSoftGateTargetsSummary(b *strings.Builder, targets []novel.SoftGateTarget) {
+	fmt.Fprintf(b, "Soft gate targets:\n")
+	if len(targets) == 0 {
+		fmt.Fprintf(b, "  - none\n")
+		return
+	}
+	for _, target := range targets {
+		fmt.Fprintf(b, "  - [%s] %s: %s\n", target.TargetID, target.Label, target.Status)
+		for _, metric := range target.Metrics {
+			if metric.Unit == "ratio" {
+				fmt.Fprintf(b, "    %s: current %.1f%% target %.1f%% gap %.1f%% (%s)\n", metric.Metric, metric.CurrentValue*100, metric.TargetValue*100, metric.RemainingGap*100, metric.Status)
+			} else {
+				fmt.Fprintf(b, "    %s: current %.0f target %.0f gap %.0f (%s)\n", metric.Metric, metric.CurrentValue, metric.TargetValue, metric.RemainingGap, metric.Status)
+			}
+		}
+	}
+}
+
 func formatSummary(report novel.NovelQualityReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Novel Quality Summary\n")
@@ -130,6 +413,7 @@ func formatSummary(report novel.NovelQualityReport) string {
 	for _, reason := range report.WarningReasons {
 		fmt.Fprintf(&b, "  warning: %s\n", reason)
 	}
+	writeSoftGateTargetsSummary(&b, report.SoftGateTargets)
 	fmt.Fprintf(&b, "White-box score: %.1f\n", report.MetricLayers.WhiteBox.Score)
 	fmt.Fprintf(&b, "Black-box score: %.1f\n", report.MetricLayers.BlackBox.Score)
 	if report.AffectiveQuality != nil {
@@ -187,6 +471,24 @@ func formatSummary(report novel.NovelQualityReport) string {
 		}
 		fmt.Fprintf(&b, "Revision priority: %s\n", revisionPriority)
 		fmt.Fprintf(&b, "Revision estimated rounds: %d\n", report.RevisionPlan.RevisionRoundsEstimate)
+	}
+	fmt.Fprintf(&b, "Top repair categories:")
+	if report.RevisionPlan == nil || len(report.RevisionPlan.CategoryPriorities) == 0 {
+		fmt.Fprintf(&b, " none\n")
+	} else {
+		for _, category := range firstNRevisionCategories(report.RevisionPlan.CategoryPriorities, 6) {
+			fmt.Fprintf(&b, " %s(%s/%d)", category.Category, category.Priority, category.Count)
+		}
+		fmt.Fprintf(&b, "\n")
+	}
+	fmt.Fprintf(&b, "Top risk packages: %d\n", len(report.TopRiskPackages))
+	fmt.Fprintf(&b, "Revision prompt bundles: %d\n", len(report.RevisionPromptBundles))
+	if report.WeakChapterRepairOrder != nil {
+		fmt.Fprintf(&b, "Weak chapter first batch:")
+		for _, item := range report.WeakChapterRepairOrder.FirstBatch {
+			fmt.Fprintf(&b, " ch%02d", item.Chapter)
+		}
+		fmt.Fprintf(&b, "\n")
 	}
 	if report.ReleaseReadiness != nil {
 		fmt.Fprintf(&b, "Release stage: %s\n", report.ReleaseReadiness.Stage)
@@ -434,6 +736,34 @@ func firstNRevisionTasks(tasks []novel.RevisionTask, n int) []novel.RevisionTask
 		return tasks
 	}
 	return tasks[:n]
+}
+
+func firstNRevisionCategories(categories []novel.RevisionCategoryRank, n int) []novel.RevisionCategoryRank {
+	if len(categories) < n {
+		return categories
+	}
+	return categories[:n]
+}
+
+func writePackageSummary(b *strings.Builder, packages []novel.RevisionRepairPackage) {
+	if len(packages) == 0 {
+		fmt.Fprintf(b, "  - none\n")
+		return
+	}
+	for _, pkg := range packages {
+		fmt.Fprintf(b, "  - [%s/%s/%s] targets %s: %s\n", pkg.PackageID, pkg.Priority, pkg.Category, formatChapterList(pkg.TargetChapters), pkg.WhyNow)
+	}
+}
+
+func formatChapterList(chapters []int) string {
+	if len(chapters) == 0 {
+		return "whole-book"
+	}
+	parts := make([]string, 0, len(chapters))
+	for _, chapter := range chapters {
+		parts = append(parts, fmt.Sprintf("ch%02d", chapter))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func affectiveChapterScore(report novel.AudienceAffectiveReport) float64 {

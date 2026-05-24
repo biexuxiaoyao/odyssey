@@ -138,16 +138,16 @@ type ClosureFinding struct {
 // WEAuditResult is the result of a full World Engine audit.
 // Maps to world_full_audit.py output.
 type WEAuditResult struct {
-	OK              bool            `json:"ok"`
-	WorldID         string          `json:"world_id"`
-	Status          string          `json:"status"`
-	InputHash       string          `json:"input_hash"`
-	EventHeadHash   string          `json:"event_head_hash"`
-	HealthReport    json.RawMessage `json:"health_report,omitempty"`
-	ChapterAudit    json.RawMessage `json:"chapter_audit,omitempty"`
-	CriticalCount   int             `json:"critical_count"`
-	WarningCount    int             `json:"warning_count"`
-	InfoCount       int             `json:"info_count"`
+	OK            bool            `json:"ok"`
+	WorldID       string          `json:"world_id"`
+	Status        string          `json:"status"`
+	InputHash     string          `json:"input_hash"`
+	EventHeadHash string          `json:"event_head_hash"`
+	HealthReport  json.RawMessage `json:"health_report,omitempty"`
+	ChapterAudit  json.RawMessage `json:"chapter_audit,omitempty"`
+	CriticalCount int             `json:"critical_count"`
+	WarningCount  int             `json:"warning_count"`
+	InfoCount     int             `json:"info_count"`
 }
 
 // ═══════════════════════════════════════════════════════════════

@@ -33,6 +33,7 @@ type NovelQualityReport struct {
 	FinalAuditIssueCounts  FinalAuditIssueCounts      `json:"final_audit_issue_counts"`
 	WorldEngineMetrics     *WorldEngineQualityMetrics `json:"world_engine_metrics,omitempty"`
 	QualityGateStatus      string                     `json:"quality_gate_status"`
+	SoftGateTargets        []SoftGateTarget           `json:"soft_gate_targets,omitempty"`
 	BlockingReasons        []string                   `json:"blocking_reasons"`
 	WarningReasons         []string                   `json:"warning_reasons"`
 	Charts                 QualityCharts              `json:"charts"`
@@ -48,7 +49,10 @@ type NovelQualityReport struct {
 	ReleaseReadiness       *ReleaseReadinessReview    `json:"release_readiness,omitempty"`
 	RevisionPlan           *RevisionPlan              `json:"revision_plan,omitempty"`
 	RevisionRepairQueue    []RevisionTask             `json:"revision_repair_queue,omitempty"`
+	TopRiskPackages        []RevisionRepairPackage    `json:"top_risk_packages,omitempty"`
 	ChapterRepairBriefs    []ChapterRepairBrief       `json:"chapter_repair_briefs,omitempty"`
+	WeakChapterRepairOrder *WeakChapterRepairOrder    `json:"weak_chapter_repair_order,omitempty"`
+	RevisionPromptBundles  []RevisionPromptBundle     `json:"revision_prompt_bundles,omitempty"`
 	BaselineDiff           *RevisionBaselineDiff      `json:"revision_baseline_diff,omitempty"`
 	Chapters               []ChapterQualityReport     `json:"chapters"`
 	Recommendations        []QualityRecommendation    `json:"recommendations"`
@@ -343,8 +347,12 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.Recommendations = buildQualityRecommendations(qualityReport)
 	qualityReport.RevisionPlan = BuildRevisionPlan(qualityReport)
 	qualityReport.RevisionRepairQueue = BuildRevisionRepairQueue(qualityReport)
-	qualityReport.ChapterRepairBriefs = p.BuildChapterRepairBriefs(qualityReport, 5)
 	qualityReport.BaselineDiff = BuildRevisionBaselineDiff(qualityReport)
+	qualityReport.TopRiskPackages = BuildTopRiskRevisionPackages(qualityReport)
+	qualityReport.ChapterRepairBriefs = p.BuildChapterRepairBriefs(qualityReport, 5)
+	qualityReport.WeakChapterRepairOrder = BuildWeakChapterRepairOrder(qualityReport)
+	qualityReport.RevisionPromptBundles = BuildRevisionPromptBundles(qualityReport)
+	qualityReport.SoftGateTargets = BuildSoftGateTargets(qualityReport)
 	qualityReport.Recommendations = append(qualityReport.Recommendations, buildRevisionPlanRecommendations(qualityReport.RevisionPlan)...)
 	qualityReport.Charts = buildQualityCharts(qualityReport)
 	qualityReport.MetricLayers = buildQualityMetricLayers(qualityReport)

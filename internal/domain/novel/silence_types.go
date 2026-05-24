@@ -62,7 +62,7 @@ type SilenceInstance struct {
 
 // SilenceChapterMetrics aggregates all silence measurements for one chapter.
 type SilenceChapterMetrics struct {
-	ChapterNumber int `json:"chapter_number"`
+	ChapterNumber int    `json:"chapter_number"`
 	Title         string `json:"title"`
 
 	// ── Category counts ──
@@ -73,22 +73,22 @@ type SilenceChapterMetrics struct {
 	TotalCount      int `json:"total_count"`
 
 	// ── Densities (per 1000 characters) ──
-	SilenceDensity       float64 `json:"silence_density"`
-	DialogicDensity      float64 `json:"dialogic_density"`
+	SilenceDensity         float64 `json:"silence_density"`
+	DialogicDensity        float64 `json:"dialogic_density"`
 	ActionSubstitutionRate float64 `json:"action_substitution_rate"`
-	SomaticDensity       float64 `json:"somatic_density"`
+	SomaticDensity         float64 `json:"somatic_density"`
 
 	// ── Rhythm metrics ──
-	ParagraphLengthStdDev float64 `json:"paragraph_length_std_dev"`
-	ShortParaBurstCount   int     `json:"short_para_burst_count"` // consecutive short paras
-	LongToShortTransitions int    `json:"long_to_short_transitions"`
+	ParagraphLengthStdDev  float64 `json:"paragraph_length_std_dev"`
+	ShortParaBurstCount    int     `json:"short_para_burst_count"` // consecutive short paras
+	LongToShortTransitions int     `json:"long_to_short_transitions"`
 
 	// ── Dialogue metrics ──
-	DialoguePercentage   float64 `json:"dialogue_percentage"`   // % of chars in quotes
-	SaidCount            int     `json:"said_count"`            // occurrences of "说"
-	SilenceActionRatio   float64 `json:"silence_action_ratio"`  // silence-actions / "说"
-	EmotionalPrompts     int     `json:"emotional_prompts"`     // questions/vulnerable moments
-	PromptsAnsweredByAction int  `json:"prompts_answered_by_action"` // action instead of speech
+	DialoguePercentage      float64 `json:"dialogue_percentage"`        // % of chars in quotes
+	SaidCount               int     `json:"said_count"`                 // occurrences of "说"
+	SilenceActionRatio      float64 `json:"silence_action_ratio"`       // silence-actions / "说"
+	EmotionalPrompts        int     `json:"emotional_prompts"`          // questions/vulnerable moments
+	PromptsAnsweredByAction int     `json:"prompts_answered_by_action"` // action instead of speech
 
 	// ── Distribution metric ──
 	ClusterScore float64 `json:"cluster_score"` // 1.0 = evenly distributed, < 0.5 = clustered
@@ -99,41 +99,41 @@ type SilenceChapterMetrics struct {
 
 // SilenceCurvePoint represents the expected silence profile at a given chapter.
 type SilenceCurvePoint struct {
-	ChapterNumber     int     `json:"chapter_number"`
-	ExpectedDensity   float64 `json:"expected_density"`
-	ExpectedDialogic  float64 `json:"expected_dialogic"`
-	ExpectedSomatic   float64 `json:"expected_somatic"`
-	ToleranceLow      float64 `json:"tolerance_low"`
-	ToleranceHigh     float64 `json:"tolerance_high"`
-	Phase             string  `json:"phase"` // "establishment", "peak_silence", "acceptance"
+	ChapterNumber    int     `json:"chapter_number"`
+	ExpectedDensity  float64 `json:"expected_density"`
+	ExpectedDialogic float64 `json:"expected_dialogic"`
+	ExpectedSomatic  float64 `json:"expected_somatic"`
+	ToleranceLow     float64 `json:"tolerance_low"`
+	ToleranceHigh    float64 `json:"tolerance_high"`
+	Phase            string  `json:"phase"` // "establishment", "peak_silence", "acceptance"
 }
 
 // SilenceTarget is a per-chapter silence objective injected into the prompt.
 type SilenceTarget struct {
-	ChapterNumber       int     `json:"chapter_number"`
-	TargetDensity       float64 `json:"target_density"`
-	TargetDialogicRate  float64 `json:"target_dialogic_rate"`
-	MaxDialoguePercent  float64 `json:"max_dialogue_percent"`
+	ChapterNumber         int      `json:"chapter_number"`
+	TargetDensity         float64  `json:"target_density"`
+	TargetDialogicRate    float64  `json:"target_dialogic_rate"`
+	MaxDialoguePercent    float64  `json:"max_dialogue_percent"`
 	MandatorySilenceBeats []string `json:"mandatory_silence_beats"` // specific moments that MUST be silent
-	AntiPatterns        []string `json:"anti_patterns"`             // what NOT to do
+	AntiPatterns          []string `json:"anti_patterns"`           // what NOT to do
 }
 
 // CrossChapterSilenceReport is the full silence curve analysis across all chapters.
 type CrossChapterSilenceReport struct {
-	WorldID   string                     `json:"world_id"`
-	Chapters  []SilenceChapterMetrics    `json:"chapters"`
-	CurveFit  float64                    `json:"curve_fit"`   // 0-1 correlation with expected curve
-	Anomalies []SilenceCurveAnomaly      `json:"anomalies"`
-	Summary   string                     `json:"summary"`
+	WorldID   string                  `json:"world_id"`
+	Chapters  []SilenceChapterMetrics `json:"chapters"`
+	CurveFit  float64                 `json:"curve_fit"` // 0-1 correlation with expected curve
+	Anomalies []SilenceCurveAnomaly   `json:"anomalies"`
+	Summary   string                  `json:"summary"`
 }
 
 // SilenceCurveAnomaly flags a chapter whose silence deviates from the expected curve.
 type SilenceCurveAnomaly struct {
-	Chapter   int    `json:"chapter"`
-	Issue     string `json:"issue"`
-	Expected  float64 `json:"expected"`
-	Actual    float64 `json:"actual"`
-	Severity  string `json:"severity"` // "warn", "error"
+	Chapter  int     `json:"chapter"`
+	Issue    string  `json:"issue"`
+	Expected float64 `json:"expected"`
+	Actual   float64 `json:"actual"`
+	Severity string  `json:"severity"` // "warn", "error"
 }
 
 // SilenceTargetForChapter returns expected silence target for a chapter.

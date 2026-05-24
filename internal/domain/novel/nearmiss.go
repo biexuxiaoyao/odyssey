@@ -274,11 +274,11 @@ func (v *nearMissValidator) checkPathAGeneration(text string, chapterNum int, ev
 	}
 
 	details := map[string]interface{}{
-		"chapter":        chapterNum,
-		"event":          event.LabelCN,
-		"path":           "A (generation)",
-		"prox_coverage":  fmt.Sprintf("%.0f%%", proxCoverage*100),
-		"miss_coverage":  fmt.Sprintf("%.0f%%", missCoverage*100),
+		"chapter":       chapterNum,
+		"event":         event.LabelCN,
+		"path":          "A (generation)",
+		"prox_coverage": fmt.Sprintf("%.0f%%", proxCoverage*100),
+		"miss_coverage": fmt.Sprintf("%.0f%%", missCoverage*100),
 	}
 	if len(issues) > 0 {
 		details["issues"] = issues
@@ -351,11 +351,11 @@ func (v *nearMissValidator) checkPathBRevelation(text string, chapterNum int, ev
 	}
 
 	details := map[string]interface{}{
-		"chapter":        chapterNum,
-		"path":           "B (revelation)",
-		"revealed_count": revealedCount,
-		"total_events":   len(events),
-		"reveal_ratio":   fmt.Sprintf("%.0f%%", revealRatio*100),
+		"chapter":         chapterNum,
+		"path":            "B (revelation)",
+		"revealed_count":  revealedCount,
+		"total_events":    len(events),
+		"reveal_ratio":    fmt.Sprintf("%.0f%%", revealRatio*100),
 		"closure_markers": closureCount,
 	}
 	if len(issues) > 0 {
@@ -368,10 +368,10 @@ func (v *nearMissValidator) checkPathBRevelation(text string, chapterNum int, ev
 	}
 
 	return quality.ValidationOutput{
-		Passed:   passed,
-		Score:    score,
-		Weight:   0.5,
-		Message:  fmt.Sprintf("near miss (path B): ch%02d — %d/%d events revealed, %d closure markers, %d issues",
+		Passed: passed,
+		Score:  score,
+		Weight: 0.5,
+		Message: fmt.Sprintf("near miss (path B): ch%02d — %d/%d events revealed, %d closure markers, %d issues",
 			chapterNum, revealedCount, len(events), closureCount, len(issues)),
 		Details:  details,
 		Severity: severity,

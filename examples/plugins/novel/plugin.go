@@ -41,6 +41,9 @@ type ChapterQualityReport = noveldomain.ChapterQualityReport
 // QualityRecommendation 委托给 internal/domain/novel
 type QualityRecommendation = noveldomain.QualityRecommendation
 
+// FinalAuditIssueCounts 委托给 internal/domain/novel
+type FinalAuditIssueCounts = noveldomain.FinalAuditIssueCounts
+
 // AudienceAffectiveReport 委托给 internal/domain/novel
 type AudienceAffectiveReport = noveldomain.AudienceAffectiveReport
 
@@ -139,6 +142,30 @@ type ChapterRiskSnapshot = noveldomain.ChapterRiskSnapshot
 
 // RevisionBaselineDiff 委托给 internal/domain/novel
 type RevisionBaselineDiff = noveldomain.RevisionBaselineDiff
+
+// RevisionRepairPackage 委托给 internal/domain/novel
+type RevisionRepairPackage = noveldomain.RevisionRepairPackage
+
+// WeakChapterRepairOrder 委托给 internal/domain/novel
+type WeakChapterRepairOrder = noveldomain.WeakChapterRepairOrder
+
+// WeakChapterRepairItem 委托给 internal/domain/novel
+type WeakChapterRepairItem = noveldomain.WeakChapterRepairItem
+
+// RevisionPromptBundle 委托给 internal/domain/novel
+type RevisionPromptBundle = noveldomain.RevisionPromptBundle
+
+// PostRevisionBaselineDiff 委托给 internal/domain/novel
+type PostRevisionBaselineDiff = noveldomain.PostRevisionBaselineDiff
+
+// SoftGateTarget 委托给 internal/domain/novel
+type SoftGateTarget = noveldomain.SoftGateTarget
+
+// SoftGateTargetMetric 委托给 internal/domain/novel
+type SoftGateTargetMetric = noveldomain.SoftGateTargetMetric
+
+// BuildPostRevisionBaselineDiff 委托给 internal/domain/novel
+var BuildPostRevisionBaselineDiff = noveldomain.BuildPostRevisionBaselineDiff
 
 // ChapterValidator 委托给 internal/domain/novel
 type ChapterValidator = noveldomain.ChapterValidator

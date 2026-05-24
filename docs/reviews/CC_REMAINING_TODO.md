@@ -1,75 +1,97 @@
 # CC 架构评估剩余待办项
 
-> 生成时间：2026-05-21 10:00 | 来源：CC analyst `00434d91` + 后续深度推演
-> 状态：4 个新域已实现验收 ✅，以下为管线剩余的 9 项未解决问题
+> 更新时间：2026-05-24
+> 状态：旧版“9 项未解决”已与当前代码状态不一致；本文件改为按代码核验结果区分已完成、部分完成、仍待确认项。
 
 ---
 
-## 优先级排序
+## 当前结论
 
-| Pri | 工时 | 代码 | 描述 | 域 |
-|:---:|:----:|:----|:-----|:--:|
-| P0 | 8-12h | B1 | 前文上下文注入 — prompt 中注入前 N 章摘要 | 基础设施 |
-| P0 | 6-8h | B2 | Plugin 状态序列化/恢复 — checkpoint 保存 chapters[] | 基础设施 |
-| P1 | 6-8h | D1 | 深层戏剧性反讽注入策略 | 叙事增强 |
-| P1 | 4-6h | A3 | KeyDetails 跨章累积覆盖率追踪 | 质量门 |
-| P1 | 3-5h | A1 | 长章节分段衔接验证（segment 边界） | 质量门 |
-| P2 | 4-6h | C1 | 物哀规则 quality gate | BE 理论 |
-| P2 | 2-3h | A2 | MockLLM minWords 绕过修复 | 测试 |
-| P3 | 6-10h | C2 | 错位美学 near-miss 追踪（依赖因果图数据） | BE 理论 |
-| P3 | 8-12h | C3 | 回响结构跨书呼应 | BE 理论 |
-
----
-
-## 逐项详情
-
-### P0 — B1: 前文上下文注入
-- **痛点**：当前 prompt 中无前几章原文摘要。LLM 生成第 15 章时看不到第 14 章内容
-- **后果**：后 1/3 章节风格连续性急剧下降，人物语气、叙事节奏漂移
-- **修复**：renderContext 中注入最近 3 章原文摘要。需设计摘要策略和 token 预算管理
-- **参考**：CLAUDE.md 中 "Word counts follow Freytag's Pyramid / cognitive load curve"
-
-### P0 — B2: Plugin 状态序列化/恢复
-- **痛点**：checkpoint 保存 knowledge 状态，但不保存 chapters[]
-- **后果**：crash 后 chapters 状态全部丢失（数小时进度清零）
-- **修复**：checkpoint 时序列化 chapters[] 到 artifact store；恢复时反向构建
-- **工程量**：约 200 行，Go 中等复杂度
-
-### P1 — D1: 深层戏剧性反讽注入策略
-- **痛点**：ReaderKnowledgeState 已在 Batch 2 实现（reader_knowledge.go），但缺少 prompt 注入
-- **后果**：读者知道角色不知道的信息未形成"张力提示"
-- **修复**：读者知道但角色不知道的高亮注入策略。投入产出比最高
-
-### P1 — A3: KeyDetails 跨章累积覆盖率追踪
-- **痛点**：仅单章内检查 KeyDetails 覆盖率 ≥60%，无跨章累积追踪
-- **后果**：ch03 引入的设定可能在 ch10 消失，伏笔丢失
-- **修复**：每个 KeyDetails 记录"上次出现章节"，超过 N 章未出现则报警
-
-### P1 — A1: 长章节分段衔接验证
-- **痛点**：WordTarget>6000 自动拆 2-3 segments，无衔接验证
-- **后果**：对话被截断、动作场景断裂、悬念被破坏
-- **修复**：分段点前后做最小化连贯性检查
-
-### P2 — C1: 物哀规则 quality gate
-- **痛点**：药味 1.0→0.0 是物哀载体，未形式化为验证规则
-- **修复**：新增 quality gate "monoNoAwareValidator" — 检查每章是否有"正在消逝的美好瞬间"
-
-### P2 — A2: MockLLM minWords 绕过修复
-- **痛点**：MockLLM 输出固定短文本可能绕过 minWords=WordTarget×0.7 检查
-- **后果**：测试假阴性，降低测试套件可信度
-
-### P3 — C2: 错位美学 near-miss 追踪
-- **痛点**：已有 3 个 near-miss 事件（车站错过/宝塔路错过/婚礼），但因果图数据为空
-- **依赖**：World Engine 因果图数据就位
-
-### P3 — C3: 回响结构跨书呼应
-- **痛点**：对称场景跨书呼应（ch01 第一次递药 vs ch25 最后一次闻药味）
-- **依赖**：B1/B2 等基础问题解决后方可投入
+| 代码 | 描述 | 当前状态 | 证据 / 下一步 |
+|:---:|---|:---:|---|
+| B1 | 前文上下文注入 | [x] | 已有 `ChapterContext`、`previousChapterContextText`、`buildPreviousChapterContext`，LLM API 注入前 1-2 章文本。 |
+| B2 | Plugin 状态序列化 / 恢复 chapters[] | [x] | `plugin.go` 已从 Metadata 恢复章节全文，标注为 B2 修复。 |
+| D1 | 深层戏剧性反讽注入策略 | [~] | 已有 `ReaderKnowledgeCurve`、`reader_knowledge.go` 与 prompt section；仍需确认是否满足“高亮注入策略”的验收口径。 |
+| A3 | KeyDetails 跨章累计覆盖率追踪 | [x] | 已有 `keydetail_tracker.go` 与 `staleDetailValidator`。 |
+| A1 | 长章节分段衔接验证 | [x] | 已有 `segmentContinuityValidator`。 |
+| C1 | 物哀规则 quality gate | [x] | 已有 `monoNoAwareValidator`。 |
+| A2 | MockLLM minWords 绕过修复 | [?] | `BypassMinWords` 仍存在；需确认测试默认语义是否仍允许假阴性。 |
+| C2 | 错位美学 near-miss 追踪 | [?] | 未在本轮轻量扫描中确认完成；依赖因果图数据质量。 |
+| C3 | 回响结构跨书呼应 | [?] | 未在本轮轻量扫描中确认完成；应在基础生成质量稳定后再投入。 |
 
 ---
 
-## 增量建议
+## 已完成项
 
-如果计划分两轮：
-- **轮次 1（P0）**：B1 前文注入 + B2 状态序列化 — 修复数据完整性和风格连续性
-- **轮次 2（P1）**：D1 戏剧性反讽 + A3 跨章追踪 + A1 分段衔接 — 完善叙事深度和质量门
+### B1 — 前文上下文注入
+
+- 目标：生成第 N 章时注入前文上下文，降低后段风格和人物语气漂移。
+- 当前状态：已完成。
+- 代码证据：
+  - `internal/domain/novel/llm_api.go` 定义 `ChapterContext` 与 `PreviousChapters`。
+  - `internal/domain/novel/plugin.go` 构造前 1-2 章正文上下文。
+  - `internal/domain/novel/render_package.go` 暴露 `previousChapterContextText`。
+
+### B2 — Plugin 状态序列化 / 恢复 chapters[]
+
+- 目标：checkpoint/restore 后章节正文不丢失。
+- 当前状态：已完成。
+- 代码证据：`internal/domain/novel/plugin.go` 已有从 Metadata 恢复章节全文的 B2 修复逻辑。
+
+### A3 — KeyDetails 跨章累计覆盖率追踪
+
+- 目标：发现跨章关键细节长时间未回收或未出现。
+- 当前状态：已完成。
+- 代码证据：
+  - `internal/domain/novel/keydetail_tracker.go`
+  - `internal/domain/novel/quality_gates.go` 中的 `staleDetailValidator`
+
+### A1 — 长章节分段衔接验证
+
+- 目标：检查多 segment 章节的边界衔接，避免对话/动作/悬念断裂。
+- 当前状态：已完成。
+- 代码证据：`internal/domain/novel/quality_gates.go` 中的 `segmentContinuityValidator`。
+
+### C1 — 物哀规则 quality gate
+
+- 目标：形式化检查“正在消逝的美好瞬间”。
+- 当前状态：已完成。
+- 代码证据：`internal/domain/novel/quality_gates.go` 中的 `monoNoAwareValidator`。
+
+---
+
+## 部分完成 / 需验收口径确认
+
+### D1 — 深层戏剧性反讽注入策略
+
+- 当前已有：Reader knowledge snapshot、ReaderKnowledgeCurve prompt section、读者/POV 信息差数据。
+- 仍需确认：是否已经把“读者知道但角色不知道”的信息以足够强的高亮策略注入生成提示词，而不只是结构化列出。
+- 建议验收：抽查 2-3 个关键章节 prompt，确认高张力信息差被明确转化为写作指令。
+
+---
+
+## 仍待确认 / 后续候选
+
+### A2 — MockLLM minWords 绕过修复
+
+- 风险：`BypassMinWords` 仍存在，可能让测试绕过 minWords 检查。
+- 建议下一步：确认 mock 模式下哪些测试允许 bypass，哪些测试必须覆盖 minWords 失败路径。
+
+### C2 — 错位美学 near-miss 追踪
+
+- 风险：依赖 World Engine 因果图数据与事件标注质量。
+- 建议下一步：先确认 near-miss 事件是否已在因果图/章节定义中稳定建模，再设计 validator 或 review layer。
+
+### C3 — 回响结构跨书呼应
+
+- 风险：投入产出低于当前修订执行闭环。
+- 建议下一步：等 P4 修订执行闭环稳定后，再基于首尾章节与 motif continuity 结果做跨书呼应检查。
+
+---
+
+## 推荐优先级
+
+1. 先继续 `TODO.md` 的 P4 修订执行闭环：P4-03 弱章修订顺序。
+2. 并行轻量确认 A2，避免测试假阴性。
+3. D1 只做验收口径确认，不再扩大为新评估器。
+4. C2/C3 暂缓，等修订闭环和基础质量提升后再投入。

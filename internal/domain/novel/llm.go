@@ -34,19 +34,19 @@ func (m *MockLLM) Generate(_ context.Context, prompt string) (string, error) {
 }
 
 type chapterCtx struct {
-	num      int
-	title    string
-	volume   string
-	volNum   int
-	timeLabel string
-	pov      string
-	scent    float64
-	chars    []string
-	charStates map[string]string
-	objects  []string
-	keyDetails []string
-	song     string
-	songUse  string
+	num         int
+	title       string
+	volume      string
+	volNum      int
+	timeLabel   string
+	pov         string
+	scent       float64
+	chars       []string
+	charStates  map[string]string
+	objects     []string
+	keyDetails  []string
+	song        string
+	songUse     string
 	constraints []string
 }
 

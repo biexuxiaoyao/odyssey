@@ -675,12 +675,12 @@ func (a *WorldEngineAdapter) RunFinalAudit(ctx context.Context) (*WEAuditResult,
 	}
 
 	var parsed struct {
-		OK             bool   `json:"ok"`
-		WorldID        string `json:"world_id"`
-		Status         string `json:"status"`
-		InputHash      string `json:"input_hash"`
-		EventHeadHash  string `json:"event_head_hash"`
-		AuditReport    struct {
+		OK            bool   `json:"ok"`
+		WorldID       string `json:"world_id"`
+		Status        string `json:"status"`
+		InputHash     string `json:"input_hash"`
+		EventHeadHash string `json:"event_head_hash"`
+		AuditReport   struct {
 			WorldID       string          `json:"world_id"`
 			Status        string          `json:"status"`
 			HealthReport  json.RawMessage `json:"health_report"`
@@ -701,16 +701,16 @@ func (a *WorldEngineAdapter) RunFinalAudit(ctx context.Context) (*WEAuditResult,
 	}
 
 	result := &WEAuditResult{
-		OK:             parsed.OK,
-		WorldID:        parsed.WorldID,
-		Status:         parsed.Status,
-		InputHash:      parsed.InputHash,
-		EventHeadHash:  parsed.EventHeadHash,
-		HealthReport:   parsed.AuditReport.HealthReport,
-		ChapterAudit:   parsed.AuditReport.ChapterAudit,
-		CriticalCount:  parsed.AuditReport.CriticalCount,
-		WarningCount:   parsed.AuditReport.WarningCount,
-		InfoCount:      parsed.AuditReport.InfoCount,
+		OK:            parsed.OK,
+		WorldID:       parsed.WorldID,
+		Status:        parsed.Status,
+		InputHash:     parsed.InputHash,
+		EventHeadHash: parsed.EventHeadHash,
+		HealthReport:  parsed.AuditReport.HealthReport,
+		ChapterAudit:  parsed.AuditReport.ChapterAudit,
+		CriticalCount: parsed.AuditReport.CriticalCount,
+		WarningCount:  parsed.AuditReport.WarningCount,
+		InfoCount:     parsed.AuditReport.InfoCount,
 	}
 
 	return result, nil

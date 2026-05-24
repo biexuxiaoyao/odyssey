@@ -106,16 +106,16 @@ type WorldStateSnapshot struct {
 // ChapterRenderPackage is the only object the renderer should need in order
 // to turn a world slice into chapter prose.
 type ChapterRenderPackage struct {
-	Chapter         ChapterDef
-	Contract        StoryContract
-	Snapshot        WorldStateSnapshot
-	CharacterPairs  []CharacterPair
-	PreviousSummary string
-	PreviousText    string
-	DramaticIrony   string
-	FeedbackPrompt  string // P2: latest-round correction prompt (no history accumulation)
+	Chapter             ChapterDef
+	Contract            StoryContract
+	Snapshot            WorldStateSnapshot
+	CharacterPairs      []CharacterPair
+	PreviousSummary     string
+	PreviousText        string
+	DramaticIrony       string
+	FeedbackPrompt      string // P2: latest-round correction prompt (no history accumulation)
 	FlashbackCandidates string // P3: flashback candidates from World Engine
-	DreamContext    string // P3: dream tick context (memory risk, NPC lifecycle, narrative beats)
+	DreamContext        string // P3: dream tick context (memory risk, NPC lifecycle, narrative beats)
 }
 
 func BuildStoryContract(ch ChapterDef) StoryContract {
@@ -996,8 +996,8 @@ func buildDreamContextSection(pkg ChapterRenderPackage) string {
 
 	var dc struct {
 		MemoryRisks []struct {
-			CharacterName   string `json:"character_name"`
-			AtRiskMemories  []struct {
+			CharacterName  string `json:"character_name"`
+			AtRiskMemories []struct {
 				Content    string  `json:"content"`
 				Importance float64 `json:"importance"`
 				Tick       int     `json:"tick"`
@@ -1006,10 +1006,10 @@ func buildDreamContextSection(pkg ChapterRenderPackage) string {
 			TotalAtRisk int `json:"total_at_risk"`
 		} `json:"memory_risks"`
 		NPCLifecycleStages map[string]struct {
-			CharacterName      string `json:"character_name"`
-			Stage              string `json:"stage"`
-			LastActiveTick     int    `json:"last_active_tick"`
-			TicksSinceLastActive int  `json:"ticks_since_last_active"`
+			CharacterName        string `json:"character_name"`
+			Stage                string `json:"stage"`
+			LastActiveTick       int    `json:"last_active_tick"`
+			TicksSinceLastActive int    `json:"ticks_since_last_active"`
 		} `json:"npc_lifecycle_stages"`
 		NarrativeBeats []struct {
 			BeatType string `json:"beat_type"`
