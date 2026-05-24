@@ -1,0 +1,575 @@
+package noveldomain
+
+import (
+	"fmt"
+	"strings"
+)
+
+// AestheticReviewOrchestrator coordinates all P5 evaluators for a given scope.
+type AestheticReviewOrchestrator struct {
+	contract      *TextIntentContract
+	silenceEval   *SilenceQualityEvaluator
+	objectEval    *ObjectWeightEvaluator
+	motifEval     *MotifProgressionEvaluator
+	deltaDetector *AestheticDeltaDetector
+	taskBuilder   *IntentRevisionTaskBuilder
+	ironyEval     *DramaticIronyEvaluator
+}
+
+// NewAestheticReviewOrchestrator creates a fully wired orchestrator.
+func NewAestheticReviewOrchestrator(contract *TextIntentContract) *AestheticReviewOrchestrator {
+	if contract == nil {
+		contract = DefaultNovelContract()
+	}
+	return &AestheticReviewOrchestrator{
+		contract:      contract,
+		silenceEval:   NewSilenceQualityEvaluator(contract),
+		objectEval:    NewObjectWeightEvaluator(contract),
+		motifEval:     NewMotifProgressionEvaluator(contract),
+		deltaDetector: NewAestheticDeltaDetector(contract),
+		taskBuilder:   NewIntentRevisionTaskBuilder(contract),
+		ironyEval:     NewDramaticIronyEvaluator(contract),
+	}
+}
+
+// ReviewChapter runs all evaluators for a single chapter.
+func (o *AestheticReviewOrchestrator) ReviewChapter(evidence StructuredEvidence) IntentReview {
+	// Run silence evaluation
+	silenceInput := SilenceInput{
+		ChapterID:            evidence.ChapterID,
+		SceneEvents:          evidence.SceneEvents,
+		CharacterConstraints: evidence.CharacterConstraints,
+		KnowledgeStateRefs:   evidence.KnowledgeStateRefs,
+		BeatType:             evidence.BeatType,
+		MonoNoAware:          evidence.MonoNoAware,
+		RetreatIndex:         evidence.RetreatIndex,
+	}
+	silenceResult := o.silenceEval.Evaluate(silenceInput)
+
+	// Run object evaluation
+	objectInput := ObjectInput{
+		ChapterID:  evidence.ChapterID,
+		ObjectRefs: evidence.ObjectRefs,
+	}
+	objectResult := o.objectEval.Evaluate(objectInput)
+
+	// Run motif evaluation (chapter scope — capped at Level 3)
+	chNum := 0
+	fmt.Sscanf(evidence.ChapterID, "ch%02d", &chNum)
+	motifInput := MotifInput{
+		ChapterID:     evidence.ChapterID,
+		ChapterNum:    chNum,
+		MotifMentions: evidence.MotifMentions,
+	}
+	motifResult := o.motifEval.Evaluate(motifInput)
+
+	// Run delta detection
+	// For chapter-level review, we assume structure/causality can be determined
+	// from evidence presence. If scene events exist and character constraints are respected,
+	// we consider structure+causality as passed.
+	structPassed := len(evidence.SceneEvents) > 0
+	causalityPassed := hasCausalLinks(evidence)
+	deltaInput := DeltaInput{
+		ChapterID:            evidence.ChapterID,
+		StructurePassed:      structPassed,
+		CausalityPassed:      causalityPassed,
+		SilenceResults:       []SilenceResult{silenceResult},
+		ObjectResults:        objectResult.Results,
+		MotifResults:         motifResult.Results,
+		RelationshipDeltas:   evidence.RelationshipDeltas,
+		CharacterConstraints: evidence.CharacterConstraints,
+	}
+	deltaResult := o.deltaDetector.Evaluate(deltaInput)
+
+	// Collect all findings
+	findings := make([]IntentFinding, 0)
+	strengths := make([]IntentStrength, 0)
+	debts := make([]IntentDebt, 0)
+
+	if silenceResult.Finding != nil {
+		if silenceResult.AutoRepairAllowed {
+			findings = append(findings, *silenceResult.Finding)
+		} else {
+			// Good silence → strength
+			strengths = append(strengths, IntentStrength{
+				Type:     FindingSilenceQuality,
+				Chapter:  evidence.ChapterID,
+				Strength: fmt.Sprintf("好沉默: %s", silenceResult.Class),
+			})
+		}
+	}
+
+	for _, objRes := range objectResult.Results {
+		if objRes.Finding != nil {
+			findings = append(findings, *objRes.Finding)
+			debts = append(debts, IntentDebt{
+				Type:    FindingObjectWeight,
+				Chapter: evidence.ChapterID,
+				Debt:    objRes.Finding.Message,
+				Risk:    objRes.FuturePayoffRisk,
+			})
+		}
+	}
+
+	for _, motifRes := range motifResult.Results {
+		if motifRes.Finding != nil {
+			findings = append(findings, *motifRes.Finding)
+		}
+	}
+
+	if deltaResult.Finding != nil {
+		findings = append(findings, *deltaResult.Finding)
+	}
+
+	return IntentReview{
+		Scope:     "chapter",
+		ChapterID: evidence.ChapterID,
+		Findings:  findings,
+		Strengths: strengths,
+		Debts:     debts,
+		Deltas:    deltaResult.Deltas,
+	}
+}
+
+// collectEvidenceRefs collects all SourceRefs from structured evidence.
+func collectEvidenceRefs(evidence StructuredEvidence) []SourceRef {
+	refs := make([]SourceRef, 0)
+	for _, e := range evidence.SceneEvents {
+		refs = append(refs, e.Ref)
+	}
+	for _, m := range evidence.MotifMentions {
+		refs = append(refs, m.Ref)
+	}
+	for _, o := range evidence.ObjectRefs {
+		refs = append(refs, o.Ref)
+	}
+	for _, r := range evidence.RelationshipDeltas {
+		refs = append(refs, r.Ref)
+	}
+	for _, c := range evidence.CharacterConstraints {
+		refs = append(refs, c.Ref)
+	}
+	for _, k := range evidence.KnowledgeStateRefs {
+		refs = append(refs, k.Ref)
+	}
+	return refs
+}
+
+// evidenceRefsFromReview extracts all SourceRefs from a review's findings.
+func evidenceRefsFromReview(review IntentReview) []SourceRef {
+	seen := make(map[string]bool)
+	refs := make([]SourceRef, 0)
+	for _, f := range review.Findings {
+		for _, ref := range f.EvidenceRefs {
+			if !seen[ref.ID] {
+				seen[ref.ID] = true
+				refs = append(refs, ref)
+			}
+		}
+	}
+	return refs
+}
+
+func hasCausalLinks(evidence StructuredEvidence) bool {
+	return len(evidence.SceneEvents) > 0 && len(evidence.CharacterConstraints) > 0
+}
+
+// ReviewBook runs all evaluators at book level (allows Level 4-5 motifs).
+func (o *AestheticReviewOrchestrator) ReviewBook(allEvidence []StructuredEvidence) IntentReview {
+	allFindings := make([]IntentFinding, 0)
+	allStrengths := make([]IntentStrength, 0)
+	allDebts := make([]IntentDebt, 0)
+	allDeltas := make([]AestheticDelta, 0)
+	allRefs := make([]SourceRef, 0)
+
+	// Run chapter-level reviews
+	for _, evidence := range allEvidence {
+		chapterReview := o.ReviewChapter(evidence)
+		allFindings = append(allFindings, chapterReview.Findings...)
+		allStrengths = append(allStrengths, chapterReview.Strengths...)
+		allDebts = append(allDebts, chapterReview.Debts...)
+		allDeltas = append(allDeltas, chapterReview.Deltas...)
+		for _, ref := range evidenceRefsFromReview(chapterReview) {
+			allRefs = append(allRefs, ref)
+		}
+	}
+
+	// Run book-level motif evaluation (no level cap)
+	if len(allEvidence) > 0 {
+		bookMotifMentions := make([]MotifMention, 0)
+		for _, evidence := range allEvidence {
+			bookMotifMentions = append(bookMotifMentions, evidence.MotifMentions...)
+		}
+		bookMotifInput := MotifInput{
+			ChapterID:     "book",
+			MotifMentions: bookMotifMentions,
+			IsBookReview:  true,
+		}
+		bookMotifResult := o.motifEval.Evaluate(bookMotifInput)
+		for _, mr := range bookMotifResult.Results {
+			if mr.Finding != nil {
+				allFindings = append(allFindings, *mr.Finding)
+			}
+			if mr.CurrentLevel >= MotifLevelMemoryTrigger {
+				allStrengths = append(allStrengths, IntentStrength{
+					Type:     FindingMotifProgression,
+					Chapter:  "book",
+					Strength: fmt.Sprintf("母题 %s 达到 Level %d: %s", mr.MotifName, mr.CurrentLevel, motifLevelDescription(mr.CurrentLevel)),
+				})
+			}
+		}
+	}
+
+	// P3-03 calibration: book-level object lifecycle completion check
+	if o.contract != nil {
+		for _, objDef := range o.contract.DomainProfile.AestheticObjects {
+			lifecycle := objDef.ExpectedLifecycle
+			if len(lifecycle) == 0 {
+				continue
+			}
+			finalStage := lifecycle[len(lifecycle)-1]
+			reachedFinal := false
+			for _, evidence := range allEvidence {
+				for _, ref := range evidence.ObjectRefs {
+					if (ref.Object == objDef.ID || ref.Object == objDef.Name) && ref.Stage == finalStage {
+						reachedFinal = true
+						break
+					}
+				}
+				if reachedFinal {
+					break
+				}
+			}
+			if reachedFinal {
+				allStrengths = append(allStrengths, IntentStrength{
+					Type:     FindingObjectWeight,
+					Chapter:  "book",
+					Strength: fmt.Sprintf("%s 完成了完整生命周期（%s）", objDef.Name, strings.Join(lifecycle, " → ")),
+				})
+			}
+		}
+	}
+
+	return IntentReview{
+		Scope:     "book",
+		Findings:  allFindings,
+		Strengths: allStrengths,
+		Debts:     allDebts,
+		Deltas:    allDeltas,
+	}
+}
+
+// BuildSummaryFromReviews builds an AestheticSummary from all reviews and tasks.
+func (o *AestheticReviewOrchestrator) BuildSummaryFromReviews(reviews []IntentReview, tasks []IntentRevisionTask) AestheticSummary {
+	strengths := make([]IntentStrength, 0)
+	debts := make([]IntentDebt, 0)
+	highCount := 0
+	mediumCount := 0
+
+	for _, review := range reviews {
+		strengths = append(strengths, review.Strengths...)
+		debts = append(debts, review.Debts...)
+		for _, f := range review.Findings {
+			switch f.Severity {
+			case SeverityHigh:
+				highCount++
+			case SeverityMedium:
+				mediumCount++
+			}
+		}
+	}
+
+	riskLevel := "low"
+	if highCount > 0 {
+		riskLevel = "high"
+	} else if mediumCount > 0 {
+		riskLevel = "medium"
+	}
+
+	// Deduplicate strengths and debts
+	strengths = dedupeStrengths(strengths)
+	debts = dedupeDebts(debts)
+
+	// Top strengths (max 8)
+	if len(strengths) > 8 {
+		strengths = strengths[:8]
+	}
+
+	// Top debts (max 5)
+	if len(debts) > 5 {
+		debts = debts[:5]
+	}
+
+	return AestheticSummary{
+		Enabled:           true,
+		SoftRiskLevel:     riskLevel,
+		TopStrengths:      strengths,
+		TopDebts:          debts,
+		RevisionTaskCount: len(tasks),
+	}
+}
+
+func dedupeStrengths(items []IntentStrength) []IntentStrength {
+	seen := make(map[string]bool)
+	result := make([]IntentStrength, 0)
+	for _, item := range items {
+		key := string(item.Type) + "/" + item.Chapter
+		if !seen[key] {
+			seen[key] = true
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+func dedupeDebts(items []IntentDebt) []IntentDebt {
+	seen := make(map[string]bool)
+	result := make([]IntentDebt, 0)
+	for _, item := range items {
+		key := string(item.Type) + "/" + item.Chapter + "/" + item.Debt
+		if !seen[key] {
+			seen[key] = true
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+// BuildAestheticArtifactBundle assembles the complete P5 artifact bundle.
+func (o *AestheticReviewOrchestrator) BuildAestheticArtifactBundle(
+	contract *TextIntentContract,
+	reviews []IntentReview,
+	tasks []IntentRevisionTask,
+	allRefs []SourceRef,
+) *AestheticArtifactBundle {
+	return &AestheticArtifactBundle{
+		Contract:      contract,
+		Reviews:       reviews,
+		RevisionTasks: tasks,
+		EvidenceRefs:  allRefs,
+	}
+}
+
+// runAestheticReview is called from EvaluateNovelQuality to produce the P5 summary.
+// It constructs StructuredEvidence from existing pipeline data (chapter definitions,
+// plot threads, character states, objects, scent levels) and feeds it to the
+// deterministic P5 evaluators for non-empty findings.
+func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) {
+	orchestrator := NewAestheticReviewOrchestrator(DefaultNovelContract())
+
+	// Build structured evidence from existing chapter definitions.
+	// Each ChapterDef is a rich source of deterministic evidence:
+	//   - PlotThreads    → SceneEvents
+	//   - Characters     → CharacterConstraints + KnowledgeStateRefs
+	//   - Objects        → ObjectRefs
+	//   - ScentLevel     → MotifMentions
+	allEvidence := make([]StructuredEvidence, 0, len(p.chapters))
+	retreatCount := 0
+	for i := range p.chapters {
+		chID := fmt.Sprintf("ch%02d", i+1)
+		evidence := StructuredEvidence{ChapterID: chID}
+
+		if len(p.chaptersDef) > 0 && i < len(p.chaptersDef) {
+			def := p.chaptersDef[i]
+
+			// 1) SceneEvents from PlotThreads (status → event type)
+			for _, pt := range def.PlotThreads {
+				evidence.SceneEvents = append(evidence.SceneEvents, SceneEvent{
+					Ref: SourceRef{
+						Kind: "plot_thread", ID: chID + "." + pt.Title, ChapterID: chID,
+						Source: "chapter_def", Display: pt.Title + ": " + pt.Status,
+					},
+					Type:   "thread_" + pt.Status,
+					Actor:  def.POV,
+					Target: pt.Title,
+				})
+			}
+
+			// 2) CharacterConstraints from each character's state description
+			for _, ch := range def.Characters {
+				evidence.CharacterConstraints = append(evidence.CharacterConstraints, CharacterConstraintInfo{
+					Character:  ch.Name,
+					Constraint: ch.State,
+					Respected:  true,
+					Ref: SourceRef{
+						Kind: "character", ID: chID + "." + ch.Name, ChapterID: chID,
+						Source: "chapter_def", Display: ch.Name + ": " + ch.State,
+					},
+				})
+			}
+
+			// 3) ObjectRefs from Objects (lifecycle stage inferred from FirstApp/LastApp and contract lifecycle)
+			for _, obj := range def.Objects {
+				stage := stageForObject(obj, orchestrator.contract.DomainProfile.AestheticObjects)
+				evidence.ObjectRefs = append(evidence.ObjectRefs, ObjectRef{
+					Ref: SourceRef{
+						Kind: "object", ID: chID + "." + obj.Name, ChapterID: chID,
+						Source: "chapter_def", Display: obj.Name + " (" + stage + ")",
+					},
+					Object:  obj.Name,
+					Stage:   stage,
+					Context: obj.Note,
+				})
+			}
+
+			// 4) MotifMentions from ScentLevel (threshold → motif level)
+			if def.ScentLevel > 0 {
+				level := 1
+				switch {
+				case def.ScentLevel >= 0.8:
+					level = 5 // fate_symbol
+				case def.ScentLevel >= 0.6:
+					level = 3 // relationship_mechanism
+				case def.ScentLevel >= 0.3:
+					level = 2 // body_fact
+				}
+				evidence.MotifMentions = append(evidence.MotifMentions, MotifMention{
+					Ref: SourceRef{
+						Kind: "scent", ID: chID + ".scent", ChapterID: chID,
+						Source:  "chapter_def",
+						Display: fmt.Sprintf("scent_level=%.1f", def.ScentLevel),
+					},
+					Motif:  "medicine_smell",
+					Level:  level,
+					Effect: def.MonoNoAware,
+				})
+			}
+
+			// 5) KnowledgeStateRefs from POV character knowledge
+			for _, ch := range def.Characters {
+				if ch.POV {
+					evidence.KnowledgeStateRefs = append(evidence.KnowledgeStateRefs, KnowledgeStateRef{
+						Character: ch.Name,
+						Knowledge: ch.State,
+						Ref: SourceRef{
+							Kind: "knowledge", ID: chID + ".pov." + ch.Name, ChapterID: chID,
+							Source: "chapter_def", Display: ch.Name + " POV: " + ch.State,
+						},
+					})
+				}
+			}
+			// P3-03 calibration: pass narrative context for poetic silence detection
+			evidence.BeatType = def.BeatType
+			evidence.MonoNoAware = def.MonoNoAware
+
+			// P3-03 calibration: track retreat sequence across chapters
+			if strings.Contains(def.BeatType, "retreat") {
+				retreatCount++
+				evidence.RetreatIndex = retreatCount
+			}
+		}
+
+		allEvidence = append(allEvidence, evidence)
+	}
+
+	// Short-circuit when no structured evidence is available
+	hasEvidence := false
+	for _, ev := range allEvidence {
+		if len(ev.SceneEvents) > 0 || len(ev.ObjectRefs) > 0 || len(ev.MotifMentions) > 0 ||
+			len(ev.RelationshipDeltas) > 0 || len(ev.CharacterConstraints) > 0 || len(ev.KnowledgeStateRefs) > 0 {
+			hasEvidence = true
+			break
+		}
+	}
+	if !hasEvidence {
+		p.aestheticArtifactBundle = nil // clear stale bundle from prior run
+		summary := AestheticSummary{Enabled: true, SoftRiskLevel: "low"}
+		return &summary, []IntentRevisionTask{}
+	}
+
+	reviews := make([]IntentReview, 0)
+	for _, evidence := range allEvidence {
+		review := orchestrator.ReviewChapter(evidence)
+		reviews = append(reviews, review)
+	}
+
+	// Collect all findings from chapter reviews
+	allFindings := make([]IntentFinding, 0)
+	for _, review := range reviews {
+		allFindings = append(allFindings, review.Findings...)
+	}
+
+	// P3-05: Book-level echo structure evaluation
+	if len(p.chapters) > 0 {
+		echoEval := NewEchoReviewEvaluator(orchestrator.contract)
+		chTexts := make(map[int]string)
+		for i, text := range p.chapters {
+			chTexts[i+1] = text
+		}
+		echoInput := EchoReviewInput{ChapterTexts: chTexts}
+		echoResult := echoEval.Evaluate(echoInput)
+
+		if len(echoResult.Findings) > 0 {
+			allFindings = append(allFindings, echoResult.Findings...)
+		}
+
+		// Add echo strengths to the book-level review
+		if len(echoResult.Strengths) > 0 {
+			bookReview := IntentReview{
+				Scope:     "book",
+				ChapterID: "book",
+				Strengths: echoResult.Strengths,
+			}
+			reviews = append(reviews, bookReview)
+		}
+		_ = echoResult // reserved for additional book-level review integration
+	}
+
+	// P3-03: Book-level dramatic irony evaluation
+	ironyInput := DramaticIronyInput{AllEvidence: allEvidence}
+	ironyResult := orchestrator.ironyEval.Evaluate(ironyInput)
+	if ironyResult.Finding != nil {
+		allFindings = append(allFindings, *ironyResult.Finding)
+	}
+	for _, s := range ironyResult.Strengths {
+		strengthReview := IntentReview{
+			Scope:     "book",
+			ChapterID: "book",
+			Strengths: []IntentStrength{s},
+		}
+		reviews = append(reviews, strengthReview)
+	}
+
+	// Build and sort revision tasks
+	tasks := orchestrator.taskBuilder.BuildTasks(allFindings)
+	SortTasks(tasks)
+
+	// Build summary
+	summary := orchestrator.BuildSummaryFromReviews(reviews, tasks)
+
+	// Build and stash the full artifact bundle for persistence by caller.
+	allRefs := make([]SourceRef, 0)
+	for _, ev := range allEvidence {
+		allRefs = append(allRefs, collectEvidenceRefs(ev)...)
+	}
+	p.aestheticArtifactBundle = orchestrator.BuildAestheticArtifactBundle(
+		orchestrator.contract, reviews, tasks, allRefs,
+	)
+
+	return &summary, tasks
+}
+
+// stageForObject determines the correct lifecycle stage for a chapter object
+// by consulting the contract's ExpectedLifecycle. Falls back to the hardcoded
+// defaults when no contract match is found.
+func stageForObject(obj ChapterObj, defs []AestheticObjectDef) string {
+	if obj.FirstApp {
+		return "life_object"
+	}
+	for _, d := range defs {
+		if d.Name == obj.Name || d.ID == obj.Name {
+			if obj.LastApp && len(d.ExpectedLifecycle) > 0 {
+				return d.ExpectedLifecycle[len(d.ExpectedLifecycle)-1]
+			}
+			if len(d.ExpectedLifecycle) > 1 {
+				return d.ExpectedLifecycle[1]
+			}
+			break
+		}
+	}
+	// Fallback: pre-contract naming conventions
+	if obj.LastApp {
+		return "echo_object"
+	}
+	return "relationship_object"
+}
