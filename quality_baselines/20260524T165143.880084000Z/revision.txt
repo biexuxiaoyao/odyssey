@@ -1,0 +1,73 @@
+Revision Repair Queue
+Overall baseline: 77.0/100
+Baseline target: overall 78.0, words 70.0%, closure 70.0%, final audit issues 0
+Baseline delta: overall +1.1, words -23.7%, closure +12.3%, final audit issues -10
+
+Top repair queue:
+  - [rev-category-closure/P0/closure] Clear 2 queued closure revision signals in priority order.
+    acceptance: No closure task remains above P2 priority after re-evaluation.
+    prompt: 执行跨章修订【closure】：Clear 2 queued closure revision signals in priority order. | 验收标准：No closure task remains above P2 priority after re-evaluation. | 证据：count=2 priority=P0
+  - [rev-01-global-closure/P0/closure] Repair chapter closure below recommended line; current average 57.7%.
+    acceptance: Average closure score is >= 70% and no closure-critical chapter remains first in repair queue.
+    prompt: 执行跨章修订【closure】：Repair chapter closure below recommended line; current average 57.7%. | 验收标准：Average closure score is >= 70% and no closure-critical chapter remains first in repair queue. | 证据：closure_score_avg=0.5772
+  - [rev-02-global-closure/P0/closure] 逐章修复 closure 为 0 或低于建议线的章节，优先补关系推进和线索闭环。
+    acceptance: Release readiness risk no longer lists this priority category.
+    prompt: 执行跨章修订【closure】：逐章修复 closure 为 0 或低于建议线的章节，优先补关系推进和线索闭环。 | 验收标准：Release readiness risk no longer lists this priority category. | 证据：stage=outline_draft score=67.5
+  - [rev-category-final_audit/P0/final_audit] Clear 2 queued final_audit revision signals in priority order.
+    acceptance: No final_audit task remains above P2 priority after re-evaluation.
+    prompt: 执行跨章修订【final_audit】：Clear 2 queued final_audit revision signals in priority order. | 验收标准：No final_audit task remains above P2 priority after re-evaluation. | 证据：count=2 priority=P0
+  - [rev-03-global-final_audit/P0/final_audit] Resolve final audit open issues; current count 10.
+    acceptance: Final audit issue count reaches zero without changing FinalAuditReport.Passed semantics.
+    prompt: 执行跨章修订【final_audit】：Resolve final audit open issues; current count 10. | 验收标准：Final audit issue count reaches zero without changing FinalAuditReport.Passed semantics. | 证据：final_audit_issues=10
+  - [rev-04-global-final_audit/P0/final_audit] 清理 final audit open issues，尤其是 unresolved threads / foreshadowing / belief drift。
+    acceptance: Release readiness risk no longer lists this priority category.
+    prompt: 执行跨章修订【final_audit】：清理 final audit open issues，尤其是 unresolved threads / foreshadowing / belief drift。 | 验收标准：Release readiness risk no longer lists this priority category. | 证据：stage=outline_draft score=67.5
+  - [rev-category-affective_quality/P1/affective_quality] Clear 3 queued affective_quality revision signals in priority order.
+    acceptance: No affective_quality task remains above P2 priority after re-evaluation.
+    prompt: 执行跨章修订【affective_quality】：Clear 3 queued affective_quality revision signals in priority order. | 验收标准：No affective_quality task remains above P2 priority after re-evaluation. | 证据：count=3 priority=P1
+  - [rev-category-character_arc/P1/character_arc] Clear 2 queued character_arc revision signals in priority order.
+    acceptance: No character_arc task remains above P2 priority after re-evaluation.
+    prompt: 执行跨章修订【character_arc】：Clear 2 queued character_arc revision signals in priority order. | 验收标准：No character_arc task remains above P2 priority after re-evaluation. | 证据：count=2 priority=P1
+  - [rev-05-global-character_arc/P1/character_arc] 修复人物弧线：总分 82.0，停滞弧线 1 条。
+    acceptance: Release readiness risk no longer lists this priority category.
+    prompt: 执行跨章修订【character_arc】：修复人物弧线：总分 82.0，停滞弧线 1 条。 | 验收标准：Release readiness risk no longer lists this priority category. | 证据：stage=outline_draft score=67.5
+  - [rev-category-foreshadow_payoff/P1/foreshadow_payoff] Clear 6 queued foreshadow_payoff revision signals in priority order.
+    acceptance: No foreshadow_payoff task remains above P2 priority after re-evaluation.
+    prompt: 执行跨章修订【foreshadow_payoff】：Clear 6 queued foreshadow_payoff revision signals in priority order. | 验收标准：No foreshadow_payoff task remains above P2 priority after re-evaluation. | 证据：count=6 priority=P1
+  - [rev-06-global-foreshadow_payoff/P1/foreshadow_payoff] 修复伏笔回报：总分 63.8，未充分回报 5 条。
+    acceptance: Release readiness risk no longer lists this priority category.
+    prompt: 执行跨章修订【foreshadow_payoff】：修复伏笔回报：总分 63.8，未充分回报 5 条。 | 验收标准：Release readiness risk no longer lists this priority category. | 证据：stage=outline_draft score=67.5
+  - [rev-category-pacing/P1/pacing] Clear 5 queued pacing revision signals in priority order.
+    acceptance: No pacing task remains above P2 priority after re-evaluation.
+    prompt: 执行跨章修订【pacing】：Clear 5 queued pacing revision signals in priority order. | 验收标准：No pacing task remains above P2 priority after re-evaluation. | 证据：count=5 priority=P1
+  - [rev-07-global-pacing/P1/pacing] 修复节奏：总分 25.2，低动量连续段 1 个。
+    acceptance: Release readiness risk no longer lists this priority category.
+    prompt: 执行跨章修订【pacing】：修复节奏：总分 25.2，低动量连续段 1 个。 | 验收标准：Release readiness risk no longer lists this priority category. | 证据：stage=outline_draft score=67.5
+  - [rev-08-ch01-pacing/P1/pacing] ch01 : Break low-momentum streak ch01-ch25.
+    acceptance: No low-momentum streak remains across the same chapter span.
+    prompt: 修订第01章《》：Break low-momentum streak ch01-ch25. | 验收标准：No low-momentum streak remains across the same chapter span. | 证据：average_momentum=30.2 length=25
+  - [rev-09-ch10-affective_quality/P1/affective_quality] ch10 苏念北的眼睛: 补强 ch10 目标情绪、关系张力和情绪回报；当前情感分 1.7。
+    acceptance: Release readiness risk no longer lists this priority category.
+    prompt: 修订第10章《苏念北的眼睛》：补强 ch10 目标情绪、关系张力和情绪回报；当前情感分 1.7。 | 验收标准：Release readiness risk no longer lists this priority category. | 证据：stage=outline_draft score=67.5
+  - [rev-10-ch18-affective_quality/P1/affective_quality] ch18 宋晚结婚: 补强 ch18 目标情绪、关系张力和情绪回报；当前情感分 1.6。
+    acceptance: Release readiness risk no longer lists this priority category.
+    prompt: 修订第18章《宋晚结婚》：补强 ch18 目标情绪、关系张力和情绪回报；当前情感分 1.6。 | 验收标准：Release readiness risk no longer lists this priority category. | 证据：stage=outline_draft score=67.5
+  - [rev-11-ch20-pacing/P1/pacing] ch20 宋晚离婚: Strengthen chapter momentum for ch20.
+    acceptance: Momentum score is >= 55 and summary/repetition risks are below medium thresholds.
+    prompt: 修订第20章《宋晚离婚》：Strengthen chapter momentum for ch20. | 验收标准：Momentum score is >= 55 and summary/repetition risks are below medium thresholds. | 证据：momentum=18.0 event=18.1% emotion=3.3%
+  - [rev-12-ch21-affective_quality/P1/affective_quality] ch21 江辞的最后一个冬天: 补强 ch21 目标情绪、关系张力和情绪回报；当前情感分 1.3。
+    acceptance: Release readiness risk no longer lists this priority category.
+    prompt: 修订第21章《江辞的最后一个冬天》：补强 ch21 目标情绪、关系张力和情绪回报；当前情感分 1.3。 | 验收标准：Release readiness risk no longer lists this priority category. | 证据：stage=outline_draft score=67.5
+  - [rev-13-ch21-foreshadow_payoff/P1/foreshadow_payoff] ch21 : Pay off foreshadowing "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上" at ch21.
+    acceptance: Setup, reveal timing and emotional payoff all reach low-risk range.
+    prompt: 修订第21章《》：Pay off foreshadowing "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上" at ch21. | 验收标准：Setup, reveal timing and emotional payoff all reach low-risk range. | 证据：score=65.0 setup=100.0% payoff=100.0%
+  - [rev-14-ch22-foreshadow_payoff/P1/foreshadow_payoff] ch22 : Pay off foreshadowing "保温杯在第22章米兰广场作为路人随机物品重现" at ch22.
+    acceptance: Setup, reveal timing and emotional payoff all reach low-risk range.
+    prompt: 修订第22章《》：Pay off foreshadowing "保温杯在第22章米兰广场作为路人随机物品重现" at ch22. | 验收标准：Setup, reveal timing and emotional payoff all reach low-risk range. | 证据：score=65.0 setup=100.0% payoff=100.0%
+
+Top risk packages:
+  - [trp-01-closure/P0/closure] targets ch04, ch11, ch14, ch16, ch19: Closure is the current revision priority: average closure 57.7% is below the 70% repair line.
+  - [trp-02-final_audit/P0/final_audit] targets ch04, ch11, ch14, ch16, ch19: Final audit has 10 open issues and passed=false, so audit cleanup must precede polish.
+  - [trp-04-character_arc/P1/character_arc] targets ch04, ch11, ch14, ch15, ch16, ch18, ch19, ch24: Character arc score 82.0/100 with 1 stalled arcs creates cross-chapter agency risk.
+  - [trp-05-foreshadow_payoff/P1/foreshadow_payoff] targets ch01, ch02, ch04, ch05, ch06, ch11, ch14, ch16, ch19, ch20, ch21, ch22: Foreshadow payoff score 63.8/100 with 5 underpaid shadows leaves reader-contract risk.
+  - [trp-06-pacing/P1/pacing] targets ch01, ch02, ch03, ch04, ch05, ch06, ch07, ch08, ch09, ch10, ch11, ch12: Pacing score 25.2/100 with 1 low-momentum streaks blocks revision readiness.

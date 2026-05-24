@@ -1,0 +1,255 @@
+Novel Quality Summary
+Overall: 70.4/100
+Chapters: 25
+Words: 88877 / 336000 (26.5%)
+Validators: pass 61.9%, weighted 84.9
+Key details: 97.2%
+Closure avg: 53.7%
+Final audit passed: false
+Quality gate: fail
+  blocking: total length is 26.5% of target, below 40% soft gate
+  warning: average closure score is 53.7%, below 70% recommended minimum
+  warning: validator pass rate is 61.9%, below 80% recommended minimum
+  warning: final audit has 10 open issue(s)
+  warning: audience reader retention risk is high
+  warning: emotional payoff risk is high
+  warning: primary relationship arc risk is high
+  warning: foreshadow payoff risk is high
+  warning: pacing risk is high
+Soft gate targets:
+  - [soft-gate-stage-1] 第一目标：总字数 >=40%、closure >=70%、final audit open issue <=5: warn
+    target_word_ratio: current 26.5% target 40.0% gap 13.6% (warn)
+    closure_score_avg: current 53.7% target 70.0% gap 16.3% (warn)
+    final_audit_open_issues: current 10 target 5 gap 5 (warn)
+  - [soft-gate-stage-2] 第二目标：总字数 >=70%: warn
+    target_word_ratio: current 26.5% target 70.0% gap 43.5% (warn)
+White-box score: 60.5
+Black-box score: 54.9
+Affective score: 16.4/100
+Reader retention risk: high
+Emotional payoff risk: high
+Relationship score: 27.1/100
+Relationship arc risk: high
+Primary relationship: 宋晚—江辞
+Style score: 68.7/100
+Style risk: medium
+Motif score: 87.5/100
+Motif risk: medium
+Underpaid motifs:
+  - 日记本: 59.0 (recurrence 100.0%, transform 100.0%, payoff 0.0%, risk low)
+  - 伞: 67.0 (recurrence 100.0%, transform 100.0%, payoff 0.0%, risk low)
+  - 砂锅: 73.0 (recurrence 100.0%, transform 100.0%, payoff 0.0%, risk medium)
+Structural score: 75.0/100
+Structural risk: low
+Middle sag risk: low
+Climax strength: 75.0/100
+Ending closure score: 67.5/100
+Character arc score: 76.4/100
+Character arc risk: medium
+Stalled character arcs: 1
+Foreshadow payoff score: 61.2/100
+Foreshadow payoff risk: high
+Underpaid foreshadowing: 5
+Pacing score: 25.6/100
+Pacing risk: high
+Low momentum streaks: 1
+Revision priority: closure
+Revision estimated rounds: 6
+Top repair categories: closure(P0/2) final_audit(P0/2) length(P0/2) chapter_quality(P1/8) foreshadow_payoff(P1/6) pacing(P1/5)
+Top risk packages: 6
+Revision prompt bundles: 5
+Weak chapter first batch: ch03 ch06 ch05 ch04 ch01
+Release stage: outline_draft
+Readiness score: 54.6/100
+Estimated revision rounds: 6
+Top release risks:
+  - [critical/length] 正文总量只有 26.5%，仍处于压缩初稿/结构稿阶段。
+  - [high/closure] 章节闭环平均 53.7%，需要先修复悬置关系和未推进线索。
+  - [high/final_audit] final audit 仍有 10 个 open issue。
+  - [high/reader_retention] 读者留存风险为 high。
+  - [high/emotional_payoff] 情绪回报风险为 high。
+
+Recommendations:
+  - [high/length] Expand draft length from 26.5% to at least 70% of the planned word target before judging prose-level polish.
+  - [high/closure] Repair unresolved chapter closure signals; current average closure is 53.7%.
+  - [high/final_audit] Resolve final audit findings before release; current issue count is 10.
+  - [medium/validators] Review recurring validator failures; pass rate is 61.9%.
+  - [medium/affective_density] ch21 江辞的最后一个冬天: Increase emotional density in ch21 江辞的最后一个冬天; current density is 0.9%.
+  - [medium/affective_alignment] ch21 江辞的最后一个冬天: Backfill target emotions for ch21 江辞的最后一个冬天; target [期待 温暖], detected [冷 苦].
+  - [medium/relationship_tension] ch21 江辞的最后一个冬天: Add relationship tension markers in ch21 江辞的最后一个冬天 through avoidance, silence, waiting, staying, or restrained closeness.
+  - [medium/affective_density] ch18 宋晚结婚: Increase emotional density in ch18 宋晚结婚; current density is 1.6%.
+  - [medium/affective_alignment] ch18 宋晚结婚: Backfill target emotions for ch18 宋晚结婚; target [心疼 温暖 酸涩], detected [冷 苦 安静 暖 紧张].
+  - [medium/relationship_tension] ch18 宋晚结婚: Add relationship tension markers in ch18 宋晚结婚 through avoidance, silence, waiting, staying, or restrained closeness.
+  - [medium/affective_density] ch10 苏念北的眼睛: Increase emotional density in ch10 苏念北的眼睛; current density is 0.0%.
+  - [medium/affective_alignment] ch10 苏念北的眼睛: Backfill target emotions for ch10 苏念北的眼睛; target [克制 期待 苦 隐忍], detected [].
+  - [medium/relationship_tension] ch10 苏念北的眼睛: Add relationship tension markers in ch10 苏念北的眼睛 through avoidance, silence, waiting, staying, or restrained closeness.
+  - [high/emotional_payoff] Strengthen late-book emotional payoff; current risk is high.
+  - [high/relationship_arc] Repair primary relationship arc 宋晚—江辞; current score 27.1 and risk high.
+  - [medium/relationship_beat] ch16 她忘了味道: Revise ch16 relationship beat: expected 注意, alignment 100.0%, tension 0.9%, payoff 0.0%.
+  - [medium/relationship_beat] ch23 药方: Revise ch23 relationship beat: expected 重逢, alignment 100.0%, tension 1.6%, payoff 0.7%.
+  - [medium/relationship_beat] ch06 信: Revise ch06 relationship beat: expected 重逢, alignment 100.0%, tension 1.7%, payoff 0.0%.
+  - [medium/style_consistency] Repair prose style consistency; current score 68.7 and risk medium.
+  - [medium/style_chapter] ch11 高三的走廊: Revise ch11 prose style: style 59.4, sensory 8.0%, summary tone 13.3%, repetition 0.4%.
+  - [medium/style_chapter] ch17 大学最后的夏天: Revise ch17 prose style: style 62.3, sensory 10.2%, summary tone 8.1%, repetition 3.6%.
+  - [medium/style_chapter] ch10 苏念北的眼睛: Revise ch10 prose style: style 62.7, sensory 5.9%, summary tone 6.8%, repetition 2.7%.
+  - [medium/motif_continuity] Repair motif continuity; current score 87.5 and risk medium.
+  - [medium/motif_payoff] Strengthen motif 日记本: recurrence 100.0%, transformation 100.0%, payoff 0.0%.
+  - [medium/motif_payoff] Strengthen motif 伞: recurrence 100.0%, transformation 100.0%, payoff 0.0%.
+  - [medium/motif_payoff] Strengthen motif 砂锅: recurrence 100.0%, transformation 100.0%, payoff 0.0%.
+  - [medium/structure_chapter] ch16 她忘了味道: Repair ch16 structural function look_back: score 52.2, beat 40.0%, goal 100.0%.
+  - [medium/character_arc] Repair 苏念北 arc: agency 56.0%, choice 54.0%, growth 2.0%.
+  - [medium/character_beat] ch16 她忘了味道: Strengthen 宋晚 in ch16: beat 56.7, agency 50.0%, voice 33.3%.
+  - [medium/character_beat] ch22 米兰大教堂: Strengthen 江辞 in ch22: beat 67.5, agency 100.0%, voice 0.0%.
+  - [high/foreshadow_payoff] ch25 : Pay off foreshadowing "身体记忆——右手按胸口在第25章做最后一次（已经不疼了）": setup 66.7%, timing 63.0%, emotional payoff 100.0%.
+  - [high/foreshadow_payoff] ch23 : Pay off foreshadowing "信封药方在第23章重读——她终于看清背面是他为她调的方子": setup 66.7%, timing 100.0%, emotional payoff 100.0%.
+  - [high/foreshadow_payoff] ch22 : Pay off foreshadowing "保温杯在第22章米兰广场作为路人随机物品重现": setup 100.0%, timing 100.0%, emotional payoff 100.0%.
+  - [high/foreshadow_payoff] ch24 : Pay off foreshadowing "日记本在第24章到宋晚手上，她摸到被划破的纸痕但永远不会知道写的是什么": setup 100.0%, timing 100.0%, emotional payoff 100.0%.
+  - [high/foreshadow_payoff] ch21 : Pay off foreshadowing "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上": setup 100.0%, timing 100.0%, emotional payoff 100.0%.
+  - [medium/pacing_streak] ch01 : Repair low momentum streak ch01-ch25; average momentum 30.6.
+  - [high/pacing] ch22 米兰大教堂: Strengthen pacing in ch22: momentum 18.1, event 15.3%, emotion 3.5%, summary 1.5%.
+  - [high/pacing] ch20 宋晚离婚: Strengthen pacing in ch20: momentum 18.2, event 19.3%, emotion 1.5%, summary 15.9%.
+  - [high/pacing] ch21 江辞的最后一个冬天: Strengthen pacing in ch21: momentum 18.9, event 14.6%, emotion 0.5%, summary 12.1%.
+  - [high/pacing] ch19 药盒: Strengthen pacing in ch19: momentum 20.4, event 16.1%, emotion 0.5%, summary 2.3%.
+  - [high/pacing] ch23 药方: Strengthen pacing in ch23: momentum 20.9, event 15.9%, emotion 3.4%, summary 5.1%.
+  - [high/release_readiness] Treat this draft as outline_draft, not release-ready; estimated revision rounds: 6.
+  - [high/length] 先补足正文体量到规划字数 70% 以上，再评估发布级文风。
+  - [high/closure] 逐章修复 closure 为 0 或低于建议线的章节，优先补关系推进和线索闭环。
+  - [high/final_audit] 清理 final audit open issues，尤其是 unresolved threads / foreshadowing / belief drift。
+  - [medium/chapter_quality] ch03 砂锅: 重修 ch03：补正文体量、KeyDetails 命中和 closure；当前 58.6。
+  - [medium/chapter_quality] ch06 信: 重修 ch06：补正文体量、KeyDetails 命中和 closure；当前 62.7。
+  - [medium/chapter_quality] ch05 初三的倒计时: 重修 ch05：补正文体量、KeyDetails 命中和 closure；当前 62.8。
+  - [medium/character_arc] 修复人物弧线：总分 76.4，停滞弧线 1 条。
+  - [medium/foreshadow_payoff] 修复伏笔回报：总分 61.2，未充分回报 5 条。
+  - [medium/pacing] 修复节奏：总分 25.6，低动量连续段 1 个。
+  - [medium/affective_quality] ch21 江辞的最后一个冬天: 补强 ch21 目标情绪、关系张力和情绪回报；当前情感分 1.2。
+  - [medium/affective_quality] ch18 宋晚结婚: 补强 ch18 目标情绪、关系张力和情绪回报；当前情感分 1.3。
+  - [medium/affective_quality] ch10 苏念北的眼睛: 补强 ch10 目标情绪、关系张力和情绪回报；当前情感分 1.9。
+  - [high/chapter] ch03 砂锅: Revise ch03 砂锅: score 58.6, words 19.9%, closure 0.0%.
+  - [medium/chapter] ch06 信: Revise ch06 信: score 62.7, words 15.8%, closure 33.3%.
+  - [medium/chapter] ch05 初三的倒计时: Revise ch05 初三的倒计时: score 62.8, words 74.0%, closure 0.0%.
+  - [high/revision_plan] Repair chapter closure below recommended line; current average 53.7%.
+  - [high/revision_plan] 逐章修复 closure 为 0 或低于建议线的章节，优先补关系推进和线索闭环。
+  - [high/revision_plan] Resolve final audit open issues; current count 10.
+  - [high/revision_plan] 清理 final audit open issues，尤其是 unresolved threads / foreshadowing / belief drift。
+  - [high/revision_plan] Expand draft from 26.5% to at least 70% of target length.
+  - [high/revision_plan] 先补足正文体量到规划字数 70% 以上，再评估发布级文风。
+  - [high/revision_plan] 修复人物弧线：总分 76.4，停滞弧线 1 条。
+  - [high/revision_plan] 修复伏笔回报：总分 61.2，未充分回报 5 条。
+
+Issue counts:
+  - unresolved_foreshadowing: 5
+  - unresolved_threads: 2
+  - orphaned_objects: 1
+  - meta_belief_drift: 2
+
+Weakest affective chapters:
+  - ch21 江辞的最后一个冬天: 1.3 (alignment 0.0%, tension 1.7%, payoff 0.3%, risk high)
+    note: 目标情绪命中不足，读者预期体验可能落空
+    note: 情绪词密度偏低，章节的情绪辨识度不足
+  - ch18 宋晚结婚: 1.3 (alignment 0.0%, tension 3.0%, payoff 0.0%, risk high)
+    note: 目标情绪命中不足，读者预期体验可能落空
+    note: 情绪词密度偏低，章节的情绪辨识度不足
+  - ch10 苏念北的眼睛: 1.9 (alignment 0.0%, tension 7.7%, payoff 1.5%, risk high)
+    note: 目标情绪命中不足，读者预期体验可能落空
+    note: 情绪词密度偏低，章节的情绪辨识度不足
+
+Weakest relationship chapters:
+  - ch16 她忘了味道: 35.5 (stage 注意, alignment 100.0%, tension 0.9%, payoff 0.0%, risk medium)
+    note: 关系张力偏低，缺少靠近、回避、沉默、等待或错过动作
+  - ch23 药方: 36.0 (stage 重逢, alignment 100.0%, tension 1.6%, payoff 0.7%, risk medium)
+    note: 关系张力偏低，缺少靠近、回避、沉默、等待或错过动作
+  - ch06 信: 36.0 (stage 重逢, alignment 100.0%, tension 1.7%, payoff 0.0%, risk medium)
+    note: 关系张力偏低，缺少靠近、回避、沉默、等待或错过动作
+
+Weakest style chapters:
+  - ch11 高三的走廊: 59.4 (sensory 8.0%, summary tone 13.3%, repetition 0.4%, risk medium)
+    note: 感官细节密度偏低，章节可能更像概述而非场景
+    note: 身体感细节偏少，人物情绪落点不够具身
+  - ch17 大学最后的夏天: 62.3 (sensory 10.2%, summary tone 8.1%, repetition 3.6%, risk medium)
+    note: 身体感细节偏少，人物情绪落点不够具身
+  - ch10 苏念北的眼睛: 62.7 (sensory 5.9%, summary tone 6.8%, repetition 2.7%, risk medium)
+    note: 感官细节密度偏低，章节可能更像概述而非场景
+    note: 身体感细节偏少，人物情绪落点不够具身
+
+Weakest motif chapters:
+  - ch16 她忘了味道: 75.0 (motifs 5, transform hits 13, payoff hits 0, risk low)
+    note: 意象出现、转化和回响信号基本匹配
+  - ch25 没有味道的空气（尾声）: 77.5 (motifs 2, transform hits 12, payoff hits 11, risk low)
+    note: 意象出现、转化和回响信号基本匹配
+  - ch03 砂锅: 87.5 (motifs 6, transform hits 19, payoff hits 1, risk low)
+    note: 意象出现、转化和回响信号基本匹配
+
+Weakest structural chapters:
+  - ch16 她忘了味道: 52.2 (act act_2, stage fallout, function look_back, risk medium)
+    note: 章节结构功能信号偏弱，需要明确本章承担的铺垫、推进或回收任务
+  - ch14 徐州的冬天: 65.0 (act act_2, stage midpoint, function separate_lives, risk low)
+    note: 章节结构功能、目标命中与阶段位置基本匹配
+  - ch08 八百米: 68.3 (act act_2, stage rising, function decisive_miss, risk low)
+    note: 章节结构功能、目标命中与阶段位置基本匹配
+
+Weakest character beats:
+  - ch16 她忘了味道 / 宋晚: 56.7 (presence 100.0%, agency 50.0%, voice 33.3%, risk medium)
+    note: 人物功能、声音和行动信号基本匹配
+  - ch22 米兰大教堂 / 江辞: 67.5 (presence 100.0%, agency 100.0%, voice 0.0%, risk medium)
+    note: 人物声音与弧线关键词对齐不足
+  - ch15 苏念北来找他 / 苏念北: 76.2 (presence 100.0%, agency 75.0%, voice 100.0%, risk low)
+    note: 人物功能、声音和行动信号基本匹配
+  - ch04 两个人的冬天 / 宋晚: 82.5 (presence 100.0%, agency 100.0%, voice 100.0%, risk low)
+    note: 人物功能、声音和行动信号基本匹配
+  - ch03 砂锅 / 江辞: 85.0 (presence 100.0%, agency 100.0%, voice 100.0%, risk low)
+    note: 人物功能、声音和行动信号基本匹配
+
+Underpaid foreshadowing:
+  - ch20→ch25 身体记忆——右手按胸口在第25章做最后一次（已经不疼了）: 52.5 (setup 66.7%, timing 63.0%, payoff 100.0%, risk high)
+  - ch06→ch23 信封药方在第23章重读——她终于看清背面是他为她调的方子: 58.5 (setup 66.7%, timing 100.0%, payoff 100.0%, risk high)
+  - ch01→ch22 保温杯在第22章米兰广场作为路人随机物品重现: 65.0 (setup 100.0%, timing 100.0%, payoff 100.0%, risk high)
+  - ch05→ch24 日记本在第24章到宋晚手上，她摸到被划破的纸痕但永远不会知道写的是什么: 65.0 (setup 100.0%, timing 100.0%, payoff 100.0%, risk high)
+  - ch02→ch21 歪骨伞在第21章江辞最后一晚重新出现——撑开又合上: 65.0 (setup 100.0%, timing 100.0%, payoff 100.0%, risk high)
+
+Weakest pacing chapters:
+  - ch22 米兰大教堂: 18.1 (tempo high, event 15.3%, emotion 3.5%, dialogue 1.2%, risk high)
+    note: 事件推进密度偏低
+    note: 情绪密度偏低，慢热段可能缺少内在推进
+  - ch20 宋晚离婚: 18.2 (tempo high, event 19.3%, emotion 1.5%, dialogue 2.3%, risk high)
+    note: 事件推进密度偏低
+    note: 情绪密度偏低，慢热段可能缺少内在推进
+  - ch21 江辞的最后一个冬天: 18.9 (tempo high, event 14.6%, emotion 0.5%, dialogue 11.4%, risk high)
+    note: 事件推进密度偏低
+    note: 情绪密度偏低，慢热段可能缺少内在推进
+
+Low momentum streaks:
+  - ch01-ch25: 30.6 (25 chapters)
+
+Top revision tasks:
+  - [rev-01-global-closure/P0/closure] Repair chapter closure below recommended line; current average 53.7%.
+  - [rev-02-global-closure/P0/closure] 逐章修复 closure 为 0 或低于建议线的章节，优先补关系推进和线索闭环。
+  - [rev-03-global-final_audit/P0/final_audit] Resolve final audit open issues; current count 10.
+  - [rev-04-global-final_audit/P0/final_audit] 清理 final audit open issues，尤其是 unresolved threads / foreshadowing / belief drift。
+  - [rev-05-global-length/P0/length] Expand draft from 26.5% to at least 70% of target length.
+  - [rev-06-global-length/P0/length] 先补足正文体量到规划字数 70% 以上，再评估发布级文风。
+  - [rev-07-global-character_arc/P1/character_arc] 修复人物弧线：总分 76.4，停滞弧线 1 条。
+  - [rev-08-global-foreshadow_payoff/P1/foreshadow_payoff] 修复伏笔回报：总分 61.2，未充分回报 5 条。
+
+Top repair queue:
+  - [rev-category-closure/P0/closure] Clear 2 queued closure revision signals in priority order.
+  - [rev-01-global-closure/P0/closure] Repair chapter closure below recommended line; current average 53.7%.
+  - [rev-02-global-closure/P0/closure] 逐章修复 closure 为 0 或低于建议线的章节，优先补关系推进和线索闭环。
+  - [rev-category-final_audit/P0/final_audit] Clear 2 queued final_audit revision signals in priority order.
+  - [rev-03-global-final_audit/P0/final_audit] Resolve final audit open issues; current count 10.
+  - [rev-04-global-final_audit/P0/final_audit] 清理 final audit open issues，尤其是 unresolved threads / foreshadowing / belief drift。
+  - [rev-category-length/P0/length] Clear 2 queued length revision signals in priority order.
+  - [rev-05-global-length/P0/length] Expand draft from 26.5% to at least 70% of target length.
+
+Lowest chapters:
+  - ch03 砂锅: 58.6 (words 19.9%, validator 86.5, closure 0.0%)
+  - ch06 信: 62.7 (words 15.8%, validator 82.2, closure 33.3%)
+  - ch05 初三的倒计时: 62.8 (words 74.0%, validator 84.2, closure 0.0%)
+  - ch04 两个人的冬天: 62.9 (words 37.5%, validator 88.6, closure 0.0%)
+  - ch01 两个保温杯: 64.9 (words 38.0%, validator 93.1, closure 0.0%)
+
+Highest chapters:
+  - ch13 南京的新生活: 84.6 (words 102.2%, validator 81.5, closure 60.0%)
+  - ch09 他决定退出: 82.0 (words 38.8%, validator 85.5, closure 100.0%)
+  - ch15 苏念北来找他: 79.1 (words 48.8%, validator 83.3, closure 80.0%)
+  - ch07 同一所学校，不同的班: 79.1 (words 53.2%, validator 87.7, closure 66.7%)
+  - ch17 大学最后的夏天: 76.8 (words 53.2%, validator 81.9, closure 66.7%)

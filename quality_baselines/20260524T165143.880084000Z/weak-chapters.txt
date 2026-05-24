@@ -1,0 +1,301 @@
+Weak Chapter Repair Order
+
+First batch:
+  1. ch19 药盒 — 71.8/100
+     linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff
+     weak reasons:
+       - length 34.4% below 70% minimum
+       - closure 50.0% below 70% target
+       - validator pass rate 58.8% below 80%
+       - pacing risk is high
+       - linked top risk package trp-01-closure/closure
+       - linked top risk package trp-02-final_audit/final_audit
+     required repairs:
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+     recheck hints:
+       - rerun quality report and inspect ch19 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun novel quality summary
+       - check closure_score_avg and chapter closure timeline
+       - confirm weak chapters left the repair queue
+  2. ch16 她忘了味道 — 72.0/100
+     linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff
+     weak reasons:
+       - length 30.8% below 70% minimum
+       - key detail coverage 75.0% below 80%
+       - validator pass rate 64.7% below 80%
+       - structure risk is medium
+       - linked top risk package trp-01-closure/closure
+       - linked top risk package trp-02-final_audit/final_audit
+     required repairs:
+       - [rev-21-ch16-structure/P2/structure] ch16 她忘了味道: Rebuild structural function for ch16: look_back.
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+       - Beat coverage, goal alignment and section balance are all above medium risk thresholds.
+     recheck hints:
+       - rerun quality report and inspect ch16 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun novel quality summary
+       - check closure_score_avg and chapter closure timeline
+       - confirm weak chapters left the repair queue
+  3. ch04 两个人的冬天 — 73.4/100
+     linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+     weak reasons:
+       - closure 0.0% below 70% target
+       - validator pass rate 76.5% below 80%
+       - linked top risk package trp-01-closure/closure
+       - linked top risk package trp-02-final_audit/final_audit
+       - linked top risk package trp-04-character_arc/character_arc
+       - linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+     required repairs:
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+     recheck hints:
+       - rerun quality report and inspect ch04 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun novel quality summary
+       - check closure_score_avg and chapter closure timeline
+       - confirm weak chapters left the repair queue
+  4. ch14 徐州的冬天 — 73.7/100
+     linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff
+     weak reasons:
+       - length 32.7% below 70% minimum
+       - closure 60.0% below 70% target
+       - validator pass rate 76.5% below 80%
+       - linked top risk package trp-01-closure/closure
+       - linked top risk package trp-02-final_audit/final_audit
+       - linked top risk package trp-04-character_arc/character_arc
+     required repairs:
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+     recheck hints:
+       - rerun quality report and inspect ch14 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun novel quality summary
+       - check closure_score_avg and chapter closure timeline
+       - confirm weak chapters left the repair queue
+  5. ch11 高三的走廊 — 74.2/100
+     linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+     weak reasons:
+       - length 30.4% below 70% minimum
+       - validator pass rate 64.7% below 80%
+       - linked top risk package trp-01-closure/closure
+       - linked top risk package trp-02-final_audit/final_audit
+       - linked top risk package trp-04-character_arc/character_arc
+       - linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+     required repairs:
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+     recheck hints:
+       - rerun quality report and inspect ch11 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun novel quality summary
+       - check closure_score_avg and chapter closure timeline
+       - confirm weak chapters left the repair queue
+
+Second batch candidates:
+  1. ch21 江辞的最后一个冬天 — 80.0/100
+     linked packages: trp-05-foreshadow_payoff:foreshadow_payoff
+     weak reasons:
+       - closure 62.5% below 70% target
+       - validator pass rate 58.8% below 80%
+       - foreshadow risk is high
+       - pacing risk is high
+       - linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+     required repairs:
+       - [rev-12-ch21-affective_quality/P1/affective_quality] ch21 江辞的最后一个冬天: 补强 ch21 目标情绪、关系张力和情绪回报；当前情感分 1.3。
+       - [rev-13-ch21-foreshadow_payoff/P1/foreshadow_payoff] ch21 : Pay off foreshadowing "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上" at ch21.
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+       - Release readiness risk no longer lists this priority category.
+       - Setup, reveal timing and emotional payoff all reach low-risk range.
+     recheck hints:
+       - rerun quality report and inspect ch21 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun foreshadow payoff review
+       - inspect underpaid_shadows
+       - confirm setup and payoff chapters remain consistent
+  2. ch18 宋晚结婚 — 85.1/100
+     linked packages: trp-04-character_arc:character_arc
+     weak reasons:
+       - closure 57.1% below 70% target
+       - validator pass rate 64.7% below 80%
+       - linked top risk package trp-04-character_arc/character_arc
+     required repairs:
+       - [rev-10-ch18-affective_quality/P1/affective_quality] ch18 宋晚结婚: 补强 ch18 目标情绪、关系张力和情绪回报；当前情感分 1.6。
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+       - Release readiness risk no longer lists this priority category.
+     recheck hints:
+       - rerun quality report and inspect ch18 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun character arc review
+       - inspect stalled_character_arcs
+       - check agency/choice/growth notes on target chapters
+  3. ch10 苏念北的眼睛 — 80.6/100
+     linked packages: trp-06-pacing:pacing
+     weak reasons:
+       - validator pass rate 52.9% below 80%
+       - linked top risk package trp-06-pacing/pacing
+     required repairs:
+       - [rev-09-ch10-affective_quality/P1/affective_quality] ch10 苏念北的眼睛: 补强 ch10 目标情绪、关系张力和情绪回报；当前情感分 1.7。
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+       - Release readiness risk no longer lists this priority category.
+     recheck hints:
+       - rerun quality report and inspect ch10 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun pacing review
+       - inspect low_momentum_streaks
+       - check event/emotional/dialogue density on target span
+  4. ch16 她忘了味道 — 72.0/100
+     linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff
+     weak reasons:
+       - length 30.8% below 70% minimum
+       - key detail coverage 75.0% below 80%
+       - validator pass rate 64.7% below 80%
+       - structure risk is medium
+       - linked top risk package trp-01-closure/closure
+       - linked top risk package trp-02-final_audit/final_audit
+     required repairs:
+       - [rev-21-ch16-structure/P2/structure] ch16 她忘了味道: Rebuild structural function for ch16: look_back.
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+       - Beat coverage, goal alignment and section balance are all above medium risk thresholds.
+     recheck hints:
+       - rerun quality report and inspect ch16 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun novel quality summary
+       - check closure_score_avg and chapter closure timeline
+       - confirm weak chapters left the repair queue
+  5. ch22 米兰大教堂 — 85.5/100
+     linked packages: trp-05-foreshadow_payoff:foreshadow_payoff
+     weak reasons:
+       - closure 55.6% below 70% target
+       - validator pass rate 58.8% below 80%
+       - foreshadow risk is high
+       - pacing risk is high
+       - linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+     required repairs:
+       - [rev-14-ch22-foreshadow_payoff/P1/foreshadow_payoff] ch22 : Pay off foreshadowing "保温杯在第22章米兰广场作为路人随机物品重现" at ch22.
+       - [rev-15-ch22-pacing/P1/pacing] ch22 米兰大教堂: Strengthen chapter momentum for ch22.
+     acceptance criteria:
+       - chapter score reaches >= 70 or exits the lowest five chapter set
+       - target word ratio reaches >= 70% for the chapter target
+       - closure score reaches >= 70%
+       - all preserved facts and motifs remain present after revision
+       - Setup, reveal timing and emotional payoff all reach low-risk range.
+       - Momentum score is >= 55 and summary/repetition risks are below medium thresholds.
+     recheck hints:
+       - rerun quality report and inspect ch22 score, word ratio, closure and validators
+       - confirm chapter leaves the first-batch weak chapter set
+       - confirm preserved facts and motifs remain present
+       - rerun foreshadow payoff review
+       - inspect underpaid_shadows
+       - confirm setup and payoff chapters remain consistent
+
+Prompt input order:
+弱章修订输入顺序：先处理第一批弱章，完成复验后再进入第二批候选。
+
+第一批：
+1. ch19《药盒》 score 71.8
+   - ch19 药盒
+   - score 71.8; words 34.4%; closure 50.0%; validators 58.8%; key details 100.0%
+   - problem: length 34.4% below 70% minimum
+   - problem: closure 50.0% below 70% target
+   - problem: validator pass rate 58.8% below 80%
+   - problem: pacing risk is high
+2. ch16《她忘了味道》 score 72.0
+   - ch16 她忘了味道
+   - score 72.0; words 30.8%; closure 80.0%; validators 64.7%; key details 75.0%
+   - problem: length 30.8% below 70% minimum
+   - problem: key detail coverage 75.0% below 80%
+   - problem: validator pass rate 64.7% below 80%
+   - problem: structure risk is medium
+3. ch04《两个人的冬天》 score 73.4
+   - ch04 两个人的冬天
+   - score 73.4; words 86.7%; closure 0.0%; validators 76.5%; key details 100.0%
+   - problem: closure 0.0% below 70% target
+   - problem: validator pass rate 76.5% below 80%
+4. ch14《徐州的冬天》 score 73.7
+   - ch14 徐州的冬天
+   - score 73.7; words 32.7%; closure 60.0%; validators 76.5%; key details 100.0%
+   - problem: length 32.7% below 70% minimum
+   - problem: closure 60.0% below 70% target
+   - problem: validator pass rate 76.5% below 80%
+5. ch11《高三的走廊》 score 74.2
+   - ch11 高三的走廊
+   - score 74.2; words 30.4%; closure 75.0%; validators 64.7%; key details 100.0%
+   - problem: length 30.4% below 70% minimum
+   - problem: validator pass rate 64.7% below 80%
+
+第二批候选：
+1. ch21《江辞的最后一个冬天》 score 80.0
+   - ch21 江辞的最后一个冬天
+   - score 80.0; words 70.9%; closure 62.5%; validators 58.8%; key details 100.0%
+   - problem: closure 62.5% below 70% target
+   - problem: validator pass rate 58.8% below 80%
+   - problem: foreshadow risk is high
+   - problem: pacing risk is high
+2. ch18《宋晚结婚》 score 85.1
+   - ch18 宋晚结婚
+   - score 85.1; words 92.8%; closure 57.1%; validators 64.7%; key details 100.0%
+   - problem: closure 57.1% below 70% target
+   - problem: validator pass rate 64.7% below 80%
+   - task: [rev-10-ch18-affective_quality/P1/affective_quality] 补强 ch18 目标情绪、关系张力和情绪回报；当前情感分 1.6。
+3. ch10《苏念北的眼睛》 score 80.6
+   - ch10 苏念北的眼睛
+   - score 80.6; words 70.4%; closure 75.0%; validators 52.9%; key details 100.0%
+   - problem: validator pass rate 52.9% below 80%
+   - task: [rev-09-ch10-affective_quality/P1/affective_quality] 补强 ch10 目标情绪、关系张力和情绪回报；当前情感分 1.7。
+4. ch16《她忘了味道》 score 72.0
+   - ch16 她忘了味道
+   - score 72.0; words 30.8%; closure 80.0%; validators 64.7%; key details 75.0%
+   - problem: length 30.8% below 70% minimum
+   - problem: key detail coverage 75.0% below 80%
+   - problem: validator pass rate 64.7% below 80%
+   - problem: structure risk is medium
+5. ch22《米兰大教堂》 score 85.5
+   - ch22 米兰大教堂
+   - score 85.5; words 134.4%; closure 55.6%; validators 58.8%; key details 100.0%
+   - problem: closure 55.6% below 70% target
+   - problem: validator pass rate 58.8% below 80%
+   - problem: foreshadow risk is high
+   - problem: pacing risk is high

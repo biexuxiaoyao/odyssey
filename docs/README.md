@@ -11,6 +11,7 @@
 
 ## Local Engineering Docs
 
+- `novel-plugin-architecture.md`
 - `planning/version-prioritized-todo.md`
 - `architecture/runtime-v0.1.md`
 - `requirements/epics-v0.1.md`

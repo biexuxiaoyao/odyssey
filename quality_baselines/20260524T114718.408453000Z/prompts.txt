@@ -1,0 +1,625 @@
+Revision Prompt Bundles
+
+1. ch03 砂锅 — 58.6/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-03-length:length, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+rewrite objectives:
+  - revise ch03《砂锅》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+  - P1/chapter_quality: 重修 ch03：补正文体量、KeyDetails 命中和 closure；当前 58.6。
+  - P2/chapter_quality: Revise ch03: improve words, key details and closure; current score 58.6.
+preserved facts:
+  - time: 初二上学期，冬天将至
+  - pov: 宋晚
+  - emotional target: 他第一次看她很久——因为她说'不觉得难闻'。
+  - beat type: undercurrent
+  - mono no aware: 同款砂锅同款缺口——命运早就在两个厨房里同时煮着苦味
+  - character: 宋晚 — 第一次去他家，说'不觉得难闻'——这句话改变了一切
+  - character: 江辞 — 第一次有人说不觉得他的味道难闻，看了她很久
+  - character: 江辞母亲 — 在煎药，手上烫伤旧疤，无意中提到儿子被孤立
+key details:
+  - 宋晚去江辞家借课堂笔记，老小区四楼没电梯，上楼闻到中药味越往上越浓
+  - 江辞母亲开门，砂锅在煤气灶上冒白汽——和宋晚家的一模一样，盖子有缺口
+  - 宋晚说：'这个味道我闻习惯了，不觉得难闻'
+  - 江辞站在门口看了她很久——不是看，是看穿
+  - 江辞母亲的手：常年煎药，关节粗大，有烫伤旧疤
+  - 母亲无意中提到江辞小学被孤立——'他有怪味'，说完就后悔
+  - 基石记忆：小学时的江辞，课间一个人坐在教室里，没人跟他同桌，老师把他安排在角落
+  - 那天晚上江辞在房间放《黑色幽默》盗版磁带，音质很差，没听完就关了
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+  - Release readiness risk no longer lists this priority category.
+  - Chapter score is >= 70 or no longer appears in the lowest chapter set.
+recheck hints:
+  - rerun quality report and inspect ch03 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第03章《砂锅》
+当前评分：58.6
+
+弱点原因：
+- length 19.9% below 70% minimum
+- closure 0.0% below 70% target
+- validator pass rate 64.7% below 80%
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-03-length/length
+- linked top risk package trp-04-character_arc/character_arc
+- linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-03-length:length
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+- trp-06-pacing:pacing
+
+改写目标：
+- revise ch03《砂锅》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+- P1/chapter_quality: 重修 ch03：补正文体量、KeyDetails 命中和 closure；当前 58.6。
+- P2/chapter_quality: Revise ch03: improve words, key details and closure; current score 58.6.
+
+必须保留的事实：
+- time: 初二上学期，冬天将至
+- pov: 宋晚
+- emotional target: 他第一次看她很久——因为她说'不觉得难闻'。
+- beat type: undercurrent
+- mono no aware: 同款砂锅同款缺口——命运早就在两个厨房里同时煮着苦味
+- character: 宋晚 — 第一次去他家，说'不觉得难闻'——这句话改变了一切
+- character: 江辞 — 第一次有人说不觉得他的味道难闻，看了她很久
+- character: 江辞母亲 — 在煎药，手上烫伤旧疤，无意中提到儿子被孤立
+- object: 砂锅 — 黑褐色陶罐，盖子有缺口，和宋晚家的一模一样
+- object: 盗版磁带 — 《黑色幽默》盗版，音质很差
+- object: 保温杯 — 保温杯在书包侧袋露出半截，靠在鞋柜边沿
+- thread: 药味联结 — active
+- thread: 江辞的退缩 — introduced
+
+关键细节：
+- 宋晚去江辞家借课堂笔记，老小区四楼没电梯，上楼闻到中药味越往上越浓
+- 江辞母亲开门，砂锅在煤气灶上冒白汽——和宋晚家的一模一样，盖子有缺口
+- 宋晚说：'这个味道我闻习惯了，不觉得难闻'
+- 江辞站在门口看了她很久——不是看，是看穿
+- 江辞母亲的手：常年煎药，关节粗大，有烫伤旧疤
+- 母亲无意中提到江辞小学被孤立——'他有怪味'，说完就后悔
+- 基石记忆：小学时的江辞，课间一个人坐在教室里，没人跟他同桌，老师把他安排在角落
+- 那天晚上江辞在房间放《黑色幽默》盗版磁带，音质很差，没听完就关了
+
+原始约束：
+- 母亲提到被孤立时只一句带过，说完立刻后悔并转移话题
+
+修订任务：
+- [rev-11-ch03-chapter_quality/P1/chapter_quality] 重修 ch03：补正文体量、KeyDetails 命中和 closure；当前 58.6。
+  acceptance: Release readiness risk no longer lists this priority category.
+- [rev-27-ch03-chapter_quality/P2/chapter_quality] Revise ch03: improve words, key details and closure; current score 58.6.
+  acceptance: Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+- Release readiness risk no longer lists this priority category.
+- Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+复验提示：
+- rerun quality report and inspect ch03 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun word-count quality report
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+
+
+2. ch06 信 — 62.7/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-03-length:length, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+rewrite objectives:
+  - revise ch06《信》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+  - P1/chapter_quality: 重修 ch06：补正文体量、KeyDetails 命中和 closure；当前 62.7。
+  - P2/chapter_quality: Revise ch06: improve words, key details and closure; current score 62.7.
+preserved facts:
+  - time: 初中毕业，2001年夏天
+  - pov: 宋晚
+  - emotional target: 读者知道这是写给她的。她不知道。
+  - beat type: undercurrent
+  - mono no aware: 一封信压在抽屉最底层，正面是意大利，背面是她不知道的药方
+  - character: 宋晚 — 初中毕业，收到信但以为不是写给她的，收起来了
+  - character: 江辞 — 偷偷把信放进她书包（隐含，不直接写）
+  - object: 信与药方 — 全书最重要伏笔——正面一句话，背面药方
+key details:
+  - 毕业，宋晚收拾书包发现里面有一封信，没贴邮票没写名字，白信封折得很整齐
+  - 信里一句话：'等我病好了，我跟你去意大利。'
+  - 背面是一张药方——手写的，字很小很工整
+  - 她不知道是谁写的，以为是写给别人的错放进她书包，收起来了，没问任何人
+  - 意大利——她有一次在宝塔路上随口说的，自己都忘了说过
+  - 药方是加减方：比他的少两味，减一味加一味，是按她的体质调的
+  - 他是给她备的——等冬天发作的时候用，她没注意到
+  - 这封信她一直留着，压在抽屉最底层，后来放进大学行李箱，后来放进婚后书房
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+  - Release readiness risk no longer lists this priority category.
+  - Chapter score is >= 70 or no longer appears in the lowest chapter set.
+recheck hints:
+  - rerun quality report and inspect ch06 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第06章《信》
+当前评分：62.7
+
+弱点原因：
+- length 15.8% below 70% minimum
+- closure 33.3% below 70% target
+- validator pass rate 58.8% below 80%
+- foreshadow risk is high
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-03-length/length
+- linked top risk package trp-04-character_arc/character_arc
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-03-length:length
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+- trp-06-pacing:pacing
+
+改写目标：
+- revise ch06《信》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+- P1/chapter_quality: 重修 ch06：补正文体量、KeyDetails 命中和 closure；当前 62.7。
+- P2/chapter_quality: Revise ch06: improve words, key details and closure; current score 62.7.
+
+必须保留的事实：
+- time: 初中毕业，2001年夏天
+- pov: 宋晚
+- emotional target: 读者知道这是写给她的。她不知道。
+- beat type: undercurrent
+- mono no aware: 一封信压在抽屉最底层，正面是意大利，背面是她不知道的药方
+- character: 宋晚 — 初中毕业，收到信但以为不是写给她的，收起来了
+- character: 江辞 — 偷偷把信放进她书包（隐含，不直接写）
+- object: 信与药方 — 全书最重要伏笔——正面一句话，背面药方
+- thread: 药味联结 — progressed
+- foreshadowing: 信封药方在第23章重读——她终于看清背面是他为她调的方子 — ch06 to ch23, planted
+
+关键细节：
+- 毕业，宋晚收拾书包发现里面有一封信，没贴邮票没写名字，白信封折得很整齐
+- 信里一句话：'等我病好了，我跟你去意大利。'
+- 背面是一张药方——手写的，字很小很工整
+- 她不知道是谁写的，以为是写给别人的错放进她书包，收起来了，没问任何人
+- 意大利——她有一次在宝塔路上随口说的，自己都忘了说过
+- 药方是加减方：比他的少两味，减一味加一味，是按她的体质调的
+- 他是给她备的——等冬天发作的时候用，她没注意到
+- 这封信她一直留着，压在抽屉最底层，后来放进大学行李箱，后来放进婚后书房
+
+原始约束：
+- 她困惑但不多想——收信的动作自然流畅，继续做自己的事——困惑本身即是情感状态
+
+修订任务：
+- [rev-13-ch06-chapter_quality/P1/chapter_quality] 重修 ch06：补正文体量、KeyDetails 命中和 closure；当前 62.7。
+  acceptance: Release readiness risk no longer lists this priority category.
+- [rev-30-ch06-chapter_quality/P2/chapter_quality] Revise ch06: improve words, key details and closure; current score 62.7.
+  acceptance: Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+- Release readiness risk no longer lists this priority category.
+- Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+复验提示：
+- rerun quality report and inspect ch06 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun word-count quality report
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+
+
+3. ch05 初三的倒计时 — 62.8/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-03-length:length, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+rewrite objectives:
+  - revise ch05《初三的倒计时》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+  - P1/chapter_quality: 重修 ch05：补正文体量、KeyDetails 命中和 closure；当前 62.8。
+  - P2/chapter_quality: Revise ch05: improve words, key details and closure; current score 62.8.
+preserved facts:
+  - time: 初三，2000年下半年
+  - pov: 宋晚+江辞
+  - emotional target: 毕业照。裙子。风。他在最后一排没看镜头。
+  - beat type: first_retreat
+  - mono no aware: 毕业照上他没看镜头，她不知道他在看她
+  - character: 宋晚 — 药量在减，想考市重点，毕业照穿蓝裙子
+  - character: 江辞 — 注意到她药味在消失，焦虑，毕业照没看镜头，日记上划掉一行字
+  - object: 日记本 — 第一次出现——写了一行字又划掉，纸都破了
+key details:
+  - 中考压力，她在意考去哪个高中，他在意她的药量减了
+  - 她对他说想考市重点——城东。初中在城西。他说'好'
+  - 毕业照那天她穿蓝裙子，风很大，吹起来时他闻到的苦味已经很淡了
+  - 他站在最后一排，她站第二排，快门按下时他没看镜头
+  - 那天晚上他在日记本上写了一行字又划掉，划得很重纸都破了——内容永不揭示
+  - 她的药量减少是父亲调整的——心脏在好转，他自己查了中药书认出了新药方少了一味苦药
+  - 周杰伦刚出道，班里有人抄歌词，他从来不抄
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+  - Release readiness risk no longer lists this priority category.
+  - Chapter score is >= 70 or no longer appears in the lowest chapter set.
+recheck hints:
+  - rerun quality report and inspect ch05 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第05章《初三的倒计时》
+当前评分：62.8
+
+弱点原因：
+- closure 0.0% below 70% target
+- key detail coverage 71.4% below 80%
+- validator pass rate 58.8% below 80%
+- foreshadow risk is high
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-03-length/length
+- linked top risk package trp-04-character_arc/character_arc
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-03-length:length
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+- trp-06-pacing:pacing
+
+改写目标：
+- revise ch05《初三的倒计时》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+- P1/chapter_quality: 重修 ch05：补正文体量、KeyDetails 命中和 closure；当前 62.8。
+- P2/chapter_quality: Revise ch05: improve words, key details and closure; current score 62.8.
+
+必须保留的事实：
+- time: 初三，2000年下半年
+- pov: 宋晚+江辞
+- emotional target: 毕业照。裙子。风。他在最后一排没看镜头。
+- beat type: first_retreat
+- mono no aware: 毕业照上他没看镜头，她不知道他在看她
+- character: 宋晚 — 药量在减，想考市重点，毕业照穿蓝裙子
+- character: 江辞 — 注意到她药味在消失，焦虑，毕业照没看镜头，日记上划掉一行字
+- object: 日记本 — 第一次出现——写了一行字又划掉，纸都破了
+- object: 保温杯 — 保温杯里已经没有药了——习惯性地伸手去拿
+- thread: 江辞的退缩 — active
+- foreshadowing: 日记本在第24章到宋晚手上，她摸到被划破的纸痕但永远不会知道写的是什么 — ch05 to ch24, planted
+
+关键细节：
+- 中考压力，她在意考去哪个高中，他在意她的药量减了
+- 她对他说想考市重点——城东。初中在城西。他说'好'
+- 毕业照那天她穿蓝裙子，风很大，吹起来时他闻到的苦味已经很淡了
+- 他站在最后一排，她站第二排，快门按下时他没看镜头
+- 那天晚上他在日记本上写了一行字又划掉，划得很重纸都破了——内容永不揭示
+- 她的药量减少是父亲调整的——心脏在好转，他自己查了中药书认出了新药方少了一味苦药
+- 周杰伦刚出道，班里有人抄歌词，他从来不抄
+
+原始约束：
+- 用纪实笔法写毕业照——风很大、头发吹乱、有人闭眼——还原1990年代毕业照的混乱与自然
+- 划掉的那行字内容永远留白——只描写划痕的力度和纸破裂的细节
+
+修订任务：
+- [rev-12-ch05-chapter_quality/P1/chapter_quality] 重修 ch05：补正文体量、KeyDetails 命中和 closure；当前 62.8。
+  acceptance: Release readiness risk no longer lists this priority category.
+- [rev-29-ch05-chapter_quality/P2/chapter_quality] Revise ch05: improve words, key details and closure; current score 62.8.
+  acceptance: Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+- Release readiness risk no longer lists this priority category.
+- Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+复验提示：
+- rerun quality report and inspect ch05 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun word-count quality report
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+
+
+4. ch04 两个人的冬天 — 62.9/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-03-length:length, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+rewrite objectives:
+  - revise ch04《两个人的冬天》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+  - P2/chapter_quality: Revise ch04: improve words, key details and closure; current score 62.9.
+preserved facts:
+  - time: 初二冬天
+  - pov: 宋晚+江辞
+  - emotional target: 他等她回来。准备了七天的那句话。并排走了很短一段路。
+  - beat type: warmth
+  - mono no aware: 七天准备三个字，说出来的时候梧桐叶正好掉在他肩上
+  - character: 宋晚 — 请假一周后回来，药味变淡了，说'习惯了'
+  - character: 江辞 — 一个人走了四天另一条路又回来，准备了七天那句'苦不苦'
+  - object: 保温杯 — 保温杯不在桌上——在他的桌上，蒸汽还往外冒
+key details:
+  - 宋晚心脏不舒服请假一周，在家躺了七天每天喝药
+  - 江辞一个人走宝塔路，发现走路变快了，不用等谁
+  - 他走了三天另一条路，第四天又走回宝塔路——另一条路没有梧桐树
+  - 她回来，保温杯里是父亲新配的药方，药味不一样，淡了一些
+  - 江辞进教室站在她桌子旁边，她抬头
+  - '苦不苦。'——这四个字他准备了七天
+  - '习惯了。'
+  - 他在她旁边的空位坐了一分钟，然后回了自己座位
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+  - Chapter score is >= 70 or no longer appears in the lowest chapter set.
+recheck hints:
+  - rerun quality report and inspect ch04 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第04章《两个人的冬天》
+当前评分：62.9
+
+弱点原因：
+- length 37.5% below 70% minimum
+- closure 0.0% below 70% target
+- validator pass rate 70.6% below 80%
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-03-length/length
+- linked top risk package trp-04-character_arc/character_arc
+- linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-03-length:length
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+- trp-06-pacing:pacing
+
+改写目标：
+- revise ch04《两个人的冬天》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+- P2/chapter_quality: Revise ch04: improve words, key details and closure; current score 62.9.
+
+必须保留的事实：
+- time: 初二冬天
+- pov: 宋晚+江辞
+- emotional target: 他等她回来。准备了七天的那句话。并排走了很短一段路。
+- beat type: warmth
+- mono no aware: 七天准备三个字，说出来的时候梧桐叶正好掉在他肩上
+- character: 宋晚 — 请假一周后回来，药味变淡了，说'习惯了'
+- character: 江辞 — 一个人走了四天另一条路又回来，准备了七天那句'苦不苦'
+- object: 保温杯 — 保温杯不在桌上——在他的桌上，蒸汽还往外冒
+- thread: 药味联结 — active
+- thread: 江辞的退缩 — active
+
+关键细节：
+- 宋晚心脏不舒服请假一周，在家躺了七天每天喝药
+- 江辞一个人走宝塔路，发现走路变快了，不用等谁
+- 他走了三天另一条路，第四天又走回宝塔路——另一条路没有梧桐树
+- 她回来，保温杯里是父亲新配的药方，药味不一样，淡了一些
+- 江辞进教室站在她桌子旁边，她抬头
+- '苦不苦。'——这四个字他准备了七天
+- '习惯了。'
+- 他在她旁边的空位坐了一分钟，然后回了自己座位
+- 她请假七天，他的保温杯在桌上但没怎么喝——一个人喝药什么都不想
+- 她药味变了，他注意到了，她不知道他注意到了
+
+原始约束：
+- 并排场景严格限制在一分钟以内
+
+修订任务：
+- [rev-28-ch04-chapter_quality/P2/chapter_quality] Revise ch04: improve words, key details and closure; current score 62.9.
+  acceptance: Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+- Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+复验提示：
+- rerun quality report and inspect ch04 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun word-count quality report
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+
+
+5. ch01 两个保温杯 — 64.9/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-03-length:length, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+rewrite objectives:
+  - revise ch01《两个保温杯》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+  - P1/pacing: Break low-momentum streak ch01-ch25.
+  - P2/chapter_quality: Revise ch01: improve words, key details and closure; current score 64.9.
+preserved facts:
+  - time: 1999年秋，初二重新分班
+  - pov: 宋晚
+  - emotional target: 让读者认识'药味'，但还不觉得温暖。是冷的、日常的。
+  - beat type: meeting
+  - mono no aware: 两个保温杯冒着热气，这是苦的，但还有人一起苦
+  - character: 宋晚 — 初二，12-13岁，瘦，皮肤偏白，嘴唇颜色浅，喝中药，被叫'药罐子'不辩解，走路不快
+  - character: 江辞 — 初二，不高，瘦，皮肤偏黄（长期吃药），眼睛安静不飘，不敢看她
+  - object: 保温杯 — 两人各有一个，超市最便宜的
+key details:
+  - 保温杯：深蓝色，旋盖，超市最便宜的那种
+  - 宋晚喝药皱眉，江辞喝药像喝水
+  - 放学路上化肥厂烟囱，白色烟，味道刺鼻，两人都没捂鼻子
+  - 他走在马路对面，隔了五米
+  - 她停下系鞋带，他就站在路边看梧桐树——她以为他讨厌她
+  - 宋晚小学三年级心脏手术，住院两个月，最好的朋友来一次就不再来了
+  - 母亲从来不问父亲什么时候回家——她学会：人走了就不要追
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+  - No low-momentum streak remains across the same chapter span.
+  - Chapter score is >= 70 or no longer appears in the lowest chapter set.
+recheck hints:
+  - rerun quality report and inspect ch01 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第01章《两个保温杯》
+当前评分：64.9
+
+弱点原因：
+- length 38.0% below 70% minimum
+- closure 0.0% below 70% target
+- foreshadow risk is high
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-03-length/length
+- linked top risk package trp-04-character_arc/character_arc
+- linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-03-length:length
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+- trp-06-pacing:pacing
+
+改写目标：
+- revise ch01《两个保温杯》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+- P1/pacing: Break low-momentum streak ch01-ch25.
+- P2/chapter_quality: Revise ch01: improve words, key details and closure; current score 64.9.
+
+必须保留的事实：
+- time: 1999年秋，初二重新分班
+- pov: 宋晚
+- emotional target: 让读者认识'药味'，但还不觉得温暖。是冷的、日常的。
+- beat type: meeting
+- mono no aware: 两个保温杯冒着热气，这是苦的，但还有人一起苦
+- character: 宋晚 — 初二，12-13岁，瘦，皮肤偏白，嘴唇颜色浅，喝中药，被叫'药罐子'不辩解，走路不快
+- character: 江辞 — 初二，不高，瘦，皮肤偏黄（长期吃药），眼睛安静不飘，不敢看她
+- object: 保温杯 — 两人各有一个，超市最便宜的
+- thread: 药味联结 — introduced
+- thread: 宋晚的不追问 — introduced
+- foreshadowing: 保温杯在第22章米兰广场作为路人随机物品重现 — ch01 to ch22, planted
+
+关键细节：
+- 保温杯：深蓝色，旋盖，超市最便宜的那种
+- 宋晚喝药皱眉，江辞喝药像喝水
+- 放学路上化肥厂烟囱，白色烟，味道刺鼻，两人都没捂鼻子
+- 他走在马路对面，隔了五米
+- 她停下系鞋带，他就站在路边看梧桐树——她以为他讨厌她
+- 宋晚小学三年级心脏手术，住院两个月，最好的朋友来一次就不再来了
+- 母亲从来不问父亲什么时候回家——她学会：人走了就不要追
+
+原始约束：
+- 聚焦此刻的动作和感知，拒绝指向未来的叙述句
+- 所有细节保持在当下经验范围内——不使用命运、预示等全知视角
+
+修订任务：
+- [rev-10-ch01-pacing/P1/pacing] Break low-momentum streak ch01-ch25.
+  acceptance: No low-momentum streak remains across the same chapter span.
+- [rev-26-ch01-chapter_quality/P2/chapter_quality] Revise ch01: improve words, key details and closure; current score 64.9.
+  acceptance: Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+- No low-momentum streak remains across the same chapter span.
+- Chapter score is >= 70 or no longer appears in the lowest chapter set.
+
+复验提示：
+- rerun quality report and inspect ch01 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun word-count quality report
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+

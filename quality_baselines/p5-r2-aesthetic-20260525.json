@@ -1,0 +1,405 @@
+{
+  "summary": {
+    "enabled": true,
+    "soft_risk_level": "low",
+    "top_strengths": [
+      {
+        "type": "silence_quality",
+        "chapter": "ch01",
+        "strength": "好沉默: intentional_restraint"
+      },
+      {
+        "type": "silence_quality",
+        "chapter": "ch02",
+        "strength": "好沉默: intentional_restraint"
+      },
+      {
+        "type": "silence_quality",
+        "chapter": "ch03",
+        "strength": "好沉默: intentional_restraint"
+      },
+      {
+        "type": "silence_quality",
+        "chapter": "ch04",
+        "strength": "好沉默: intentional_restraint"
+      },
+      {
+        "type": "silence_quality",
+        "chapter": "ch05",
+        "strength": "好沉默: intentional_restraint"
+      },
+      {
+        "type": "silence_quality",
+        "chapter": "ch06",
+        "strength": "好沉默: intentional_restraint"
+      },
+      {
+        "type": "silence_quality",
+        "chapter": "ch07",
+        "strength": "好沉默: intentional_restraint"
+      },
+      {
+        "type": "silence_quality",
+        "chapter": "ch08",
+        "strength": "好沉默: intentional_restraint"
+      }
+    ],
+    "top_debts": [],
+    "revision_task_count": 12
+  },
+  "risks": {
+    "silence": null,
+    "object": null,
+    "motif": null,
+    "correct_but_flat": null,
+    "echo": [
+      {
+        "id": "echo_structure/book/P1",
+        "type": "echo_structure",
+        "priority": "P2",
+        "confidence": 0.7,
+        "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+        "auto_repair_allowed": true,
+        "target_scope": "multi_chapter",
+        "allowed_change": "add_object_echo",
+        "forbidden_change": [
+          "直接表白",
+          "提前解释",
+          "强行外部事故"
+        ],
+        "preserve": [
+          "补动作证据",
+          "加物件回声",
+          "保留误读"
+        ],
+        "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+        "chapter_id": "book",
+        "summary": "强化回响结构，完成跨章呼应"
+      },
+      {
+        "id": "echo_structure/book/P2",
+        "type": "echo_structure",
+        "priority": "P2",
+        "confidence": 0.7,
+        "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+        "auto_repair_allowed": true,
+        "target_scope": "multi_chapter",
+        "allowed_change": "add_object_echo",
+        "forbidden_change": [
+          "直接表白",
+          "提前解释",
+          "强行外部事故"
+        ],
+        "preserve": [
+          "补动作证据",
+          "加物件回声",
+          "保留误读"
+        ],
+        "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+        "chapter_id": "book",
+        "summary": "强化回响结构，完成跨章呼应"
+      },
+      {
+        "id": "echo_structure/book/P3",
+        "type": "echo_structure",
+        "priority": "P2",
+        "confidence": 0.7,
+        "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+        "auto_repair_allowed": true,
+        "target_scope": "multi_chapter",
+        "allowed_change": "add_object_echo",
+        "forbidden_change": [
+          "直接表白",
+          "提前解释",
+          "强行外部事故"
+        ],
+        "preserve": [
+          "补动作证据",
+          "加物件回声",
+          "保留误读"
+        ],
+        "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+        "chapter_id": "book",
+        "summary": "强化回响结构，完成跨章呼应"
+      }
+    ]
+  },
+  "top_tasks": [
+    {
+      "id": "echo_structure/book/P1",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P2",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P3",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P4",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P5",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P6",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P7",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P8",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P9",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P10",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P11",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    },
+    {
+      "id": "echo_structure/book/P12",
+      "type": "echo_structure",
+      "priority": "P2",
+      "confidence": 0.7,
+      "risk_if_unfixed": "回响结构缺失，读者不会感受到时间流逝和情感嬗变",
+      "auto_repair_allowed": true,
+      "target_scope": "multi_chapter",
+      "allowed_change": "add_object_echo",
+      "forbidden_change": [
+        "直接表白",
+        "提前解释",
+        "强行外部事故"
+      ],
+      "preserve": [
+        "补动作证据",
+        "加物件回声",
+        "保留误读"
+      ],
+      "instruction": "加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。",
+      "chapter_id": "book",
+      "summary": "强化回响结构，完成跨章呼应"
+    }
+  ]
+}

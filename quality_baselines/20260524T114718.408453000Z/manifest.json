@@ -1,0 +1,17 @@
+{
+  "version": "quality_archive_v0",
+  "deterministic": true,
+  "generated_at": "2026-05-24T11:47:18.408453Z",
+  "input_hash": "6af87522e03993424e5c2d9b9aa5a6e89072d8db06f26aa7739188fd6b063390",
+  "chapters_dir": ".odyssey-data/zhongyaowei/chapters",
+  "report_version": "novel_quality_v0",
+  "archive_files": [
+    "novel_quality_report.json",
+    "summary.txt",
+    "revision.txt",
+    "packages.txt",
+    "weak-chapters.txt",
+    "prompts.txt",
+    "manifest.json"
+  ]
+}

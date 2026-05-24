@@ -1,0 +1,238 @@
+Top Risk Revision Packages
+Overall baseline: 77.0/100
+
+[trp-01-closure/P0/closure]
+Target chapters: ch04, ch11, ch14, ch16, ch19
+Chapter span: ch01-ch25
+Why now: Closure is the current revision priority: average closure 57.7% is below the 70% repair line.
+Required tasks:
+  - [rev-category-closure/P0/closure] Clear 2 queued closure revision signals in priority order.
+  - [rev-01-global-closure/P0/closure] Repair chapter closure below recommended line; current average 57.7%.
+  - [rev-02-global-closure/P0/closure] 逐章修复 closure 为 0 或低于建议线的章节，优先补关系推进和线索闭环。
+Acceptance criteria:
+  - average closure score reaches >= 70%
+  - no first-batch weak chapter remains closure-critical
+  - No closure task remains above P2 priority after re-evaluation.
+  - Average closure score is >= 70% and no closure-critical chapter remains first in repair queue.
+  - Release readiness risk no longer lists this priority category.
+Recheck hints:
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+Prompt bundle:
+你是跨章修订包执行编辑。请执行修订包 trp-01-closure（P0/closure），保持 deterministic 修订说明，不调用真实LLM。
+目标章节：ch04, ch11, ch14, ch16, ch19
+章节跨度：ch01-ch25
+为什么现在修：Closure is the current revision priority: average closure 57.7% is below the 70% repair line.
+
+必做修订：
+- [rev-category-closure/P0/closure] Clear 2 queued closure revision signals in priority order.；验收：No closure task remains above P2 priority after re-evaluation.
+- [rev-01-global-closure/P0/closure] Repair chapter closure below recommended line; current average 57.7%.；验收：Average closure score is >= 70% and no closure-critical chapter remains first in repair queue.
+- [rev-02-global-closure/P0/closure] 逐章修复 closure 为 0 或低于建议线的章节，优先补关系推进和线索闭环。；验收：Release readiness risk no longer lists this priority category.
+
+验收标准：
+- average closure score reaches >= 70%
+- no first-batch weak chapter remains closure-critical
+- No closure task remains above P2 priority after re-evaluation.
+- Average closure score is >= 70% and no closure-critical chapter remains first in repair queue.
+- Release readiness risk no longer lists this priority category.
+
+复验提示：
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+
+执行约束：只输出可交给外部写作工具的修订任务；不改变 FSM、retry、re-drive 或 FinalAuditReport.Passed 语义；保持 soft gate；保留中文正文、人物状态、物件归属、伏笔回收章节与已定义认知边界。
+
+
+[trp-02-final_audit/P0/final_audit]
+Target chapters: ch04, ch11, ch14, ch16, ch19
+Chapter span: ch01-ch25
+Why now: Final audit has 10 open issues and passed=false, so audit cleanup must precede polish.
+Required tasks:
+  - [rev-category-final_audit/P0/final_audit] Clear 2 queued final_audit revision signals in priority order.
+  - [rev-03-global-final_audit/P0/final_audit] Resolve final audit open issues; current count 10.
+  - [rev-04-global-final_audit/P0/final_audit] 清理 final audit open issues，尤其是 unresolved threads / foreshadowing / belief drift。
+Acceptance criteria:
+  - final audit issue count reaches zero
+  - FinalAuditReport.Passed semantics are unchanged
+  - No final_audit task remains above P2 priority after re-evaluation.
+  - Final audit issue count reaches zero without changing FinalAuditReport.Passed semantics.
+  - Release readiness risk no longer lists this priority category.
+  - baseline final-audit delta closes from -10 to 0
+Recheck hints:
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+  - confirm soft gate remains descriptive only
+Prompt bundle:
+你是跨章修订包执行编辑。请执行修订包 trp-02-final_audit（P0/final_audit），保持 deterministic 修订说明，不调用真实LLM。
+目标章节：ch04, ch11, ch14, ch16, ch19
+章节跨度：ch01-ch25
+为什么现在修：Final audit has 10 open issues and passed=false, so audit cleanup must precede polish.
+
+必做修订：
+- [rev-category-final_audit/P0/final_audit] Clear 2 queued final_audit revision signals in priority order.；验收：No final_audit task remains above P2 priority after re-evaluation.
+- [rev-03-global-final_audit/P0/final_audit] Resolve final audit open issues; current count 10.；验收：Final audit issue count reaches zero without changing FinalAuditReport.Passed semantics.
+- [rev-04-global-final_audit/P0/final_audit] 清理 final audit open issues，尤其是 unresolved threads / foreshadowing / belief drift。；验收：Release readiness risk no longer lists this priority category.
+
+验收标准：
+- final audit issue count reaches zero
+- FinalAuditReport.Passed semantics are unchanged
+- No final_audit task remains above P2 priority after re-evaluation.
+- Final audit issue count reaches zero without changing FinalAuditReport.Passed semantics.
+- Release readiness risk no longer lists this priority category.
+- baseline final-audit delta closes from -10 to 0
+
+复验提示：
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+
+执行约束：只输出可交给外部写作工具的修订任务；不改变 FSM、retry、re-drive 或 FinalAuditReport.Passed 语义；保持 soft gate；保留中文正文、人物状态、物件归属、伏笔回收章节与已定义认知边界。
+
+
+[trp-04-character_arc/P1/character_arc]
+Target chapters: ch04, ch11, ch14, ch15, ch16, ch18, ch19, ch24
+Chapter span: ch01-ch25
+Why now: Character arc score 82.0/100 with 1 stalled arcs creates cross-chapter agency risk.
+Required tasks:
+  - [rev-category-character_arc/P1/character_arc] Clear 2 queued character_arc revision signals in priority order.
+  - [rev-05-global-character_arc/P1/character_arc] 修复人物弧线：总分 82.0，停滞弧线 1 条。
+  - [rev-20-global-character_arc/P2/character_arc] Repair 苏念北 arc: strengthen agency, choice and causal growth.
+Acceptance criteria:
+  - character arc risk is low or no stalled arc remains first-priority
+  - agency, choice and causal growth signals improve in target chapters
+  - No character_arc task remains above P2 priority after re-evaluation.
+  - Release readiness risk no longer lists this priority category.
+  - Character arc risk is low or choice/growth scores rise above stall thresholds.
+Recheck hints:
+  - rerun character arc review
+  - inspect stalled_character_arcs
+  - check agency/choice/growth notes on target chapters
+Prompt bundle:
+你是跨章修订包执行编辑。请执行修订包 trp-04-character_arc（P1/character_arc），保持 deterministic 修订说明，不调用真实LLM。
+目标章节：ch04, ch11, ch14, ch15, ch16, ch18, ch19, ch24
+章节跨度：ch01-ch25
+为什么现在修：Character arc score 82.0/100 with 1 stalled arcs creates cross-chapter agency risk.
+
+必做修订：
+- [rev-category-character_arc/P1/character_arc] Clear 2 queued character_arc revision signals in priority order.；验收：No character_arc task remains above P2 priority after re-evaluation.
+- [rev-05-global-character_arc/P1/character_arc] 修复人物弧线：总分 82.0，停滞弧线 1 条。；验收：Release readiness risk no longer lists this priority category.
+- [rev-20-global-character_arc/P2/character_arc] Repair 苏念北 arc: strengthen agency, choice and causal growth.；验收：Character arc risk is low or choice/growth scores rise above stall thresholds.
+
+验收标准：
+- character arc risk is low or no stalled arc remains first-priority
+- agency, choice and causal growth signals improve in target chapters
+- No character_arc task remains above P2 priority after re-evaluation.
+- Release readiness risk no longer lists this priority category.
+- Character arc risk is low or choice/growth scores rise above stall thresholds.
+
+复验提示：
+- rerun character arc review
+- inspect stalled_character_arcs
+- check agency/choice/growth notes on target chapters
+
+执行约束：只输出可交给外部写作工具的修订任务；不改变 FSM、retry、re-drive 或 FinalAuditReport.Passed 语义；保持 soft gate；保留中文正文、人物状态、物件归属、伏笔回收章节与已定义认知边界。
+
+
+[trp-05-foreshadow_payoff/P1/foreshadow_payoff]
+Target chapters: ch01, ch02, ch04, ch05, ch06, ch11, ch14, ch16, ch19, ch20, ch21, ch22
+Chapter span: ch20-ch25
+Why now: Foreshadow payoff score 63.8/100 with 5 underpaid shadows leaves reader-contract risk.
+Required tasks:
+  - [rev-category-foreshadow_payoff/P1/foreshadow_payoff] Clear 6 queued foreshadow_payoff revision signals in priority order.
+  - [rev-06-global-foreshadow_payoff/P1/foreshadow_payoff] 修复伏笔回报：总分 63.8，未充分回报 5 条。
+  - [rev-13-ch21-foreshadow_payoff/P1/foreshadow_payoff] ch21 : Pay off foreshadowing "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上" at ch21.
+  - [rev-14-ch22-foreshadow_payoff/P1/foreshadow_payoff] ch22 : Pay off foreshadowing "保温杯在第22章米兰广场作为路人随机物品重现" at ch22.
+  - [rev-16-ch23-foreshadow_payoff/P1/foreshadow_payoff] ch23 : Pay off foreshadowing "信封药方在第23章重读——她终于看清背面是他为她调的方子" at ch23.
+  - [rev-18-ch24-foreshadow_payoff/P1/foreshadow_payoff] ch24 : Pay off foreshadowing "日记本在第24章到宋晚手上，她摸到被划破的纸痕但永远不会知道写的是什么" at ch24.
+Acceptance criteria:
+  - underpaid foreshadowing no longer appears as high risk
+  - setup, reveal timing and emotional payoff all reach low-risk range
+  - No foreshadow_payoff task remains above P2 priority after re-evaluation.
+  - Release readiness risk no longer lists this priority category.
+  - Setup, reveal timing and emotional payoff all reach low-risk range.
+Recheck hints:
+  - rerun foreshadow payoff review
+  - inspect underpaid_shadows
+  - confirm setup and payoff chapters remain consistent
+Prompt bundle:
+你是跨章修订包执行编辑。请执行修订包 trp-05-foreshadow_payoff（P1/foreshadow_payoff），保持 deterministic 修订说明，不调用真实LLM。
+目标章节：ch01, ch02, ch04, ch05, ch06, ch11, ch14, ch16, ch19, ch20, ch21, ch22
+章节跨度：ch20-ch25
+为什么现在修：Foreshadow payoff score 63.8/100 with 5 underpaid shadows leaves reader-contract risk.
+
+必做修订：
+- [rev-category-foreshadow_payoff/P1/foreshadow_payoff] Clear 6 queued foreshadow_payoff revision signals in priority order.；验收：No foreshadow_payoff task remains above P2 priority after re-evaluation.
+- [rev-06-global-foreshadow_payoff/P1/foreshadow_payoff] 修复伏笔回报：总分 63.8，未充分回报 5 条。；验收：Release readiness risk no longer lists this priority category.
+- [rev-13-ch21-foreshadow_payoff/P1/foreshadow_payoff] Pay off foreshadowing "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上" at ch21.；验收：Setup, reveal timing and emotional payoff all reach low-risk range.
+- [rev-14-ch22-foreshadow_payoff/P1/foreshadow_payoff] Pay off foreshadowing "保温杯在第22章米兰广场作为路人随机物品重现" at ch22.；验收：Setup, reveal timing and emotional payoff all reach low-risk range.
+- [rev-16-ch23-foreshadow_payoff/P1/foreshadow_payoff] Pay off foreshadowing "信封药方在第23章重读——她终于看清背面是他为她调的方子" at ch23.；验收：Setup, reveal timing and emotional payoff all reach low-risk range.
+- [rev-18-ch24-foreshadow_payoff/P1/foreshadow_payoff] Pay off foreshadowing "日记本在第24章到宋晚手上，她摸到被划破的纸痕但永远不会知道写的是什么" at ch24.；验收：Setup, reveal timing and emotional payoff all reach low-risk range.
+
+验收标准：
+- underpaid foreshadowing no longer appears as high risk
+- setup, reveal timing and emotional payoff all reach low-risk range
+- No foreshadow_payoff task remains above P2 priority after re-evaluation.
+- Release readiness risk no longer lists this priority category.
+- Setup, reveal timing and emotional payoff all reach low-risk range.
+
+复验提示：
+- rerun foreshadow payoff review
+- inspect underpaid_shadows
+- confirm setup and payoff chapters remain consistent
+
+执行约束：只输出可交给外部写作工具的修订任务；不改变 FSM、retry、re-drive 或 FinalAuditReport.Passed 语义；保持 soft gate；保留中文正文、人物状态、物件归属、伏笔回收章节与已定义认知边界。
+
+
+[trp-06-pacing/P1/pacing]
+Target chapters: ch01, ch02, ch03, ch04, ch05, ch06, ch07, ch08, ch09, ch10, ch11, ch12
+Chapter span: ch01-ch25
+Why now: Pacing score 25.2/100 with 1 low-momentum streaks blocks revision readiness.
+Required tasks:
+  - [rev-category-pacing/P1/pacing] Clear 5 queued pacing revision signals in priority order.
+  - [rev-07-global-pacing/P1/pacing] 修复节奏：总分 25.2，低动量连续段 1 个。
+  - [rev-08-ch01-pacing/P1/pacing] ch01 : Break low-momentum streak ch01-ch25.
+  - [rev-11-ch20-pacing/P1/pacing] ch20 宋晚离婚: Strengthen chapter momentum for ch20.
+  - [rev-15-ch22-pacing/P1/pacing] ch22 米兰大教堂: Strengthen chapter momentum for ch22.
+  - [rev-17-ch23-pacing/P1/pacing] ch23 药方: Strengthen chapter momentum for ch23.
+Acceptance criteria:
+  - no low-momentum streak remains across the same chapter span
+  - weakest pacing chapters reach momentum score >= 55
+  - No pacing task remains above P2 priority after re-evaluation.
+  - Release readiness risk no longer lists this priority category.
+  - No low-momentum streak remains across the same chapter span.
+  - Momentum score is >= 55 and summary/repetition risks are below medium thresholds.
+Recheck hints:
+  - rerun pacing review
+  - inspect low_momentum_streaks
+  - check event/emotional/dialogue density on target span
+Prompt bundle:
+你是跨章修订包执行编辑。请执行修订包 trp-06-pacing（P1/pacing），保持 deterministic 修订说明，不调用真实LLM。
+目标章节：ch01, ch02, ch03, ch04, ch05, ch06, ch07, ch08, ch09, ch10, ch11, ch12
+章节跨度：ch01-ch25
+为什么现在修：Pacing score 25.2/100 with 1 low-momentum streaks blocks revision readiness.
+
+必做修订：
+- [rev-category-pacing/P1/pacing] Clear 5 queued pacing revision signals in priority order.；验收：No pacing task remains above P2 priority after re-evaluation.
+- [rev-07-global-pacing/P1/pacing] 修复节奏：总分 25.2，低动量连续段 1 个。；验收：Release readiness risk no longer lists this priority category.
+- [rev-08-ch01-pacing/P1/pacing] Break low-momentum streak ch01-ch25.；验收：No low-momentum streak remains across the same chapter span.
+- [rev-11-ch20-pacing/P1/pacing] Strengthen chapter momentum for ch20.；验收：Momentum score is >= 55 and summary/repetition risks are below medium thresholds.
+- [rev-15-ch22-pacing/P1/pacing] Strengthen chapter momentum for ch22.；验收：Momentum score is >= 55 and summary/repetition risks are below medium thresholds.
+- [rev-17-ch23-pacing/P1/pacing] Strengthen chapter momentum for ch23.；验收：Momentum score is >= 55 and summary/repetition risks are below medium thresholds.
+
+验收标准：
+- no low-momentum streak remains across the same chapter span
+- weakest pacing chapters reach momentum score >= 55
+- No pacing task remains above P2 priority after re-evaluation.
+- Release readiness risk no longer lists this priority category.
+- No low-momentum streak remains across the same chapter span.
+- Momentum score is >= 55 and summary/repetition risks are below medium thresholds.
+
+复验提示：
+- rerun pacing review
+- inspect low_momentum_streaks
+- check event/emotional/dialogue density on target span
+
+执行约束：只输出可交给外部写作工具的修订任务；不改变 FSM、retry、re-drive 或 FinalAuditReport.Passed 语义；保持 soft gate；保留中文正文、人物状态、物件归属、伏笔回收章节与已定义认知边界。
+

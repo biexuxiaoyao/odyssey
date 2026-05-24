@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/odyssey-ai/odyssey/examples/plugins/novel"
+	domainnovel "github.com/odyssey-ai/odyssey/internal/domain/novel"
 )
 
 func main() {
@@ -25,7 +26,7 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("odyssey-novel-quality", flag.ContinueOnError)
 	chaptersDir := flags.String("chapters", ".odyssey-data/zhongyaowei/chapters", "directory containing ch01.txt ... ch25.txt")
 	output := flags.String("out", "", "output path for novel_quality_report.json; stdout when empty")
-	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, or brief")
+	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, or reader-panel-llm")
 	beforePath := flags.String("before", "", "before novel_quality_report.json for baseline-diff")
 	afterPath := flags.String("after", "", "after novel_quality_report.json for baseline-diff")
 	archive := flags.Bool("archive", false, "write timestamped quality baseline archive")
@@ -75,6 +76,26 @@ func run(ctx context.Context, args []string) error {
 		data = []byte(formatPrompts(report))
 	case "brief":
 		data = []byte(formatBriefs(report))
+	case "reader-panel":
+		data = []byte(formatReaderPanel(report))
+	case "reader-panel-llm":
+		llmPanel, err := runReaderPanelLLM(ctx, *chaptersDir)
+		if err != nil {
+			return err
+		}
+		out := struct {
+			Review  domainnovel.ReaderPanelReview `json:"review"`
+			Context *domainnovel.AestheticSummary `json:"aesthetic_context,omitempty"`
+		}{
+			Review:  *llmPanel,
+			Context: report.AestheticSummary,
+		}
+		data, err = json.MarshalIndent(out, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal reader panel: %w", err)
+		}
+	case "aesthetic":
+		data = []byte(formatAesthetic(report))
 	default:
 		return fmt.Errorf("unknown format %q", *format)
 	}
@@ -780,4 +801,96 @@ func readChapters(dir string) ([]string, error) {
 		chapters = append(chapters, string(data))
 	}
 	return chapters, nil
+}
+
+// aestheticRiskGroup categorises revision tasks by finding type for CLI display.
+type aestheticRiskGroup struct {
+	Silence        []domainnovel.IntentRevisionTask `json:"silence"`
+	Object         []domainnovel.IntentRevisionTask `json:"object"`
+	Motif          []domainnovel.IntentRevisionTask `json:"motif"`
+	CorrectButFlat []domainnovel.IntentRevisionTask `json:"correct_but_flat"`
+	Echo           []domainnovel.IntentRevisionTask `json:"echo"`
+}
+
+// aestheticOutput is the JSON structure for the -format aesthetic CLI output.
+type aestheticOutput struct {
+	Summary  *domainnovel.AestheticSummary    `json:"summary"`
+	Risks    aestheticRiskGroup               `json:"risks"`
+	TopTasks []domainnovel.IntentRevisionTask `json:"top_tasks"`
+}
+
+func formatAesthetic(report novel.NovelQualityReport) string {
+	if report.AestheticSummary == nil || !report.AestheticSummary.Enabled {
+		return "{\"error\":\"aesthetic review not enabled\"}\n"
+	}
+
+	tasks := report.AestheticRevisionTasks
+
+	risks := aestheticRiskGroup{}
+	for _, task := range tasks {
+		switch task.Type {
+		case domainnovel.FindingSilenceEvidence, domainnovel.FindingSilenceQuality:
+			risks.Silence = append(risks.Silence, task)
+		case domainnovel.FindingObjectWeight:
+			risks.Object = append(risks.Object, task)
+		case domainnovel.FindingMotifProgression:
+			risks.Motif = append(risks.Motif, task)
+		case domainnovel.FindingCorrectButFlat:
+			risks.CorrectButFlat = append(risks.CorrectButFlat, task)
+		case domainnovel.FindingEchoStructure:
+			risks.Echo = append(risks.Echo, task)
+		}
+	}
+	risks.Silence = firstNIntentTasks(risks.Silence, 3)
+	risks.Object = firstNIntentTasks(risks.Object, 3)
+	risks.Motif = firstNIntentTasks(risks.Motif, 3)
+	risks.CorrectButFlat = firstNIntentTasks(risks.CorrectButFlat, 3)
+	risks.Echo = firstNIntentTasks(risks.Echo, 3)
+
+	out := aestheticOutput{
+		Summary:  report.AestheticSummary,
+		Risks:    risks,
+		TopTasks: tasks,
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return fmt.Sprintf("{\"error\":%q}\n", err.Error())
+	}
+	return string(data)
+}
+
+func formatReaderPanel(report novel.NovelQualityReport) string {
+	review := domainnovel.DefaultDryRunReview()
+
+	type readerPanelOutput struct {
+		Review  domainnovel.ReaderPanelReview `json:"review"`
+		Context *domainnovel.AestheticSummary `json:"aesthetic_context,omitempty"`
+	}
+
+	out := readerPanelOutput{
+		Review:  review,
+		Context: report.AestheticSummary,
+	}
+
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return fmt.Sprintf("{\"error\":%q}\n", err.Error())
+	}
+	return string(data)
+}
+
+func firstNIntentTasks(tasks []domainnovel.IntentRevisionTask, n int) []domainnovel.IntentRevisionTask {
+	if len(tasks) < n {
+		return tasks
+	}
+	return tasks[:n]
+}
+
+func runReaderPanelLLM(ctx context.Context, chaptersDir string) (*domainnovel.ReaderPanelReview, error) {
+	llm := domainnovel.NewAPILLM()
+	chapters, err := readChapters(chaptersDir)
+	if err != nil {
+		return nil, fmt.Errorf("read chapters: %w", err)
+	}
+	return domainnovel.RunReaderPanelLLM(ctx, llm, domainnovel.AllChapters, chapters)
 }
