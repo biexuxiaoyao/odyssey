@@ -315,7 +315,7 @@ func (o *AestheticReviewOrchestrator) BuildSummaryFromReviewsWithProseScore(revi
 
 	chapterDefScore := chapterDefAestheticScore(riskLevel, len(strengths), len(debts), len(tasks))
 	proseGroundedScore = clampScore(proseGroundedScore)
-	aestheticScore := clampScore(chapterDefScore*0.8 + proseGroundedScore*0.2)
+	aestheticScore := clampScore(chapterDefScore*0.5 + proseGroundedScore*0.5)
 
 	return AestheticSummary{
 		Enabled:            true,
