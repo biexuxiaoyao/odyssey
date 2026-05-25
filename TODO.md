@@ -989,9 +989,12 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 
 ---
 
-## 下一阶段 TODO — v0.5.1 质量可信度提升阶段
+## 下一阶段 TODO — v0.5.1 质量可信度提升阶段 [已完成并归档 2026-05-25]
 
 > 目标: 不再只扩大 evaluator 数量，而是提升现有质量栈的可信度、可复跑性和 prose 语义对齐度。
+> 版本: v0.5.1 — 按 Codex 优先级顺序（P3 落分 → P4 闭环 → closure → P5）完成 4 项任务
+> CC 工蜂 4 批次（各 35 轮 max_turns），12 文件 +1,289/-82 行，24/24 测试全绿
+> 最终评核: Overall 78.23（超过 v0.4.5 基线 77.0），All Tests PASS
 
 ### P0-1 修订闭环可靠性加固：计划闭环 ≠ 修文闭环
 
