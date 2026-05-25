@@ -56,8 +56,10 @@ type NovelQualityReport struct {
 	WeakChapterRepairOrder   *WeakChapterRepairOrder    `json:"weak_chapter_repair_order,omitempty"`
 	RevisionPromptBundles    []RevisionPromptBundle     `json:"revision_prompt_bundles,omitempty"`
 	BaselineDiff             *RevisionBaselineDiff      `json:"revision_baseline_diff,omitempty"`
+	RevisionLoop             *RevisionLoopArtifact      `json:"revision_loop,omitempty"`
 	AestheticSummary         *AestheticSummary          `json:"aesthetic_summary,omitempty"`
 	AestheticRevisionTasks   []IntentRevisionTask       `json:"aesthetic_revision_tasks,omitempty"`
+	ReaderSignals            *ReaderSignalSummary       `json:"reader_signals,omitempty"`
 	Chapters                 []ChapterQualityReport     `json:"chapters"`
 	Recommendations          []QualityRecommendation    `json:"recommendations"`
 	Summary                  string                     `json:"summary"`
@@ -367,6 +369,8 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.ForeshadowPayoff = p.EvaluateForeshadowPayoffReview(report)
 	qualityReport.PacingReview = p.EvaluatePacingReview(chapters)
 	qualityReport.AestheticSummary, qualityReport.AestheticRevisionTasks = p.runAestheticReview()
+	readerSignals := NormalizeReaderPanelReview(nil)
+	qualityReport.ReaderSignals = &readerSignals
 
 	// Truncate report-level tasks to top N; full tasks live only in the artifact bundle.
 	const defaultAestheticTopN = 20
@@ -389,6 +393,7 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.RevisionPlan = BuildRevisionPlan(qualityReport)
 	qualityReport.RevisionRepairQueue = BuildRevisionRepairQueue(qualityReport)
 	qualityReport.BaselineDiff = BuildRevisionBaselineDiff(qualityReport)
+	qualityReport.RevisionLoop = BuildRevisionLoopArtifact(qualityReport)
 	qualityReport.TopRiskPackages = BuildTopRiskRevisionPackages(qualityReport)
 	qualityReport.ChapterRepairBriefs = p.BuildChapterRepairBriefs(qualityReport, 5)
 	qualityReport.WeakChapterRepairOrder = BuildWeakChapterRepairOrder(qualityReport)

@@ -50,6 +50,7 @@ type ReleaseReadinessSignals struct {
 	RelationshipArcRisk    string  `json:"relationship_arc_risk"`
 	StyleConsistencyScore  float64 `json:"style_consistency_score"`
 	StyleConsistencyRisk   string  `json:"style_consistency_risk"`
+	LanguageLayerScore     float64 `json:"language_layer_score,omitempty"`
 	MotifContinuityScore   float64 `json:"motif_continuity_score"`
 	MotifContinuityRisk    string  `json:"motif_continuity_risk"`
 	StructuralScore        float64 `json:"structural_score"`
@@ -61,6 +62,9 @@ type ReleaseReadinessSignals struct {
 	PacingScore            float64 `json:"pacing_score"`
 	PacingRisk             string  `json:"pacing_risk"`
 	QualityGateStatus      string  `json:"quality_gate_status"`
+	ReaderRisk             string  `json:"reader_risk,omitempty"`
+	ReaderConfidence       string  `json:"reader_confidence,omitempty"`
+	ReaderDebt             int     `json:"reader_debt,omitempty"`
 }
 
 func BuildReleaseReadinessReview(report NovelQualityReport) *ReleaseReadinessReview {
@@ -94,6 +98,7 @@ func BuildReleaseReadinessReview(report NovelQualityReport) *ReleaseReadinessRev
 	if report.StyleConsistency != nil {
 		signals.StyleConsistencyScore = report.StyleConsistency.OverallScore
 		signals.StyleConsistencyRisk = report.StyleConsistency.StyleRisk
+		signals.LanguageLayerScore = report.StyleConsistency.LanguageLayerScore
 	} else {
 		signals.StyleConsistencyScore = 100
 		signals.StyleConsistencyRisk = "low"
@@ -132,6 +137,11 @@ func BuildReleaseReadinessReview(report NovelQualityReport) *ReleaseReadinessRev
 	} else {
 		signals.PacingScore = 100
 		signals.PacingRisk = "low"
+	}
+	if report.ReaderSignals != nil {
+		signals.ReaderRisk = report.ReaderSignals.ReaderRisk
+		signals.ReaderConfidence = report.ReaderSignals.ReaderConfidence
+		signals.ReaderDebt = report.ReaderSignals.ReaderDebt
 	}
 
 	review := &ReleaseReadinessReview{
@@ -245,6 +255,9 @@ func releaseReadinessRisks(signals ReleaseReadinessSignals) []ReleaseReadinessRi
 	if signals.PacingRisk != "" && signals.PacingRisk != "low" {
 		risks = append(risks, ReleaseReadinessRisk{Severity: riskSeverity(signals.PacingRisk), Category: "pacing", Message: fmt.Sprintf("节奏风险为 %s。", signals.PacingRisk)})
 	}
+	if signals.ReaderRisk != "" && signals.ReaderRisk != "low" {
+		risks = append(risks, ReleaseReadinessRisk{Severity: riskSeverity(signals.ReaderRisk), Category: "reader_panel", Message: fmt.Sprintf("reader panel 风险为 %s，confidence=%s，debt=%d（warning signal，不改变 hard fail 语义）。", signals.ReaderRisk, signals.ReaderConfidence, signals.ReaderDebt)})
+	}
 	sort.SliceStable(risks, func(i, j int) bool { return riskRank(risks[i].Severity) > riskRank(risks[j].Severity) })
 	if len(risks) > 5 {
 		return risks[:5]
@@ -282,6 +295,9 @@ func releaseRevisionPriorities(report NovelQualityReport, signals ReleaseReadine
 	}
 	if report.PacingReview != nil && report.PacingReview.PacingRisk != "low" {
 		priorities = append(priorities, RevisionPriority{Priority: "P1", Category: "pacing", Action: fmt.Sprintf("修复节奏：总分 %.1f，低动量连续段 %d 个。", report.PacingReview.OverallScore, len(report.PacingReview.LowMomentumStreaks))})
+	}
+	if signals.ReaderRisk != "" && signals.ReaderRisk != "low" {
+		priorities = append(priorities, RevisionPriority{Priority: "P2", Category: "reader_panel", Action: fmt.Sprintf("复核 reader-derived soft debt：risk=%s confidence=%s debt=%d；先作为 warning/revision priority，不作为 hard fail。", signals.ReaderRisk, signals.ReaderConfidence, signals.ReaderDebt)})
 	}
 	if report.AffectiveQuality != nil {
 		for _, chapter := range weakestAffectiveChapters(report.AffectiveQuality.ChapterReports, 3) {
