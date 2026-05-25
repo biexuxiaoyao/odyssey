@@ -956,55 +956,182 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 
 ---
 
-## v0.5.0 闭环完成阶段
+## v0.5.0 闭环完成阶段 [已完成并归档 2026-05-25]
 
-> 来源: Codex + CC 双模型第二轮独立评估报告
-> 日期: 2026-05-25
-> 修复评估: G1(P3 nil) ✅实质 / G2(P5 不入分) ✅实质 / G3(修订半闭环) ⚠️半实质(apply 是 no-op)
+> 来源: CC V2 + Codex V2 独立评估综合
+> 评估范围: `655ec42..96244c5`（29 commits / 3 天）
+> 当前共同确认的质量基线: `Overall=76.71`、`Closure Avg=64.39%`、`Validator Pass Rate=64.47%`、`Final Audit Open Issues=5`
 
-### 双模型第二轮评估共识
+### 已归档结论
 
-Codex 和 CC 独立评估一致认为：
+- `v0.5.0-1 applyRevisionPackages` 已从空存根推进为真实实现，落点在 `internal/domain/novel/revision_loop.go:469-560`；闭环链路已具备 `eval -> package -> apply -> rerun -> compare -> next round` 骨架。
+- `v0.5.0-2 Reader Panel` 已恢复为 `LLM 主路径 + deterministic fallback`，落点在 `internal/domain/novel/quality_evaluator.go:387-413` 与 `internal/domain/novel/reader_panel_llm.go`。
+- `v0.5.0-3 权重再平衡` 已完成，当前 `novelQualityScore` 位于 `internal/domain/novel/quality_evaluator.go:703-712`，9 维权重和为 `1.0`，故事维度已高于单独 validator 显式权重。
+- `P5 + structural fixes` 已显著降低误报噪声；CC 报告确认 dramatic irony error clusters `18 -> 5`，Codex 报告确认 quality CLI 复跑数据稳定。
 
-| 维度 | Codex | CC | 共识 |
-|------|-------|-----|------|
-| G1/G2 修复质量 | 实质性好 | 实质性好 | ✅ |
-| G3 修复质量 | apply 空存根 | apply 是 no-op | ⚠️ 半实质 |
-| 最大仍存缺口 | applyRevisionPackages 空存根 | applyRevisionPackages 空存根 | **P0** |
-| 读者面板 | 4 条规则信号极弱 | 退化关键词 | **P1** |
-| 权重 | 0.28 Validator vs 0.15 故事维度 | 规则比故事重要 5.6 倍 | **P1** 重平衡 |
-| 评分公式 9 分量 | 分布合理 | 实质性改进 | ✅ |
+### 双模型共识
 
-### P0 — 必须修复
+| 主题 | 共同判断 | 结论 |
+|------|----------|------|
+| P3 Reader Panel | 已可工作，但 fallback 太弱、落分太粗 | 下一阶段继续做 |
+| P4 Revision Loop | 已形成“工程闭环骨架”，但不是“可靠修文闭环” | 下一阶段继续做 |
+| Language Layer | 5 信号可解释，但仍是统计层，不是语言美学分析 | 下一阶段继续做 |
+| Closure / Final Audit | 仍偏 chapter-def / rule bookkeeping，未完全进入 prose-visible 层 | 下一阶段继续做 |
+| Pack Foundation | 平台价值成立，但不是当前“好小说工程”主矛盾 | 暂不抢主线 |
 
-#### v0.5.0-1: 实现 applyRevisionPackages（~100 行）
+### 双模型分歧
 
-当前 `applyRevisionPackages` 是空函数。需要实现：读取 p4_revision/ 下 JSON 任务包 → 调用 LLM 对 prose 执行修订 → 写回文件。
+| 主题 | CC | Codex | 综合处理 |
+|------|----|-------|----------|
+| Structural residual issues | 更偏向标记/收尾问题，可降到 P2 | 仍是当前真实阻塞，不能直接 soft 化 | 先补 prose-visible closure，再做 residual cleanup |
+| P5 当前乐观度 | 认为 P5 已较成熟，主要剩 echo soft debt | 认为 P5 更像“审美结构巡检器”，不是终审判官 | 不推翻 P5，先提升它对“机制失效”的分辨率 |
+| 全仓验证口径 | 认为 build/test 全绿可作为结论 | 认为整仓 build/test 受环境/API 影响，不能直接当回归证明 | 下一阶段补脱网/可复跑验证夹具 |
 
-**文件**: `internal/domain/novel/revision_loop.go`
-**验收**: `go build && go test ./internal/domain/novel/ -count=1` PASS
-**边界**: 空 packages 返回 nil 不报错
+---
 
-#### v0.5.0-2: 恢复 LLM Reader Panel 为主要路径（~80 行）
+## 下一阶段 TODO — v0.5.1 质量可信度提升阶段
 
-当前只用了确定性回退（4 条关键词）。LLM reader prompt 已存在，需将 LLM 变为主路径。
+> 目标: 不再只扩大 evaluator 数量，而是提升现有质量栈的可信度、可复跑性和 prose 语义对齐度。
 
-**文件**: `quality_evaluator.go` ~388 + `reader_panel_llm.go`
-**验收**: LLM 失败时自动降级确定性 reader，不 panic
+### P0-1 修订闭环可靠性加固：计划闭环 ≠ 修文闭环
 
-#### v0.5.0-3: 权重再平衡（~10 行）
+- 优先级: `P0`
+- 双模型标记: `共识`
+- 问题定义:
+  当前 `AutoRunRevisionPipeline` 和 `applyRevisionPackages` 已可运行，但仍把“包生成成功”和“修文结果可靠”混在同一层；LLM 失败、单包失败、回退和回滚都缺少稳健隔离。
+- 工程落地明细:
+  文件锚点:
+  `internal/domain/novel/revision_loop.go:373-523`
+  `internal/domain/novel/revision_loop_test.go`
+  预计改动:
+  核心代码 `~180-260` 行，测试 `~120-180` 行。
+  实现路径:
+  1. 在 `AutoRunRevisionPipeline` 中显式拆分 `planning loop` 与 `rewrite execution loop`。
+  2. 为 `applyRevisionPackages` 增加 `per-package` 失败隔离、章节写回前备份、`regressed` 后自动 revert。
+  3. 增加 `dry-run` / `external-writer mode`，允许只导出包、不直接调用在线 LLM。
+  4. 将 `improved` 判定与“通过 targeted acceptance check”分开，避免只因总分微涨就继续递归。
+- 验收标准:
+  `go test ./internal/domain/novel/ -run 'TestAutoRunRevisionPipeline|TestApplyRevisionPackages' -count=1` 通过。
+  `maxRounds=0`、空 packages、单包失败、`regressed` 回退、`NextRound=nil` 都有独立测试。
+  无 API key 环境下可跑 `dry-run` 测试，不触网。
 
-Validator 0.28 → 0.23，故事维度 0.15 → 0.20。
+### P0-2 Reader Panel 连续分化与 deterministic fallback 升级
 
-**当前**: `Validator*0.20 + Arc*0.05 + Structure*0.05 + Payoff*0.05`
-**目标**: `Validator*0.15 + Arc*0.07 + Structure*0.07 + Payoff*0.06`
-**验收**: 权重总和 = 1.0
+- 优先级: `P0`
+- 双模型标记: `共识`
+- 问题定义:
+  当前 reader panel 真正的主缺口不是“有没有输出”，而是 `ReaderRisk -> 100/65/30` 三档过粗，fallback 规则过弱，导致 P3 更像说明层而不是可信校准层。
+- 工程落地明细:
+  文件锚点:
+  `internal/domain/novel/reader_signals.go:15-109`
+  `internal/domain/novel/quality_evaluator.go:391-413,715-728`
+  `internal/domain/novel/reader_panel_deterministic.go:35-97`
+  `internal/domain/novel/reader_signals_test.go`
+  预计改动:
+  核心代码 `~180-260` 行，测试 `~100-140` 行。
+  实现路径:
+  1. 把 `ReaderSignalSummary` 扩成连续分输入，显式记录 `perspective completeness`、`issue severity`、`aftertaste completeness`、`cross-cutting richness`、`confidence penalty`。
+  2. 将 `readerSignalsToScore` 从三档映射改为连续分函数。
+  3. deterministic fallback 从当前 4 类弱规则扩到约 `12-15` 条，复用 P5 输出和 style report 信号，覆盖 `silence/object/motif/fatigue/voice` 等 reader 可感知失败。
+  4. 区分 `LLM path low confidence` 与 `deterministic fallback` 的惩罚来源，避免二者被压到同一 `risk`。
+- 验收标准:
+  `go test ./internal/domain/novel/ -run 'TestNormalizeReaderPanelReview|TestReaderSignalsToScore|TestDeterministicReaderPanel' -count=1` 通过。
+  相同 `risk=medium` 下，信息完整度不同的 case 分数必须不同。
+  LLM 不可用时仍有稳定 fallback 输出，但不再只等价于关键词告警。
 
-### 行数估算汇总
+### P1-1 语言层从统计信号升级为分析 overlay
 
-| 项 | 总计 | 风险 |
-|---|:----:|:----:|
-| **v0.5.0-1:** applyRevisionPackages | ~100 | 中 |
-| **v0.5.0-2:** LLM Reader 主路径 | ~80 | 低 |
-| **v0.5.0-3:** 权重再平衡 | ~10 | 低 |
-| **合计** | **~190** | |
+- 优先级: `P1`
+- 双模型标记: `共识`
+- 问题定义:
+  `SentencePressure / RhythmControl / ParagraphBreath / VoiceStability / LanguageFatigue` 目前主要是表层统计，命名上已接近“语言层”，语义上仍不足以代表语言质量判断。
+- 工程落地明细:
+  文件锚点:
+  `internal/domain/novel/style_consistency_review.go:12-127,320-390`
+  `internal/domain/novel/prose_language_review_test.go`
+  `internal/domain/novel/prose_language_breakdown_test.go`
+  预计改动:
+  核心代码 `~140-220` 行，测试 `~80-120` 行。
+  实现路径:
+  1. 保留现有 deterministic 统计层作为 baseline，不回退已存在曲线和 breakdown。
+  2. 新增 `analysis overlay` 字段，例如 `IntentionalPressure`, `RhythmIntent`, `VoiceCoherence`，由 LLM-as-judge 或可替换评审接口给出。
+  3. 最终 language score 改为 `统计基线 + 分析 overlay` 的组合，而不是只平均 5 个表征信号。
+  4. CLI 输出保留 `--language-detail` 兼容，同时补充 overlay 明细。
+- 验收标准:
+  `go test ./internal/domain/novel/ -run 'TestEvaluateStyleConsistencyReview|TestProseLanguage' -count=1` 通过。
+  无 LLM 时仍能产出旧版 deterministic 结果。
+  有 overlay 时，报告 JSON 中能区分 `statistical` 与 `analysis` 两层来源。
+
+### P1-2 Closure / Final Audit 提升到 prose-visible closure
+
+- 优先级: `P1`
+- 双模型标记: `分歧整合`
+- 问题定义:
+  CC 认为当前剩余 structural issues 很多是标记收尾；Codex 认为它们仍是现实阻塞。两者真正共同指向的是: `closure` 和 `final audit` 还不够直接反映读者在 prose 中感知到的闭合度。
+- 工程落地明细:
+  文件锚点:
+  `internal/domain/novel/closure_tracking.go:24-126`
+  `internal/domain/novel/final_audit.go:354-469`
+  `internal/domain/novel/quality_evaluator.go:1134-1180`
+  预计改动:
+  核心代码 `~200-320` 行，测试 `~120-180` 行。
+  实现路径:
+  1. 在 `generateChapterClosure` 中保留 `plot-thread status`，同时增加 `prose closure cues` 提取。
+  2. 区分 `declared progressed/resolved` 与 `reader-visible progressed/resolved`。
+  3. `FinalAuditIssueCounts` 增加可选的 `visibility gap` 统计，不再只按 chapter def / status bookkeeping 记账。
+  4. 对当前剩余 `thread/object/meta-belief` 问题，优先判定其是“标记没收尾”还是“正文仍未可见”。
+- 验收标准:
+  `go test ./internal/domain/novel/ -run 'TestNovelPlugin_FinalAudit|TestNovelQualityEvaluator_FinalAuditIssueCounts' -count=1` 通过。
+  至少新增一组 case，证明 `declared resolved` 但 `reader-visible unresolved` 会被单独标记。
+  输出报告中同时展示 `bookkeeping closure` 和 `prose-visible closure`。
+
+### P2-1 P5 从“echo 重复报错”转向“审美机制失效”识别
+
+- 优先级: `P2`
+- 双模型标记: `分歧整合`
+- 问题定义:
+  CC 认为当前主要剩 `echo_structure` soft debt；Codex 认为这恰好暴露出 P5 对更深层失败类型分辨率不足。下一步不应继续堆重复 echo 任务，而应增强“机制存在但情绪回报失效”的识别。
+- 工程落地明细:
+  文件锚点:
+  `internal/domain/novel/aesthetic_orchestrator.go:316-328,526-590`
+  `internal/domain/novel/aesthetic_echo.go:50-247`
+  `internal/domain/novel/aesthetic_irony.go:79-188`
+  预计改动:
+  核心代码 `~150-240` 行，测试 `~80-120` 行。
+  实现路径:
+  1. 对重复 `echo_structure` findings 做聚类/去重，避免 12 条同类任务占据主导。
+  2. 新增 `mechanism_present_but_no_payoff` / `emotion_not_cashed_out` 类 finding。
+  3. 让 `DramaticIronyEvaluator` 与 echo evaluator 从“固定模板命中”更靠近 evidence-based failure typing。
+  4. 修订任务优先级从“继续加回响”改为“为什么这一机制没有打中”。
+- 验收标准:
+  `go test ./internal/domain/novel/ -run 'TestAesthetic|TestEcho|TestDramaticIrony' -count=1` 通过。
+  同一批 baseline 输入下，重复 `echo_structure` 任务数下降，新增失败类型能解释剩余审美 debt。
+  `Top-20` 截断前的任务分布不再被单一 echo 类垄断。
+
+### P2-2 残余 final audit 问题清理
+
+- 优先级: `P2`
+- 双模型标记: `CC偏强 / Codex保留`
+- 问题定义:
+  当前 residual issues 已降到 5，但在未完成 prose-visible closure 之前，不应先把这一步包装成“纯标记修补”。因此放在 P2，作为上层语义修正后的收尾项。
+- 工程落地明细:
+  文件锚点:
+  `internal/domain/novel/chapters.go`
+  `internal/domain/novel/final_audit.go:358-395`
+  预计改动:
+  核心代码 `~20-60` 行，测试 `~20-40` 行。
+  实现路径:
+  1. 复核 `ch22 米兰味道`、`黑色歪骨伞`、`meta belief drift` 当前到底是正文未闭合还是定义未收尾。
+  2. 对确属 intentional narrative choice 的项增加显式标记，而不是隐式绕过。
+  3. 保持 `FinalAuditReport.Passed` 语义不变，不用“隐藏 issue”换绿灯。
+- 验收标准:
+  residual issues `<= 2`，且每个消失的 issue 都能说明是 `正文补足`、`intentional 标记` 或 `定义修正` 中哪一类。
+  `go test ./internal/domain/novel/ -run 'TestNovelPlugin_FinalAudit' -count=1` 通过。
+
+### 下一阶段完成标准
+
+- `quality CLI` 复跑稳定，且至少一套核心验证不依赖在线 LLM/API。
+- Reader Panel 不再是三档粗分 + 弱 fallback。
+- Revision loop 具备失败隔离、回退与 dry-run。
+- Closure / Final Audit 能区分 `定义闭合` 与 `正文可见闭合`。
+- P5 剩余 debt 主要由“机制失效类型”驱动，而不是重复 echo 噪声。
