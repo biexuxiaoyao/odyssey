@@ -268,6 +268,12 @@ func (o *AestheticReviewOrchestrator) ReviewBook(allEvidence []StructuredEvidenc
 
 // BuildSummaryFromReviews builds an AestheticSummary from all reviews and tasks.
 func (o *AestheticReviewOrchestrator) BuildSummaryFromReviews(reviews []IntentReview, tasks []IntentRevisionTask) AestheticSummary {
+	return o.BuildSummaryFromReviewsWithProseScore(reviews, tasks, 0)
+}
+
+// BuildSummaryFromReviewsWithProseScore builds an AestheticSummary and blends the
+// chapter-definition driven P5 score with prose-grounded evidence.
+func (o *AestheticReviewOrchestrator) BuildSummaryFromReviewsWithProseScore(reviews []IntentReview, tasks []IntentRevisionTask, proseGroundedScore float64) AestheticSummary {
 	strengths := make([]IntentStrength, 0)
 	debts := make([]IntentDebt, 0)
 	highCount := 0
@@ -307,13 +313,35 @@ func (o *AestheticReviewOrchestrator) BuildSummaryFromReviews(reviews []IntentRe
 		debts = debts[:5]
 	}
 
+	chapterDefScore := chapterDefAestheticScore(riskLevel, len(strengths), len(debts), len(tasks))
+	proseGroundedScore = clampScore(proseGroundedScore)
+	aestheticScore := clampScore(chapterDefScore*0.8 + proseGroundedScore*0.2)
+
 	return AestheticSummary{
-		Enabled:           true,
-		SoftRiskLevel:     riskLevel,
-		TopStrengths:      strengths,
-		TopDebts:          debts,
-		RevisionTaskCount: len(tasks),
+		Enabled:            true,
+		SoftRiskLevel:      riskLevel,
+		AestheticScore:     round2(aestheticScore),
+		ProseGroundedScore: round2(proseGroundedScore),
+		TopStrengths:       strengths,
+		TopDebts:           debts,
+		RevisionTaskCount:  len(tasks),
 	}
+}
+
+func chapterDefAestheticScore(riskLevel string, strengthCount, debtCount, taskCount int) float64 {
+	score := 100.0
+	switch riskLevel {
+	case "high":
+		score = 45
+	case "medium":
+		score = 70
+	case "low":
+		score = 88
+	}
+	score += float64(strengthCount) * 2
+	score -= float64(debtCount) * 3
+	score -= float64(taskCount) * 1.5
+	return clampScore(score)
 }
 
 func dedupeStrengths(items []IntentStrength) []IntentStrength {
@@ -469,6 +497,7 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 
 		proseEvidence := proseExtractor.Extract(chID, p.chapters[i])
 		mergeProseEvidence(&evidence, proseEvidence)
+		evidence.ProseGroundedScore = round2(computeProseGroundedScore(&evidence))
 
 		allEvidence = append(allEvidence, evidence)
 	}
@@ -484,7 +513,7 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 	}
 	if !hasEvidence {
 		p.aestheticArtifactBundle = nil // clear stale bundle from prior run
-		summary := AestheticSummary{Enabled: true, SoftRiskLevel: "low"}
+		summary := AestheticSummary{Enabled: true, SoftRiskLevel: "low", AestheticScore: 70, ProseGroundedScore: 0}
 		return &summary, []IntentRevisionTask{}
 	}
 
@@ -546,7 +575,8 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 	SortTasks(tasks)
 
 	// Build summary
-	summary := orchestrator.BuildSummaryFromReviews(reviews, tasks)
+	proseGroundedScore := averageProseGroundedScore(allEvidence)
+	summary := orchestrator.BuildSummaryFromReviewsWithProseScore(reviews, tasks, proseGroundedScore)
 
 	// Build and stash the full artifact bundle for persistence by caller.
 	allRefs := make([]SourceRef, 0)
@@ -563,6 +593,17 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 // stageForObject determines the correct lifecycle stage for a chapter object
 // by consulting the contract's ExpectedLifecycle. Falls back to the hardcoded
 // defaults when no contract match is found.
+func averageProseGroundedScore(evidence []StructuredEvidence) float64 {
+	if len(evidence) == 0 {
+		return 0
+	}
+	var total float64
+	for i := range evidence {
+		total += evidence[i].ProseGroundedScore
+	}
+	return round2(total / float64(len(evidence)))
+}
+
 func stageForObject(obj ChapterObj, defs []AestheticObjectDef) string {
 	if obj.FirstApp {
 		return "life_object"

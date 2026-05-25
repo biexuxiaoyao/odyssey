@@ -109,4 +109,59 @@ type StructuredEvidence struct {
 	RetreatIndex         int                       `json:"retreat_index,omitempty"`
 	ProseEvidence        []ProseEvidence           `json:"prose_evidence,omitempty"`
 	ProseSignals         ProseSignalStats          `json:"prose_signals,omitempty"`
+	ProseGroundedScore   float64                   `json:"prose_grounded_score"`
+}
+
+// computeProseGroundedScore compresses prose-derived evidence into a 0-100 score.
+// It intentionally rewards the five deterministic prose evidence families used by
+// P5 (silence, object, motif, dramatic irony, and correct-but-flat/function
+// markers) with shallow saturation so repeated keyword hits do not dominate.
+func computeProseGroundedScore(ev *StructuredEvidence) float64 {
+	if ev == nil {
+		return 0
+	}
+
+	s := ev.ProseSignals
+	if len(ev.ProseEvidence) == 0 && s.SilenceMarkerCount == 0 && s.EmbodiedEvidenceCount == 0 &&
+		s.InternalCauseCount == 0 && s.ObjectWeightCount == 0 && s.MotifTranspositionCount == 0 &&
+		s.IronyClueCount == 0 && s.FunctionMarkerCount == 0 && s.ImageryShiftCount == 0 {
+		return 0
+	}
+
+	silence := saturatedScore(float64(s.SilenceMarkerCount)*0.5+float64(s.EmbodiedEvidenceCount)+float64(s.InternalCauseCount), 3)
+	object := saturatedScore(float64(s.ObjectWeightCount)+float64(s.ImageryShiftCount)*0.5, 3)
+	motif := saturatedScore(float64(s.MotifTranspositionCount)+float64(s.ImageryShiftCount)*0.5, 3)
+	irony := saturatedScore(float64(s.IronyClueCount), 2)
+
+	assetSupport := s.EmbodiedEvidenceCount + s.InternalCauseCount + s.ObjectWeightCount + s.MotifTranspositionCount + s.IronyClueCount + s.ImageryShiftCount
+	function := 0.0
+	if s.FunctionMarkerCount > 0 {
+		// Function markers alone indicate possible correct-but-flat prose; they earn
+		// full credit only when paired with embodied/object/motif/irony support.
+		function = saturatedScore(float64(s.FunctionMarkerCount), 3) * saturatedScore(float64(assetSupport), 4)
+	} else if assetSupport > 0 {
+		function = saturatedScore(float64(assetSupport), 6) * 0.5
+	}
+
+	return clampScore((silence*0.20 + object*0.20 + motif*0.20 + irony*0.20 + function*0.20) * 100)
+}
+
+func saturatedScore(value, target float64) float64 {
+	if value <= 0 || target <= 0 {
+		return 0
+	}
+	if value >= target {
+		return 1
+	}
+	return value / target
+}
+
+func clampScore(score float64) float64 {
+	if score < 0 {
+		return 0
+	}
+	if score > 100 {
+		return 100
+	}
+	return score
 }

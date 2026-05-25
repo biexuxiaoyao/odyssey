@@ -825,9 +825,10 @@ type aestheticRiskGroup struct {
 
 // aestheticOutput is the JSON structure for the -format aesthetic CLI output.
 type aestheticOutput struct {
-	Summary  *domainnovel.AestheticSummary    `json:"summary"`
-	Risks    aestheticRiskGroup               `json:"risks"`
-	TopTasks []domainnovel.IntentRevisionTask `json:"top_tasks"`
+	Summary            *domainnovel.AestheticSummary    `json:"summary"`
+	Risks              aestheticRiskGroup               `json:"risks"`
+	TopTasks           []domainnovel.IntentRevisionTask `json:"top_tasks"`
+	ProseGroundedScore string                           `json:"prose_grounded_score"`
 }
 
 func formatAesthetic(report novel.NovelQualityReport) string {
@@ -859,9 +860,10 @@ func formatAesthetic(report novel.NovelQualityReport) string {
 	risks.Echo = firstNIntentTasks(risks.Echo, 3)
 
 	out := aestheticOutput{
-		Summary:  report.AestheticSummary,
-		Risks:    risks,
-		TopTasks: tasks,
+		Summary:            report.AestheticSummary,
+		Risks:              risks,
+		TopTasks:           tasks,
+		ProseGroundedScore: fmt.Sprintf("%.1f/100", report.AestheticSummary.ProseGroundedScore),
 	}
 	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
