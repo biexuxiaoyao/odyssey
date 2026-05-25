@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"context"
+	"log"
 	"sync"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/metrics"
+	"github.com/odyssey-ai/odyssey/internal/pack"
 	"github.com/odyssey-ai/odyssey/internal/quality"
 	"github.com/odyssey-ai/odyssey/internal/review"
 	"github.com/odyssey-ai/odyssey/internal/watcher"
@@ -39,10 +42,15 @@ type IntegratedRuntime struct {
 	reviewStore review.Store
 
 	// Watcher engine
-	watcherStore  watcher.Store
-	watcherEngine *watcher.Engine
+	watcherStore   watcher.Store
+	watcherEngine  *watcher.Engine
 	watcherEventCh chan watcherEvent
 	watcherDoneCh  chan struct{}
+
+	// Pack lifecycle
+	packRegistry *pack.Registry
+	activePacks  map[string]*pack.LifecycleRunner
+	failedPacks  map[string]error
 
 	// Configuration
 	config *Config
@@ -72,8 +80,8 @@ type Config struct {
 	PostTransitionGate string
 
 	// Quality gate thresholds (0 = use built-in defaults)
-	PreGateMinScore    float64
-	PreGateMinPassRate float64
+	PreGateMinScore     float64
+	PreGateMinPassRate  float64
 	PostGateMinScore    float64
 	PostGateMinPassRate float64
 
@@ -121,8 +129,11 @@ func NewIntegratedRuntime(store Store, config *Config) (*IntegratedRuntime, erro
 	}
 
 	rt := &IntegratedRuntime{
-		Runtime: New(store),
-		config:  config,
+		Runtime:      New(store),
+		config:       config,
+		packRegistry: pack.DefaultRegistry(),
+		activePacks:  make(map[string]*pack.LifecycleRunner),
+		failedPacks:  make(map[string]error),
 	}
 
 	// Initialize modules
@@ -141,5 +152,80 @@ func NewIntegratedRuntime(store Store, config *Config) (*IntegratedRuntime, erro
 	// Register health checks
 	rt.registerHealthChecks(store)
 
+	// Activate registered packs after runtime modules are initialized and
+	// before the runtime is returned to callers for task execution.
+	rt.loadPacks(context.Background())
+
 	return rt, nil
+}
+
+// loadPacks activates all packs currently registered in the pack registry.
+// Individual lifecycle failures are logged and recorded without aborting
+// runtime startup, allowing other packs to continue activating.
+func (r *IntegratedRuntime) loadPacks(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.packRegistry == nil {
+		r.packRegistry = pack.DefaultRegistry()
+	}
+	if r.activePacks == nil {
+		r.activePacks = make(map[string]*pack.LifecycleRunner)
+	}
+	if r.failedPacks == nil {
+		r.failedPacks = make(map[string]error)
+	}
+
+	for _, p := range r.packRegistry.List() {
+		manifest := p.Manifest()
+		runner, err := pack.ActivatePack(ctx, p)
+		if err != nil {
+			r.failedPacks[manifest.ID] = err
+			log.Printf("pack: activation failed for %q: %v", manifest.ID, err)
+			continue
+		}
+		r.activePacks[manifest.ID] = runner
+		delete(r.failedPacks, manifest.ID)
+	}
+}
+
+// Pack returns a registered pack by ID, or nil if no such pack exists.
+// Existing plugin lookup remains unchanged; this is the pack-discovery path.
+func (r *IntegratedRuntime) Pack(id string) pack.Pack {
+	r.mu.RLock()
+	registry := r.packRegistry
+	r.mu.RUnlock()
+	if registry == nil {
+		registry = pack.DefaultRegistry()
+	}
+	return registry.Lookup(id)
+}
+
+// PackRegistry returns the pack registry used by this runtime.
+func (r *IntegratedRuntime) PackRegistry() *pack.Registry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.packRegistry
+}
+
+// Shutdown gracefully deactivates active packs and stops runtime background work.
+func (r *IntegratedRuntime) Shutdown(ctx context.Context) {
+	r.mu.Lock()
+	runners := make(map[string]*pack.LifecycleRunner, len(r.activePacks))
+	for id, runner := range r.activePacks {
+		runners[id] = runner
+	}
+	r.mu.Unlock()
+
+	for id, runner := range runners {
+		if err := pack.DeactivatePack(ctx, runner); err != nil {
+			log.Printf("pack: deactivation failed for %q: %v", id, err)
+			continue
+		}
+		r.mu.Lock()
+		delete(r.activePacks, id)
+		r.mu.Unlock()
+	}
+
+	r.ShutdownWatcher()
 }

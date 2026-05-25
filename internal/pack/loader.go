@@ -18,6 +18,29 @@ type Registry struct {
 	packs map[string]Pack
 }
 
+var defaultRegistry = NewRegistry()
+
+// DefaultRegistry returns the process-wide pack registry. It coexists with
+// plugins.registry and is intended for packs registered during package init.
+func DefaultRegistry() *Registry {
+	return defaultRegistry
+}
+
+// Register adds a pack to the process-wide pack registry.
+func Register(pack Pack) error {
+	return defaultRegistry.Register(pack)
+}
+
+// Lookup returns a pack from the process-wide pack registry by ID, or nil.
+func Lookup(id string) Pack {
+	return defaultRegistry.Lookup(id)
+}
+
+// List returns a snapshot of all packs in the process-wide pack registry.
+func List() []Pack {
+	return defaultRegistry.List()
+}
+
 // NewRegistry creates an empty pack registry.
 func NewRegistry() *Registry {
 	return &Registry{
