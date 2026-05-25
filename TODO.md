@@ -253,3 +253,73 @@ Prose 修订已达收益递减点。剩余瓶颈为 structural：Validator 64.5%
 - 已验收 final audit 10 issues、Validator Pass Rate 64.5%、Closure Score Avg 57.7%
 - 已补 report-level diagnostic 支持：final audit detail 保真、validator failure clustering、中文 rune context window、minWords failure path 覆盖
 - 结论：小说 domain 线暂告一段落；Final audit / Validator / Closure 暂作为 soft diagnostic backlog，不改变 FSM / retry / re-drive / `FinalAuditReport.Passed` 语义
+
+## v0.4.x 能力评估总结
+
+> 综合来源：`/tmp/cc-v04x-evaluation.md` + `/tmp/codex-v04x-evaluation.md`
+> 更新：2026-05-25
+
+### 综合结论
+
+- 两份独立评估的核心共识一致：`P5 Aesthetic Evaluators` 与 `P3 Reader Panel` 是本轮最有价值的能力增量，前者把“审美意图是否兑现”工程化，后者把“读者是否真的感到好”显式纳入校准链路。
+- 两份报告都认同：当前体系已经从“结构/校验/修订工具”推进到“审美意图兑现 + 读者视角校准 + 基线对比”的中间态，但还不是直接从 prose 本体理解“好小说”的终态。
+- 两份报告都认同：当前最大结构性缺口是 `prose-grounded` / `prose-aware` 评估不足。P5 目前主要仍基于 `ChapterDef` 及结构化证据，而不是直接分析正文语言兑现。
+- 两份报告都认同：`quality_baselines/` 与 baseline diff 价值高，因为它把“是否真的变好”变成了可比较、可复盘的工程事实。
+- 两份报告都认同：`Pack Foundation` 的主要价值是平台杠杆，不是当前这本小说质量评价的即时增益；其真实业务收益要等 `v0.4.3+` 全链路集成和更多域 pack 验证后才会充分体现。
+- 两份报告都认同：`P3 LLM Reader Panel` 已证明有校准价值，但尚未稳定到可直接充当主门控；现阶段更适合先稳定输出结构，再逐步接入 release/readiness gate。
+- 两份报告都认同：`final audit 10 issues`、`Validator 64.5%`、`Closure 57.7%` 目前更适合作为 soft diagnostic backlog，而不是继续阻塞当前主线的 hard gate。
+
+### 价值评级表
+
+| 能力 | CC 判断 | Codex 判断 | 综合判断 |
+|------|----------|-------------|----------|
+| P5 Aesthetic Evaluators | 高 | 高 | **A** — 当前最直接回答“好小说如何评价”的核心能力 |
+| P3 Reader Panel | 高 | 高 | **A-** — 关键读者校准层，价值已证实，但 LLM 版稳定性仍不足 |
+| quality baselines / baseline diff | 高 | 高 | **A-** — 是“是否真的变好”的主证据层 |
+| Pack Foundation | 中（架构层） | 中高（平台杠杆） | **B+** — 平台价值明确，但短期不是评分提升主因 |
+| v0.4.1 IntegratedRuntime pack loading | 中 | 中 | **B** — 让 pack 成为 runtime 公民，主要提升可运行性与隔离性 |
+| v0.4.2 CLI / 双向查找 / 样例 | 中 | 中 | **B-** — 主要提升可验证性与运维可见性 |
+
+### 差异点与折中判断
+
+- `Pack Foundation` 价值表述存在轻微差异：CC 更强调“当前业务直接影响有限”，Codex 更强调“平台宿主层的重要性”。综合判断：Pack 的长期杠杆价值成立，但在 `v0.4.x` 当下应避免把它误判为即时评价质量提升来源。
+- `P3 Reader Panel` 成熟度表述存在轻微差异：CC 将其整体价值评为高，重点强调校准结论已经影响 P5 阈值；Codex 额外强调 LLM 输出结构仍不够稳定。综合判断：P3 的方法论价值已被验证，但生产主门控接入要以稳定化为前提。
+- `闭环完整度` 表述存在轻微差异：CC 认为“输入→评价→校准→反馈→基线对比”主链已经基本成立；Codex 更强调“P3 尚未回注主门控、prose→P5 直接映射未闭合”。综合判断：主链已成形，但仍缺关键闭环，不能把当前状态误写成 end-to-end fully automatic quality system。
+- `P5 当前能力边界` 的措辞强弱略有不同：两份报告都指出它并非直接读取 prose，只是 Codex 对“schema-driven”中间态的边界说明更强。综合判断：后续规划应明确把“从 ChapterDef 驱动评估走向 prose-grounded 评估”作为第一优先级，而不是继续堆叠更多 schema-level 规则。
+
+### 四个关键缺口
+
+1. **Prose 层面的美学评估缺口**
+   - 当前 P5 主要检查 `ChapterDef` / 结构化证据，仍无法稳定判断“正文是否真的写出了重量、压强、留白和声部”。
+
+2. **P3 LLM Reader Panel 稳定性与主门控接入缺口**
+   - Reader Panel 已证明有校准价值，但 LLM 输出结构、稳定性、可重复性还不足，尚未形成可长期信赖的主门控信号。
+
+3. **P3/P5 与修订执行的自动闭环缺口**
+   - 当前已经具备 finding、revision task、baseline diff，但“自动选择修订策略 → rerun → compare → 下一轮队列推进”还未闭合。
+
+4. **语言层评价缺口**
+   - 句子压强、段落节奏、叙述声部稳定性、微观语言兑现，目前尚未被主质量链路稳定覆盖。
+
+### 下一阶段工作安排（v0.4.3+）
+
+- **P0: prose 层面的美学评估**
+  - 让 P5 直接分析 chapter prose，而不是只消费 `ChapterDef` 元数据。
+  - 第一阶段优先补齐：沉默证据、物件重量、母题转义、反讽兑现、correct-but-flat 的正文级证据抽取。
+  - 目标：把当前体系从 `schema-driven aesthetic evaluation` 推进到 `prose-grounded aesthetic evaluation`。
+
+- **P1: P3 LLM Reader Panel 稳定化并接入主门控**
+  - 先修复输出结构完整性、重跑一致性、异常回退策略。
+  - 再将 P3 结果映射成可消费的 `reader risk / reader confidence / reader debt` 信号，逐步接入 release/readiness gate。
+
+- **P1: P3/P5 与修订执行的自动闭环**
+  - 把 `IntentFinding` / `ReaderFinding` / `RevisionTask` / baseline diff 串成稳定流水线。
+  - 目标是实现：问题发现 → 修订任务生成 → 修订执行 → rerun → 前后对比 → 自动判定是否进入下一轮。
+
+- **P2: 语言层评价**
+  - 新增句子压强、节奏控制、段落呼吸、叙述声部稳定性、语言层重复与疲劳检测。
+  - 该层不替代 P5/P3，而是作为 prose-aware 评估的微观补足层。
+
+- **低优先级: pack 生态扩展**
+  - 在 novel pack 跑通全链路后，再考虑更多域 pack、pack 依赖解析、跨域评估能力复用。
+  - 原则：先把 novel 质量闭环做深，再扩 pack 广度，避免平台化先于评价能力本体成熟。
