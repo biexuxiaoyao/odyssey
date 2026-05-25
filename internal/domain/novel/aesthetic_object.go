@@ -199,3 +199,13 @@ func joinStrings(items []string) string {
 	}
 	return result
 }
+
+func objectRefsFor(objDef AestheticObjectDef, refs []ObjectRef) []SourceRef {
+	out := make([]SourceRef, 0)
+	for _, r := range refs {
+		if r.Object == objDef.ID || r.Object == objDef.Name {
+			out = append(out, r.Ref)
+		}
+	}
+	return out
+}

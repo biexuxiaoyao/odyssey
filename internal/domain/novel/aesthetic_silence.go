@@ -126,6 +126,7 @@ func (e *SilenceQualityEvaluator) Evaluate(input SilenceInput) SilenceResult {
 		AutoRepairAllowed: result.AutoRepairAllowed,
 		DoNot:             result.DoNot,
 		Message:           silenceMessage(result.Class, input.ChapterID),
+		EvidenceRefs:      append(sceneEventRefs(input.SceneEvents), constraintRefs(input.CharacterConstraints)...),
 	}
 	result.Finding = finding
 
@@ -255,4 +256,20 @@ func (s SilenceResult) SilenceRiskLevel() string {
 	default:
 		return "unknown"
 	}
+}
+
+func sceneEventRefs(events []SceneEvent) []SourceRef {
+	refs := make([]SourceRef, 0, len(events))
+	for _, e := range events {
+		refs = append(refs, e.Ref)
+	}
+	return refs
+}
+
+func constraintRefs(items []CharacterConstraintInfo) []SourceRef {
+	refs := make([]SourceRef, 0, len(items))
+	for _, c := range items {
+		refs = append(refs, c.Ref)
+	}
+	return refs
 }

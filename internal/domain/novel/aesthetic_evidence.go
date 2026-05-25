@@ -13,8 +13,34 @@ type SourceRef struct {
 
 // Span represents a text span within a chapter.
 type Span struct {
-	Start int `json:"start"`
-	End   int `json:"end"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Unit  string `json:"unit,omitempty"`
+}
+
+// ProseEvidence is a deterministic, structured projection from chapter prose.
+// It lets P5 stay deterministic and evidence-driven while still grounding
+// findings in actual chapter text spans.
+type ProseEvidence struct {
+	Ref      SourceRef `json:"ref"`
+	Category string    `json:"category"`
+	Subtype  string    `json:"subtype,omitempty"`
+	Text     string    `json:"text,omitempty"`
+	Signals  []string  `json:"signals,omitempty"`
+}
+
+// ProseSignalStats summarizes prose-derived affordances used by evaluators,
+// especially correct-but-flat detection.
+type ProseSignalStats struct {
+	SilenceMarkerCount      int         `json:"silence_marker_count,omitempty"`
+	EmbodiedEvidenceCount   int         `json:"embodied_evidence_count,omitempty"`
+	InternalCauseCount      int         `json:"internal_cause_count,omitempty"`
+	ObjectWeightCount       int         `json:"object_weight_count,omitempty"`
+	MotifTranspositionCount int         `json:"motif_transposition_count,omitempty"`
+	IronyClueCount          int         `json:"irony_clue_count,omitempty"`
+	FunctionMarkerCount     int         `json:"function_marker_count,omitempty"`
+	ImageryShiftCount       int         `json:"imagery_shift_count,omitempty"`
+	Refs                    []SourceRef `json:"refs,omitempty"`
 }
 
 // SceneEvent is a structured representation of an in-scene event.
@@ -81,4 +107,6 @@ type StructuredEvidence struct {
 	BeatType             string                    `json:"beat_type,omitempty"`
 	MonoNoAware          string                    `json:"mono_no_aware,omitempty"`
 	RetreatIndex         int                       `json:"retreat_index,omitempty"`
+	ProseEvidence        []ProseEvidence           `json:"prose_evidence,omitempty"`
+	ProseSignals         ProseSignalStats          `json:"prose_signals,omitempty"`
 }

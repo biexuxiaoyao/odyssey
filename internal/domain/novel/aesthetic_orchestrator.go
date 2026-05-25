@@ -78,6 +78,7 @@ func (o *AestheticReviewOrchestrator) ReviewChapter(evidence StructuredEvidence)
 		MotifResults:         motifResult.Results,
 		RelationshipDeltas:   evidence.RelationshipDeltas,
 		CharacterConstraints: evidence.CharacterConstraints,
+		ProseSignals:         evidence.ProseSignals,
 	}
 	deltaResult := o.deltaDetector.Evaluate(deltaInput)
 
@@ -151,6 +152,12 @@ func collectEvidenceRefs(evidence StructuredEvidence) []SourceRef {
 	}
 	for _, k := range evidence.KnowledgeStateRefs {
 		refs = append(refs, k.Ref)
+	}
+	for _, p := range evidence.ProseEvidence {
+		refs = append(refs, p.Ref)
+	}
+	for _, r := range evidence.ProseSignals.Refs {
+		refs = append(refs, r)
 	}
 	return refs
 }
@@ -364,6 +371,7 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 	//   - Objects        → ObjectRefs
 	//   - ScentLevel     → MotifMentions
 	allEvidence := make([]StructuredEvidence, 0, len(p.chapters))
+	proseExtractor := NewProseEvidenceExtractor()
 	retreatCount := 0
 	for i := range p.chapters {
 		chID := fmt.Sprintf("ch%02d", i+1)
@@ -458,6 +466,9 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 				evidence.RetreatIndex = retreatCount
 			}
 		}
+
+		proseEvidence := proseExtractor.Extract(chID, p.chapters[i])
+		mergeProseEvidence(&evidence, proseEvidence)
 
 		allEvidence = append(allEvidence, evidence)
 	}

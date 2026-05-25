@@ -18,10 +18,10 @@ func NewMotifProgressionEvaluator(contract *TextIntentContract) *MotifProgressio
 
 // MotifInput provides per-chapter motif mentions for evaluation.
 type MotifInput struct {
-	ChapterID     string
-	ChapterNum    int           // chapter number (1-indexed), 0 if unknown
-	MotifMentions []MotifMention
-	IsBookReview  bool  // true when doing whole-book review
+	ChapterID      string
+	ChapterNum     int // chapter number (1-indexed), 0 if unknown
+	MotifMentions  []MotifMention
+	IsBookReview   bool // true when doing whole-book review
 	IsEndingReview bool // true when doing ending review
 }
 
@@ -227,4 +227,14 @@ func AggregateMotifScore(results []MotifResult) float64 {
 		total += score
 	}
 	return math.Round(total/float64(len(results))*100) / 100
+}
+
+func motifRefsFor(motifDef MotifProfile, mentions []MotifMention) []SourceRef {
+	refs := make([]SourceRef, 0)
+	for _, m := range mentions {
+		if m.Motif == motifDef.ID || m.Motif == motifDef.Name {
+			refs = append(refs, m.Ref)
+		}
+	}
+	return refs
 }

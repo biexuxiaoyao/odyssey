@@ -21,21 +21,22 @@ type DramaticIronyInput struct {
 
 // DramaticIronyMoment is a single dramatic irony scene.
 type DramaticIronyMoment struct {
-	Chapter       string `json:"chapter"`
-	Description   string `json:"description"`
-	ReaderHas     string `json:"reader_has"`
-	CharacterBlind string `json:"character_blind"`
-	TensionOK     bool   `json:"tension_ok"` // true = painful tension, false = cheap superiority
+	Chapter        string      `json:"chapter"`
+	Description    string      `json:"description"`
+	ReaderHas      string      `json:"reader_has"`
+	CharacterBlind string      `json:"character_blind"`
+	TensionOK      bool        `json:"tension_ok"` // true = painful tension, false = cheap superiority
+	EvidenceRefs   []SourceRef `json:"evidence_refs,omitempty"`
 }
 
 // DramaticIronyResult is the complete irony evaluation.
 type DramaticIronyResult struct {
-	Moments      []DramaticIronyMoment `json:"moments"`
-	MomentCount  int                   `json:"moment_count"`
-	TargetMin    int                   `json:"target_min"`
-	TargetMet    bool                  `json:"target_met"`
-	Finding      *IntentFinding        `json:"finding,omitempty"`
-	Strengths    []IntentStrength      `json:"strengths,omitempty"`
+	Moments     []DramaticIronyMoment `json:"moments"`
+	MomentCount int                   `json:"moment_count"`
+	TargetMin   int                   `json:"target_min"`
+	TargetMet   bool                  `json:"target_met"`
+	Finding     *IntentFinding        `json:"finding,omitempty"`
+	Strengths   []IntentStrength      `json:"strengths,omitempty"`
 }
 
 const targetDramaticIronyMin = 3
@@ -67,7 +68,8 @@ func (e *DramaticIronyEvaluator) Evaluate(input DramaticIronyInput) DramaticIron
 			AutoRepairAllowed: false,
 			Message: fmt.Sprintf("戏剧性反讽时刻不足: 仅 %d 个，目标 ≥%d 个。读者可能在关键场景缺少'知道角色不知道'的张力",
 				result.MomentCount, targetDramaticIronyMin),
-			DoNot: []string{"force_irony", "break_pov"},
+			EvidenceRefs: ironyRefs(moments),
+			DoNot:        []string{"force_irony", "break_pov"},
 		}
 	}
 
@@ -148,18 +150,25 @@ func (e *DramaticIronyEvaluator) detectIronyMoments(allEvidence []StructuredEvid
 
 	// Mark which known moments are present in the chapter evidence
 	evidenceChapters := make(map[string]bool)
+	proseRefsByChapter := make(map[string][]SourceRef)
 	for _, ev := range allEvidence {
 		evidenceChapters[ev.ChapterID] = true
+		for _, k := range ev.KnowledgeStateRefs {
+			if k.Ref.Source == sourceProse || k.Ref.Span != nil {
+				proseRefsByChapter[ev.ChapterID] = append(proseRefsByChapter[ev.ChapterID], k.Ref)
+			}
+		}
 	}
 
 	for _, km := range knownMoments {
 		if evidenceChapters[km.chapter] {
 			moments = append(moments, DramaticIronyMoment{
-				Chapter:       km.chapter,
-				Description:   km.desc,
-				ReaderHas:     km.readerHas,
+				Chapter:        km.chapter,
+				Description:    km.desc,
+				ReaderHas:      km.readerHas,
 				CharacterBlind: km.blind,
-				TensionOK:     true, // all known moments create painful tension, not cheap superiority
+				TensionOK:      true, // all known moments create painful tension, not cheap superiority
+				EvidenceRefs:   proseRefsByChapter[km.chapter],
 			})
 		}
 	}
@@ -167,13 +176,27 @@ func (e *DramaticIronyEvaluator) detectIronyMoments(allEvidence []StructuredEvid
 	// If we have POV switches, add a structural irony moment
 	if povSwitches >= 2 {
 		moments = append(moments, DramaticIronyMoment{
-			Chapter:       "book",
-			Description:   fmt.Sprintf("双POV结构创造%d次视角切换，读者始终比任一角色知道得多", povSwitches),
-			ReaderHas:     "完整双视角信息",
+			Chapter:        "book",
+			Description:    fmt.Sprintf("双POV结构创造%d次视角切换，读者始终比任一角色知道得多", povSwitches),
+			ReaderHas:      "完整双视角信息",
 			CharacterBlind: "每个角色只知道自己POV章节的信息",
-			TensionOK:     true,
+			TensionOK:      true,
 		})
 	}
 
 	return moments
+}
+
+func ironyRefs(moments []DramaticIronyMoment) []SourceRef {
+	refs := make([]SourceRef, 0)
+	seen := map[string]bool{}
+	for _, m := range moments {
+		for _, r := range m.EvidenceRefs {
+			if !seen[r.ID] {
+				seen[r.ID] = true
+				refs = append(refs, r)
+			}
+		}
+	}
+	return refs
 }

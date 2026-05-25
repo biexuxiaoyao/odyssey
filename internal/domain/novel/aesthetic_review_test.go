@@ -100,10 +100,10 @@ func TestFixtureGoodSilence(t *testing.T) {
 	evidence := fixtureGoodSilence()
 
 	input := SilenceInput{
-		ChapterID:           evidence.ChapterID,
-		SceneEvents:         evidence.SceneEvents,
+		ChapterID:            evidence.ChapterID,
+		SceneEvents:          evidence.SceneEvents,
 		CharacterConstraints: evidence.CharacterConstraints,
-		KnowledgeStateRefs:  evidence.KnowledgeStateRefs,
+		KnowledgeStateRefs:   evidence.KnowledgeStateRefs,
 	}
 
 	result := eval.Evaluate(input)
@@ -129,7 +129,7 @@ func TestFixtureGoodSilence(t *testing.T) {
 
 func fixtureBadSilence() StructuredEvidence {
 	return StructuredEvidence{
-		ChapterID: "ch02",
+		ChapterID:   "ch02",
 		SceneEvents: []SceneEvent{
 			// No action/dialogue/expression events
 		},
@@ -148,10 +148,10 @@ func TestFixtureBadSilence(t *testing.T) {
 	evidence := fixtureBadSilence()
 
 	input := SilenceInput{
-		ChapterID:           evidence.ChapterID,
-		SceneEvents:         evidence.SceneEvents,
+		ChapterID:            evidence.ChapterID,
+		SceneEvents:          evidence.SceneEvents,
 		CharacterConstraints: evidence.CharacterConstraints,
-		KnowledgeStateRefs:  evidence.KnowledgeStateRefs,
+		KnowledgeStateRefs:   evidence.KnowledgeStateRefs,
 	}
 
 	result := eval.Evaluate(input)
@@ -177,7 +177,7 @@ func TestFixtureBadSilence(t *testing.T) {
 
 func fixtureIntentionalRestraint() StructuredEvidence {
 	return StructuredEvidence{
-		ChapterID: "ch03",
+		ChapterID:   "ch03",
 		SceneEvents: []SceneEvent{
 			// No action evidence — deliberate
 		},
@@ -196,10 +196,10 @@ func TestFixtureIntentionalRestraint(t *testing.T) {
 	evidence := fixtureIntentionalRestraint()
 
 	input := SilenceInput{
-		ChapterID:           evidence.ChapterID,
-		SceneEvents:         evidence.SceneEvents,
+		ChapterID:            evidence.ChapterID,
+		SceneEvents:          evidence.SceneEvents,
 		CharacterConstraints: evidence.CharacterConstraints,
-		KnowledgeStateRefs:  evidence.KnowledgeStateRefs,
+		KnowledgeStateRefs:   evidence.KnowledgeStateRefs,
 	}
 
 	result := eval.Evaluate(input)
@@ -219,7 +219,7 @@ func TestFixtureIntentionalRestraint(t *testing.T) {
 
 func fixtureMotivatedUnderEvidenced() StructuredEvidence {
 	return StructuredEvidence{
-		ChapterID: "ch04",
+		ChapterID:   "ch04",
 		SceneEvents: []SceneEvent{
 			// No action evidence
 		},
@@ -238,10 +238,10 @@ func TestFixtureMotivatedUnderEvidenced(t *testing.T) {
 	evidence := fixtureMotivatedUnderEvidenced()
 
 	input := SilenceInput{
-		ChapterID:           evidence.ChapterID,
-		SceneEvents:         evidence.SceneEvents,
+		ChapterID:            evidence.ChapterID,
+		SceneEvents:          evidence.SceneEvents,
 		CharacterConstraints: evidence.CharacterConstraints,
-		KnowledgeStateRefs:  evidence.KnowledgeStateRefs,
+		KnowledgeStateRefs:   evidence.KnowledgeStateRefs,
 	}
 
 	result := eval.Evaluate(input)
@@ -512,8 +512,8 @@ func TestFixtureCorrectButFlat(t *testing.T) {
 	// Run silence eval to produce silence results
 	silenceEval := NewSilenceQualityEvaluator(contract)
 	silenceInput := SilenceInput{
-		ChapterID:           evidence.ChapterID,
-		SceneEvents:         evidence.SceneEvents,
+		ChapterID:            evidence.ChapterID,
+		SceneEvents:          evidence.SceneEvents,
 		CharacterConstraints: evidence.CharacterConstraints,
 	}
 	silenceResult := silenceEval.Evaluate(silenceInput)
@@ -533,13 +533,13 @@ func TestFixtureCorrectButFlat(t *testing.T) {
 	})
 
 	deltaInput := DeltaInput{
-		ChapterID:           evidence.ChapterID,
-		StructurePassed:     true,
-		CausalityPassed:     true,
-		SilenceResults:      []SilenceResult{silenceResult},
-		ObjectResults:       objectResult.Results,
-		MotifResults:        motifResult.Results,
-		RelationshipDeltas:  evidence.RelationshipDeltas,
+		ChapterID:            evidence.ChapterID,
+		StructurePassed:      true,
+		CausalityPassed:      true,
+		SilenceResults:       []SilenceResult{silenceResult},
+		ObjectResults:        objectResult.Results,
+		MotifResults:         motifResult.Results,
+		RelationshipDeltas:   evidence.RelationshipDeltas,
 		CharacterConstraints: evidence.CharacterConstraints,
 	}
 
@@ -738,8 +738,8 @@ func TestAestheticBuildSummary(t *testing.T) {
 func TestRunAestheticReview(t *testing.T) {
 	p := &Plugin{
 		chapters: []string{
-			"第1章 保温杯 中药味 test text",
-			"第2章 宝塔路 旧厨房 test text",
+			"plain test text without novel evidence",
+			"another plain test text without novel evidence",
 		},
 	}
 
@@ -937,7 +937,6 @@ func TestCollectEvidenceRefs(t *testing.T) {
 		t.Errorf("expected 3 refs, got %d", len(refs))
 	}
 }
-
 
 // ──────────────────── Echo Evaluator ────────────────────
 

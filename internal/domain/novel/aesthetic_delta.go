@@ -15,14 +15,15 @@ func NewAestheticDeltaDetector(contract *TextIntentContract) *AestheticDeltaDete
 
 // DeltaInput provides the complete input for delta detection.
 type DeltaInput struct {
-	ChapterID          string
-	StructurePassed    bool
-	CausalityPassed    bool
-	SilenceResults     []SilenceResult
-	ObjectResults      []ObjectResult
-	MotifResults       []MotifResult
-	RelationshipDeltas []RelationshipDelta
+	ChapterID            string
+	StructurePassed      bool
+	CausalityPassed      bool
+	SilenceResults       []SilenceResult
+	ObjectResults        []ObjectResult
+	MotifResults         []MotifResult
+	RelationshipDeltas   []RelationshipDelta
 	CharacterConstraints []CharacterConstraintInfo
+	ProseSignals         ProseSignalStats
 }
 
 // DeltaResult is the output of delta detection.
@@ -47,7 +48,8 @@ func (d *AestheticDeltaDetector) Evaluate(input DeltaInput) DeltaResult {
 	}
 
 	// Check object stage changes
-	objectChanged := false; _ = objectChanged
+	objectChanged := false
+	_ = objectChanged
 	for _, or := range input.ObjectResults {
 		if or.StageProgressed {
 			deltas = append(deltas, AestheticDelta{
@@ -61,7 +63,8 @@ func (d *AestheticDeltaDetector) Evaluate(input DeltaInput) DeltaResult {
 	}
 
 	// Check silence quality
-	silenceChanged := false; _ = silenceChanged
+	silenceChanged := false
+	_ = silenceChanged
 	for _, sr := range input.SilenceResults {
 		if sr.Class == SilenceMotivatedEvidenced || sr.Class == SilenceMotivatedUnderEvidenced {
 			silenceChanged = true
@@ -82,16 +85,16 @@ func (d *AestheticDeltaDetector) Evaluate(input DeltaInput) DeltaResult {
 	}
 
 	// Check illness constraint affecting choice
-		// Check illness constraint affecting choice
-		for _, cc := range input.CharacterConstraints {
-			if cc.Constraint == "illness" && cc.Respected {
-				deltas = append(deltas, AestheticDelta{
-					Type:    DeltaIllnessConstrainedChoice,
-					Chapter: input.ChapterID,
-					Message: fmt.Sprintf("病情约束影响 %s 的选择", cc.Character),
-				})
-			}
+	// Check illness constraint affecting choice
+	for _, cc := range input.CharacterConstraints {
+		if cc.Constraint == "illness" && cc.Respected {
+			deltas = append(deltas, AestheticDelta{
+				Type:    DeltaIllnessConstrainedChoice,
+				Chapter: input.ChapterID,
+				Message: fmt.Sprintf("病情约束影响 %s 的选择", cc.Character),
+			})
 		}
+	}
 
 	// Check misreading deepened
 	misreadingDeepened := false
@@ -102,8 +105,16 @@ func (d *AestheticDeltaDetector) Evaluate(input DeltaInput) DeltaResult {
 
 	hasAnyDelta := len(deltas) > 0
 
+	// Prose-grounded flatness: a chapter can complete visible plot function
+	// while lacking embodied action/object weight/motif transformation in prose.
+	proseFlat := input.ProseSignals.FunctionMarkerCount > 0 &&
+		input.ProseSignals.EmbodiedEvidenceCount == 0 &&
+		input.ProseSignals.ObjectWeightCount == 0 &&
+		input.ProseSignals.MotifTranspositionCount == 0 &&
+		input.ProseSignals.ImageryShiftCount == 0
+
 	// Determine if "correct but flat"
-	isCorrectButFlat := input.StructurePassed && input.CausalityPassed && !hasAnyDelta
+	isCorrectButFlat := input.StructurePassed && input.CausalityPassed && (!hasAnyDelta || proseFlat)
 
 	risk := "low"
 	reason := ""
@@ -119,6 +130,7 @@ func (d *AestheticDeltaDetector) Evaluate(input DeltaInput) DeltaResult {
 			Confidence:        0.70,
 			AutoRepairAllowed: true,
 			Message:           reason,
+			EvidenceRefs:      input.ProseSignals.Refs,
 			DoNot:             []string{"direct_explanation", "new_major_event", "change_relationship_outcome"},
 		}
 	}
