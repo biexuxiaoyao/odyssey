@@ -7,7 +7,7 @@ ODYSSEY_ADDR ?= :8088
 ODYSSEY_PORT ?= 8088
 ODYSSEY_STORE ?= .odyssey-data
 
-.PHONY: test run-server stop-server restart-server run-worker smoke fmt
+.PHONY: test run-server stop-server restart-server run-worker smoke fmt test-novel nightly-quality
 
 test:
 	GOCACHE=$(GOCACHE) GOMODCACHE=$(GOMODCACHE) UV_CACHE_DIR=$(UV_CACHE_DIR) $(GO) test ./...
@@ -39,3 +39,6 @@ smoke:
 
 fmt:
 	$(GOFMT) -w cmd internal examples
+
+nightly-quality:
+	bash scripts/nightly-quality.sh $(CURDIR) $(GO)
