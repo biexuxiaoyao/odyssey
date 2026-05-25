@@ -84,6 +84,10 @@ type Config struct {
 	// When true, the LLM is consulted for semantic-level violations when
 	// Tier 1 finds nothing. Experimental — low priority.
 	EnableSemanticCheck bool
+
+	// P3Gate controls optional reader-panel release gate integration.
+	// Default zero value keeps EnableReaderGate=false for backward compatibility.
+	P3Gate P3GateConfig
 }
 
 // Plugin is the Odyssey novel writer plugin.
@@ -130,6 +134,9 @@ type Plugin struct {
 	// EnableSemanticCheck enables Tier 2 LLM-based semantic forbidden fact
 	// detection (default false, experimental).
 	enableSemanticCheck bool
+
+	// P3 reader-panel gate config (default disabled for backward compatibility).
+	p3Gate P3GateConfig
 
 	// 品质门是否通过（由 executeEnhanced 设置，processChapterOutput 消费）
 	qualityGatePassed bool
@@ -219,6 +226,7 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		worldEngineProject:  cfg.WorldEngineProject,
 		maxReDriveRounds:    cfg.MaxReDriveRounds,
 		enableSemanticCheck: cfg.EnableSemanticCheck,
+		p3Gate:              cfg.P3Gate,
 		keyDetailTracker:    NewCrossChapterKeyDetailTracker(),
 	}
 	if p.maxReDriveRounds <= 0 {

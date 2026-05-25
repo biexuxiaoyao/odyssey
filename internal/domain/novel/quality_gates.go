@@ -12,6 +12,40 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/quality"
 )
 
+
+// P3GateConfig controls optional release-gate enforcement for LLM reader-panel signals.
+// The zero value is backward-compatible: reader signals are reported but never block.
+type P3GateConfig struct {
+	ReaderRiskThreshold string
+	MaxReaderDebt       int
+	EnableReaderGate    bool
+}
+
+func normalizeReaderRiskThreshold(threshold string) string {
+	threshold = strings.ToLower(strings.TrimSpace(threshold))
+	if threshold == "" {
+		return "high"
+	}
+	return threshold
+}
+
+func readerRiskRank(risk string) int {
+	switch strings.ToLower(strings.TrimSpace(risk)) {
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func readerRiskAtLeast(risk, threshold string) bool {
+	return readerRiskRank(risk) >= readerRiskRank(normalizeReaderRiskThreshold(threshold))
+}
+
 // ═══════════════════════════════════════════════════════════════
 // 1. structuralComplianceValidator
 //

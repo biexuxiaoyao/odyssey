@@ -30,6 +30,7 @@ func NormalizeReaderPanelReview(review *ReaderPanelReview) ReaderSignalSummary {
 		s.Fallbacks = append(s.Fallbacks, "reader_panel_missing")
 		return s
 	}
+	s.Fallbacks = append(s.Fallbacks, review.Fallbacks...)
 	seenPerspective := map[ReaderPerspective]bool{}
 	critical, notable, mild, lowConfidence := 0, 0, 0, 0
 	for _, pr := range review.Perspectives {

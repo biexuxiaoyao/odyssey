@@ -95,9 +95,13 @@ func RunReaderPanelLLM(ctx context.Context, llm APILLMWithSystemPrompt, chapters
 	for i, pp := range perspectives {
 		userPrompt := buildPerspectiveUserPrompt(pp, chapCtx)
 		retryPrompt := buildPerspectiveRetryPrompt(pp, chapCtx)
-		obs, err := generateJSONArrayWithRetry[ReaderObservation](ctx, llm, sysPrompts[i], userPrompt, retryPrompt, 1)
+		minObservations := 1
+		obs, err := generateJSONArrayWithRetry[ReaderObservation](ctx, llm, sysPrompts[i], userPrompt, retryPrompt, minObservations)
 		if err != nil {
 			return nil, fmt.Errorf("perspective %s: %w", pp.ID, err)
+		}
+		if minObservations > 0 && len(obs) == 0 {
+			review.Fallbacks = append(review.Fallbacks, fmt.Sprintf("%s:empty_observations_after_retry", pp.ID))
 		}
 		review.Perspectives = append(review.Perspectives, PerspectiveReview{
 			Perspective:  pp,

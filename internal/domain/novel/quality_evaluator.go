@@ -387,7 +387,7 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 		}
 	}
 	qualityReport.ValidatorFailureClusters = buildValidatorFailureClusters(chapters)
-	qualityReport.QualityGateStatus, qualityReport.BlockingReasons, qualityReport.WarningReasons = evaluateSoftQualityGate(qualityReport)
+	qualityReport.QualityGateStatus, qualityReport.BlockingReasons, qualityReport.WarningReasons = evaluateSoftQualityGateWithP3(qualityReport, p.p3Gate)
 	qualityReport.ReleaseReadiness = BuildReleaseReadinessReview(qualityReport)
 	qualityReport.Recommendations = buildQualityRecommendations(qualityReport)
 	qualityReport.RevisionPlan = BuildRevisionPlan(qualityReport)
@@ -723,6 +723,10 @@ func buildQualityCharts(report NovelQualityReport) QualityCharts {
 }
 
 func evaluateSoftQualityGate(report NovelQualityReport) (string, []string, []string) {
+	return evaluateSoftQualityGateWithP3(report, P3GateConfig{})
+}
+
+func evaluateSoftQualityGateWithP3(report NovelQualityReport, p3 P3GateConfig) (string, []string, []string) {
 	blocking := make([]string, 0)
 	warnings := make([]string, 0)
 	if report.ChapterCount == 0 {
@@ -777,6 +781,15 @@ func evaluateSoftQualityGate(report NovelQualityReport) (string, []string, []str
 	}
 	if report.PacingReview != nil && report.PacingReview.PacingRisk == "high" {
 		warnings = append(warnings, "pacing risk is high")
+	}
+	if p3.EnableReaderGate && report.ReaderSignals != nil {
+		threshold := normalizeReaderRiskThreshold(p3.ReaderRiskThreshold)
+		if readerRiskAtLeast(report.ReaderSignals.ReaderRisk, threshold) {
+			blocking = append(blocking, fmt.Sprintf("reader panel risk is %s, at or above %s threshold", report.ReaderSignals.ReaderRisk, threshold))
+		}
+		if p3.MaxReaderDebt > 0 && report.ReaderSignals.ReaderDebt > p3.MaxReaderDebt {
+			blocking = append(blocking, fmt.Sprintf("reader panel debt is %d, above max %d", report.ReaderSignals.ReaderDebt, p3.MaxReaderDebt))
+		}
 	}
 	for _, chapter := range report.Chapters {
 		if chapter.RuneCount == 0 {

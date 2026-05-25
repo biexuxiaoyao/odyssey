@@ -127,12 +127,13 @@ type CrossCuttingPattern struct {
 
 // ReaderPanelReview is the complete P3 output for a novel.
 type ReaderPanelReview struct {
-	NovelID          string                  `json:"novel_id"`
-	Deterministic    bool                    `json:"deterministic"`
-	Version          string                  `json:"version"`
-	Perspectives     []PerspectiveReview     `json:"perspectives"`
-	Aftertaste       []AftertasteResponse    `json:"aftertaste"`
-	CrossCutting     []CrossCuttingPattern   `json:"cross_cutting,omitempty"`
+	NovelID       string                `json:"novel_id"`
+	Deterministic bool                  `json:"deterministic"`
+	Version       string                `json:"version"`
+	Perspectives  []PerspectiveReview   `json:"perspectives"`
+	Aftertaste    []AftertasteResponse  `json:"aftertaste"`
+	CrossCutting  []CrossCuttingPattern `json:"cross_cutting,omitempty"`
+	Fallbacks     []string              `json:"fallbacks,omitempty"`
 }
 
 // PerspectiveReview is the output from one reader perspective.
