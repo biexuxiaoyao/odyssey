@@ -370,6 +370,112 @@ func findReaderFinding(signals *ReaderSignalSummary, generatedTask string) (Read
 	return ReaderFinding{}, false
 }
 
+// AutoRunRevisionPipeline runs the automated revision loop pipeline.
+// It evaluates novel quality, builds a revision loop artifact, and iteratively
+// executes revisions, applies them (via applyRevisionPackages stub), reruns
+// quality comparison, and follows NextRound links until one of these conditions:
+//   - maxRounds is reached
+//   - no findings are produced
+//   - no revision packages are generated
+//   - the post-revision verdict is not "improved"
+//   - there is no NextRound to follow
+//
+// applyRevisionPackages is a placeholder for future LLM-based revision
+// application.  It currently returns nil (no-op) so the pipeline skeleton
+// can be tested end-to-end without real revision writing.
+func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int) error {
+	if maxRounds <= 0 {
+		return nil
+	}
+
+	// 1. Load chapters and evaluate initial novel quality.
+	chapters, err := readRevisionLoopChapters(proseDir)
+	if err != nil {
+		return fmt.Errorf("auto revision pipeline: read chapters: %w", err)
+	}
+	if len(chapters) == 0 {
+		return fmt.Errorf("auto revision pipeline: no chapters found in %s", proseDir)
+	}
+
+	p := NewPluginWithConfig(Config{
+		Enhanced:      true,
+		ChapterCount:  len(chapters),
+		Chapters:      AllChapters,
+	})
+	p.LoadChaptersForQuality(chapters)
+	report := p.EvaluateLoadedNovelQuality(ctx)
+	artifact := BuildRevisionLoopArtifact(report)
+
+	// 2. No findings → return nil.
+	if !hasContinueRevisionItems(artifact.Items) {
+		return nil
+	}
+
+	// 3. Iterate up to maxRounds rounds.
+	for round := 0; round < maxRounds; round++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		// a. ExecuteRevisionLoop → get revision package paths.
+		packages, err := artifact.ExecuteRevisionLoop(ctx, report, proseDir)
+		if err != nil {
+			return fmt.Errorf("auto revision pipeline round %d: execute revision loop: %w", round+1, err)
+		}
+
+		// b. No packages → nothing to revise.
+		if len(packages) == 0 {
+			break
+		}
+
+		// c. Apply revision packages (stub — currently a no-op).
+		if err := applyRevisionPackages(ctx, packages, proseDir); err != nil {
+			return fmt.Errorf("auto revision pipeline round %d: apply revision packages: %w", round+1, err)
+		}
+
+		// d. Rerun and compare.
+		diff, err := artifact.RerunAndCompare(proseDir)
+		if err != nil {
+			return fmt.Errorf("auto revision pipeline round %d: rerun and compare: %w", round+1, err)
+		}
+
+		// e. Verdict must be "improved" to continue.
+		decision := revisionLoopDiffDecision(diff)
+		if decision != "improved" {
+			break
+		}
+
+		// f. Follow NextRound if present.
+		if artifact.NextRound != nil {
+			artifact = artifact.NextRound
+			// Re-read chapters and re-evaluate for the next round's baseline.
+			chapters, err = readRevisionLoopChapters(proseDir)
+			if err != nil {
+				return fmt.Errorf("auto revision pipeline round %d: re-read chapters: %w", round+1, err)
+			}
+			p.LoadChaptersForQuality(chapters)
+			report = p.EvaluateLoadedNovelQuality(ctx)
+			continue
+		}
+
+		// g. No NextRound → break.
+		break
+	}
+
+	return nil
+}
+
+// applyRevisionPackages is a placeholder for applying LLM- or tool-based
+// revision changes to the prose directory.  It receives the list of package
+// file paths written by ExecuteRevisionLoop and should modify the chapter
+// text files in proseDir accordingly.  Currently a no-op that returns nil.
+func applyRevisionPackages(ctx context.Context, packages []string, proseDir string) error {
+	_ = ctx
+	_ = packages
+	_ = proseDir
+	return nil
+}
+
 func safeRevisionFileName(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
