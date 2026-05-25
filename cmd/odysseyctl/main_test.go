@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
@@ -116,3 +118,69 @@ func TestRunResumeCommand(t *testing.T) {
 }
 
 const helloPluginID = "example.hello-world"
+
+func TestRunPackListCommand(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := run(ctx, []string{"--store", dir, "pack", "list"}); err != nil {
+		t.Fatalf("pack list: %v", err)
+	}
+}
+
+func TestRunPackListJSON(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := run(ctx, []string{"--store", dir, "--format", "json", "pack", "list"}); err != nil {
+		t.Fatalf("pack list json: %v", err)
+	}
+}
+
+func TestRunPackValidateValid(t *testing.T) {
+	dir := t.TempDir()
+	manifestContent := []byte(`{"id":"validate.pack","name":"Validate Pack","version":"1.0.0"}`)
+	if err := os.WriteFile(filepath.Join(dir, "pack.json"), manifestContent, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(context.Background(), []string{"--store", dir, "pack", "validate", dir}); err != nil {
+		t.Fatalf("pack validate valid: %v", err)
+	}
+}
+
+func TestRunPackValidateInvalid(t *testing.T) {
+	dir := t.TempDir()
+	manifestContent := []byte(`{"id":"","name":"Bad Pack","version":"1.0.0"}`)
+	if err := os.WriteFile(filepath.Join(dir, "pack.json"), manifestContent, 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := run(context.Background(), []string{"--store", dir, "pack", "validate", dir})
+	if err == nil {
+		t.Fatal("expected error for invalid pack manifest")
+	}
+}
+
+func TestRunPackValidateJSON(t *testing.T) {
+	dir := t.TempDir()
+	manifestContent := []byte(`{"id":"json.pack","name":"JSON Pack","version":"2.0.0","domain":"test"}`)
+	if err := os.WriteFile(filepath.Join(dir, "pack.json"), manifestContent, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(context.Background(), []string{"--store", dir, "--format", "json", "pack", "validate", dir}); err != nil {
+		t.Fatalf("pack validate json: %v", err)
+	}
+}
+
+func TestRunPackValidateMultiple(t *testing.T) {
+	dir := t.TempDir()
+	pack1Dir := filepath.Join(dir, "pack1")
+	os.MkdirAll(pack1Dir, 0755)
+	os.WriteFile(filepath.Join(pack1Dir, "pack.json"), []byte(`{"id":"pack.one","name":"One","version":"1.0.0"}`), 0644)
+
+	pack2Dir := filepath.Join(dir, "pack2")
+	os.MkdirAll(pack2Dir, 0755)
+	os.WriteFile(filepath.Join(pack2Dir, "pack.json"), []byte(`{"id":"","name":"Bad","version":"1.0.0"}`), 0644)
+
+	err := run(context.Background(), []string{"--store", dir, "pack", "validate", pack1Dir, pack2Dir})
+	if err == nil {
+		t.Fatal("expected error when at least one manifest is invalid")
+	}
+}

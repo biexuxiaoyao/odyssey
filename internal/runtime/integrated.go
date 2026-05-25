@@ -14,6 +14,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/metrics"
 	"github.com/odyssey-ai/odyssey/internal/pack"
+	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/quality"
 	"github.com/odyssey-ai/odyssey/internal/review"
 	"github.com/odyssey-ai/odyssey/internal/watcher"
@@ -192,13 +193,30 @@ func (r *IntegratedRuntime) loadPacks(ctx context.Context) {
 // Pack returns a registered pack by ID, or nil if no such pack exists.
 // Existing plugin lookup remains unchanged; this is the pack-discovery path.
 func (r *IntegratedRuntime) Pack(id string) pack.Pack {
+	registry := r.registryForLookup()
+	return registry.Lookup(id)
+}
+
+// PackForPlugin returns the pack that wraps a plugin ID, or nil.
+func (r *IntegratedRuntime) PackForPlugin(pluginID string) pack.Pack {
+	registry := r.registryForLookup()
+	return registry.LookupByPluginID(pluginID)
+}
+
+// PluginForPack returns the plugin wrapped by a pack ID, or nil.
+func (r *IntegratedRuntime) PluginForPack(packID string) plugins.Plugin {
+	registry := r.registryForLookup()
+	return registry.PluginForPack(packID)
+}
+
+func (r *IntegratedRuntime) registryForLookup() *pack.Registry {
 	r.mu.RLock()
 	registry := r.packRegistry
 	r.mu.RUnlock()
 	if registry == nil {
 		registry = pack.DefaultRegistry()
 	}
-	return registry.Lookup(id)
+	return registry
 }
 
 // PackRegistry returns the pack registry used by this runtime.

@@ -7,7 +7,7 @@ odyssey-novel-sim
 odyssey-server
 odyssey-stress-test
 odyssey-worker
-odysseyctl
+/odysseyctl
 /odyssey-novel-quality
 bin/
 dist/

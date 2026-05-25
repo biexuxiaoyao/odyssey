@@ -587,8 +587,8 @@ func TestLifecycleRunner_InitError(t *testing.T) {
 	m := pack.PackManifest{ID: "fail.pack", Name: "Fail Pack", Version: "1.0.0"}
 
 	p := &errorPack{
-		PluginPack:   pack.NewPluginPack(tp, m),
-		failOn:       "init",
+		PluginPack: pack.NewPluginPack(tp, m),
+		failOn:     "init",
 	}
 
 	runner := pack.NewLifecycleRunner(p)
@@ -716,7 +716,7 @@ func TestRegistry_ThreadSafe(t *testing.T) {
 			_ = reg.List()
 			_ = reg.Count()
 			done <- true
-		}(string(rune('a'+i)))
+		}(string(rune('a' + i)))
 	}
 
 	for i := 0; i < 4; i++ {
@@ -755,5 +755,58 @@ func TestActivatePack_Success(t *testing.T) {
 
 	if err := pack.DeactivatePack(ctx, runner); err != nil {
 		t.Fatalf("DeactivatePack: unexpected error: %v", err)
+	}
+}
+
+func TestRegistry_BidirectionalPackPluginLookup(t *testing.T) {
+	reg := pack.NewRegistry()
+	tp := newTestPlugin()
+	p := pack.NewPluginPackShim(tp)
+	if err := reg.Register(p); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if got := reg.LookupByPluginID(tp.id); got == nil || got.Manifest().ID != tp.id {
+		t.Fatalf("LookupByPluginID(%q) = %#v", tp.id, got)
+	}
+	if got := reg.PluginForPack(tp.id); got == nil || got.Manifest().ID != tp.id {
+		t.Fatalf("PluginForPack(%q) = %#v", tp.id, got)
+	}
+	reg.Remove(tp.id)
+	if got := reg.LookupByPluginID(tp.id); got != nil {
+		t.Fatalf("expected plugin index removed, got %#v", got)
+	}
+}
+
+func TestRegistry_PreventsPluginWrappedByMultiplePacks(t *testing.T) {
+	reg := pack.NewRegistry()
+	tp := newTestPlugin()
+	if err := reg.Register(pack.NewPluginPack(tp, pack.PackManifest{ID: "pack.one", Name: "One", Version: "1.0.0"})); err != nil {
+		t.Fatalf("Register first pack: %v", err)
+	}
+	err := reg.Register(pack.NewPluginPack(tp, pack.PackManifest{ID: "pack.two", Name: "Two", Version: "1.0.0"}))
+	if err == nil {
+		t.Fatal("expected error when registering same plugin in a second pack")
+	}
+}
+
+func TestReadManifestPath(t *testing.T) {
+	dir := t.TempDir()
+	content := []byte(`{"id":"path.pack","name":"Path Pack","version":"1.0.0"}`)
+	if err := os.WriteFile(filepath.Join(dir, "pack.json"), content, 0644); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := pack.ReadManifestPath(dir)
+	if err != nil {
+		t.Fatalf("ReadManifestPath(dir): %v", err)
+	}
+	if manifest.ID != "path.pack" {
+		t.Fatalf("unexpected manifest: %#v", manifest)
+	}
+	manifest, err = pack.ReadManifestPath(filepath.Join(dir, "pack.json"))
+	if err != nil {
+		t.Fatalf("ReadManifestPath(file): %v", err)
+	}
+	if manifest.ID != "path.pack" {
+		t.Fatalf("unexpected manifest: %#v", manifest)
 	}
 }

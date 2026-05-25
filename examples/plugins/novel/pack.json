@@ -1,0 +1,10 @@
+{
+  "id": "example.novel-writer",
+  "name": "Novel Writer",
+  "version": "0.3.0",
+  "description": "Validation sample pack for the Odyssey novel writer domain plugin.",
+  "domain": "novel",
+  "entry_points": ["outline"],
+  "dependencies": [],
+  "min_host_version": "0.4.2"
+}

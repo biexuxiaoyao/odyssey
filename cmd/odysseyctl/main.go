@@ -6,10 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 	"text/tabwriter"
 
 	hello "github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
+	novel "github.com/odyssey-ai/odyssey/examples/plugins/novel"
 	"github.com/odyssey-ai/odyssey/internal/artifact"
+	"github.com/odyssey-ai/odyssey/internal/pack"
 	"github.com/odyssey-ai/odyssey/internal/review"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
@@ -116,6 +120,8 @@ func run(ctx context.Context, args []string) error {
 		return handleArtifactsCommand(ctx, taskID, *storeDir)
 	case "reviews":
 		return handleReviewsCommand(ctx, *storeDir)
+	case "pack":
+		return handlePackCommand(remaining[1:], *format)
 	case "restore":
 		taskID, checkpointID, err := requireTaskIDAndCheckpointID(remaining)
 		if err != nil {
@@ -156,6 +162,108 @@ func run(ctx context.Context, args []string) error {
 
 func registerBuiltinPlugins() {
 	hello.NewPlugin()
+	novelPlugin := novel.NewPlugin()
+	_ = pack.Register(pack.NewPluginPack(novelPlugin, pack.PackManifest{
+		ID:             novelPlugin.Manifest().ID,
+		Name:           novelPlugin.Manifest().Name,
+		Version:        novelPlugin.Manifest().Version,
+		Description:    novelPlugin.Manifest().Description,
+		Domain:         "novel",
+		EntryPoints:    []string{"outline"},
+		MinHostVersion: "0.4.2",
+	}))
+}
+
+func handlePackCommand(args []string, format string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("pack subcommand is required: list or validate")
+	}
+	switch args[0] {
+	case "list":
+		packs := pack.List()
+		sort.Slice(packs, func(i, j int) bool {
+			return packs[i].Manifest().ID < packs[j].Manifest().ID
+		})
+		manifests := make([]pack.PackManifest, 0, len(packs))
+		for _, p := range packs {
+			manifests = append(manifests, p.Manifest())
+		}
+		if format == "json" {
+			return writeJSON(manifests)
+		}
+		writer := newTable()
+		fmt.Fprintln(writer, "PACK ID\tVERSION\tDOMAIN\tPLUGIN\tENTRY POINTS")
+		for _, p := range packs {
+			manifest := p.Manifest()
+			pluginID := "-"
+			if plugin := p.Plugin(); plugin != nil {
+				pluginID = plugin.Manifest().ID
+			}
+			fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n", manifest.ID, manifest.Version, manifest.Domain, pluginID, joinStrings(manifest.EntryPoints))
+		}
+		return writer.Flush()
+	case "validate":
+		if len(args) < 2 {
+			return fmt.Errorf("pack validate requires at least one pack.json file or directory")
+		}
+		results := make([]packValidationResult, 0, len(args)-1)
+		hasError := false
+		for _, path := range args[1:] {
+			manifest, err := pack.ReadManifestPath(path)
+			result := packValidationResult{Path: path}
+			if err != nil {
+				result.Valid = false
+				result.Error = err.Error()
+				hasError = true
+			} else {
+				result.Valid = true
+				result.Manifest = manifest
+			}
+			results = append(results, result)
+		}
+		if format == "json" {
+			if err := writeJSON(results); err != nil {
+				return err
+			}
+		} else {
+			writer := newTable()
+			fmt.Fprintln(writer, "PATH\tVALID\tPACK ID\tVERSION\tERROR")
+			for _, result := range results {
+				manifestPath := result.Path
+				if info, err := os.Stat(result.Path); err == nil && info.IsDir() {
+					manifestPath = filepath.Join(result.Path, "pack.json")
+				}
+				fmt.Fprintf(writer, "%s\t%t\t%s\t%s\t%s\n", manifestPath, result.Valid, result.Manifest.ID, result.Manifest.Version, result.Error)
+			}
+			if err := writer.Flush(); err != nil {
+				return err
+			}
+		}
+		if hasError {
+			return fmt.Errorf("one or more pack manifests are invalid")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown pack subcommand %q", args[0])
+	}
+}
+
+type packValidationResult struct {
+	Path     string            `json:"path"`
+	Valid    bool              `json:"valid"`
+	Manifest pack.PackManifest `json:"manifest,omitempty"`
+	Error    string            `json:"error,omitempty"`
+}
+
+func joinStrings(values []string) string {
+	if len(values) == 0 {
+		return "-"
+	}
+	result := values[0]
+	for _, value := range values[1:] {
+		result += "," + value
+	}
+	return result
 }
 
 func requireTaskID(args []string) (string, error) {
@@ -194,6 +302,8 @@ func usage(flags *flag.FlagSet) error {
 	fmt.Fprintln(flags.Output(), "  invocations <task_id>")
 	fmt.Fprintln(flags.Output(), "  artifacts <task_id>")
 	fmt.Fprintln(flags.Output(), "  reviews")
+	fmt.Fprintln(flags.Output(), "  pack list")
+	fmt.Fprintln(flags.Output(), "  pack validate <pack.json|dir> [...]")
 	fmt.Fprintln(flags.Output(), "  restore <task_id> <checkpoint_id>")
 	fmt.Fprintln(flags.Output(), "  resume <task_id>")
 	fmt.Fprintln(flags.Output(), "  workflow list")
