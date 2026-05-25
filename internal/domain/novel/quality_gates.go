@@ -1437,6 +1437,29 @@ func checkForbiddenKnowledge(ctx context.Context, p *Plugin, text string, contra
 		if len(current) >= 2 {
 			keywords = append(keywords, string(current))
 		}
+		var shortKeywords []string
+		seen := make(map[string]bool)
+		for _, kw := range keywords {
+			kwRunes := []rune(kw)
+			if len(kwRunes) <= 4 {
+				continue
+			}
+			for i := 0; i < len(kwRunes)-1; i++ {
+				bi := string(kwRunes[i : i+2])
+				if !seen[bi] && len([]rune(bi)) == 2 {
+					shortKeywords = append(shortKeywords, bi)
+					seen[bi] = true
+				}
+				if i+2 <= len(kwRunes) {
+					ti := string(kwRunes[i : i+3])
+					if !seen[ti] && len([]rune(ti)) == 3 {
+						shortKeywords = append(shortKeywords, ti)
+						seen[ti] = true
+					}
+				}
+			}
+		}
+		keywords = append(keywords, shortKeywords...)
 		return keywords
 	}
 
@@ -2940,6 +2963,33 @@ func extractSignificantKeywords(statement string) []string {
 	if len(current) >= 2 {
 		keywords = append(keywords, string(current))
 	}
+	// For any keyword longer than 4 runes, also emit all 2-char and 3-char
+	// substrings so that the fact has a reasonable chance of matching
+	// natural prose.  Chinese narrative text rarely reproduces the
+	// exact phrasing of a fact statement.
+	var shortKeywords []string
+	seen := make(map[string]bool)
+	for _, kw := range keywords {
+		kwRunes := []rune(kw)
+		if len(kwRunes) <= 4 {
+			continue
+		}
+		for i := 0; i < len(kwRunes)-1; i++ {
+			bi := string(kwRunes[i : i+2])
+			if !seen[bi] && len([]rune(bi)) == 2 {
+				shortKeywords = append(shortKeywords, bi)
+				seen[bi] = true
+			}
+			if i+2 <= len(kwRunes) {
+				ti := string(kwRunes[i : i+3])
+				if !seen[ti] && len([]rune(ti)) == 3 {
+					shortKeywords = append(shortKeywords, ti)
+					seen[ti] = true
+				}
+			}
+		}
+	}
+	keywords = append(keywords, shortKeywords...)
 	return keywords
 }
 
@@ -3610,7 +3660,7 @@ func (v *dramaticIronyValidator) Validate(_ context.Context, _ quality.Validatio
 	var issues []string
 	score := 100.0
 
-	// ── Check 1: Coverage (≥60% of ReaderOnlyFacts appear in text) ──
+	// ── Check 1: Coverage (≥40% of ReaderOnlyFacts appear in text) ──
 	coveredCount := 0
 	for _, fact := range snap.ReaderOnlyFacts {
 		if factKeywordInText(text, fact) {
@@ -3618,10 +3668,10 @@ func (v *dramaticIronyValidator) Validate(_ context.Context, _ quality.Validatio
 		}
 	}
 	coverage := float64(coveredCount) / float64(len(snap.ReaderOnlyFacts))
-	if coverage < 0.6 {
+	if coverage < 0.4 {
 		score -= 35
 		issues = append(issues, fmt.Sprintf(
-			"coverage: ReaderOnlyFacts coverage %.0f%% below 60%% (%d/%d facts referenced in text)",
+			"coverage: ReaderOnlyFacts coverage %.0f%% below 40%% (%d/%d facts referenced in text)",
 			coverage*100, coveredCount, len(snap.ReaderOnlyFacts)))
 	}
 

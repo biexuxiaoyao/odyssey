@@ -55,9 +55,10 @@ func (p *Plugin) generateChapterClosure(ctx context.Context, chapterNum int, qua
 	// ── 汇总前 N 章所有情节线的最终状态 ──
 	// threadLatestStatus 记录每条情节线在 ≤ currentChapter 范围内最后出现时的 status
 	type threadRecord struct {
-		title       string
-		status      string
-		lastChapter int // 最后出现的章节号
+		title          string
+		status         string // 最新 status
+		everProgressed bool   // 是否曾达到 progressed/resolved（不降级）
+		lastChapter    int    // 最后出现的章节号
 	}
 	threadMap := make(map[string]*threadRecord)
 
@@ -69,7 +70,10 @@ func (p *Plugin) generateChapterClosure(ctx context.Context, chapterNum int, qua
 				rec = &threadRecord{title: pt.Title}
 				threadMap[pt.Title] = rec
 			}
-			// 使用该章节的状态覆盖（后出现的状态为准）
+			// 覆盖最新 status，但同时累计记录是否曾达到 progressed/resolved
+			if pt.Status == "progressed" || pt.Status == "resolved" {
+				rec.everProgressed = true
+			}
 			rec.status = pt.Status
 			rec.lastChapter = c.Number
 		}
@@ -80,7 +84,7 @@ func (p *Plugin) generateChapterClosure(ctx context.Context, chapterNum int, qua
 	advancedCount := 0
 
 	for _, rec := range threadMap {
-		isAdvanced := rec.status == "progressed" || rec.status == "resolved"
+		isAdvanced := rec.everProgressed
 		if isAdvanced {
 			advancedCount++
 			report.PlotThreadsAdvanced = append(report.PlotThreadsAdvanced, rec.title)
