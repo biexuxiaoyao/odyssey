@@ -18,6 +18,7 @@ type StyleConsistencyReview struct {
 	SensoryDensityCurve []ChapterScorePoint      `json:"sensory_density_curve"`
 	SummaryToneCurve    []ChapterScorePoint      `json:"summary_tone_curve"`
 	RepetitionRiskCurve []ChapterScorePoint      `json:"repetition_risk_curve"`
+	LanguageLayerScore  float64                  `json:"language_layer_score"`
 	WeakestChapters     []StyleConsistencyReport `json:"weakest_chapters"`
 	Summary             string                   `json:"summary"`
 }
@@ -33,6 +34,11 @@ type StyleConsistencyReport struct {
 	SummaryToneScore       float64  `json:"summary_tone_score"`
 	RepetitionRisk         float64  `json:"repetition_risk"`
 	NarrativeDistanceDrift float64  `json:"narrative_distance_drift"`
+	SentencePressure       float64  `json:"sentence_pressure"`
+	RhythmControl          float64  `json:"rhythm_control"`
+	ParagraphBreath        float64  `json:"paragraph_breath"`
+	VoiceStability         float64  `json:"voice_stability"`
+	LanguageFatigue        float64  `json:"language_fatigue"`
 	StyleScore             float64  `json:"style_score"`
 	StyleRisk              string   `json:"style_risk"`
 	Notes                  []string `json:"notes"`
@@ -64,6 +70,7 @@ func (p *Plugin) EvaluateStyleConsistencyReview() *StyleConsistencyReview {
 	review.SummaryToneCurve = buildStyleScoreCurve(reports, "summary_tone")
 	review.RepetitionRiskCurve = buildStyleScoreCurve(reports, "repetition")
 	review.WeakestChapters = weakestStyleChapters(reports, 3)
+	review.LanguageLayerScore = languageLayerOverallScore(reports)
 	review.OverallScore = styleOverallScore(reports)
 	review.StyleRisk = styleReviewRisk(review)
 	review.Summary = fmt.Sprintf("Style consistency: %.1f/100, risk %s", review.OverallScore, review.StyleRisk)
@@ -80,6 +87,11 @@ func evaluateStyleConsistencyChapter(chapter int, title, text string) StyleConsi
 	repetition := repetitionRisk(text)
 	dialogue := dialogueRatio(text)
 	drift := narrativeDistanceDrift(text, psychological, action)
+	pressure := sentencePressure(text)
+	rhythm := rhythmControl(text)
+	breath := paragraphBreath(text)
+	voice := voiceStability(text, psychological, action)
+	fatigue := languageFatigue(text)
 	report := StyleConsistencyReport{
 		Chapter:                chapter,
 		Title:                  title,
@@ -91,6 +103,11 @@ func evaluateStyleConsistencyChapter(chapter int, title, text string) StyleConsi
 		SummaryToneScore:       summaryTone,
 		RepetitionRisk:         repetition,
 		NarrativeDistanceDrift: drift,
+		SentencePressure:       pressure,
+		RhythmControl:          rhythm,
+		ParagraphBreath:        breath,
+		VoiceStability:         voice,
+		LanguageFatigue:        fatigue,
 	}
 	report.StyleScore = styleChapterScore(report)
 	report.StyleRisk = styleChapterRisk(report)
@@ -106,7 +123,8 @@ func styleChapterScore(report StyleConsistencyReport) float64 {
 	summaryPenalty := report.SummaryToneScore * 20
 	repetitionPenalty := report.RepetitionRisk * 10
 	driftPenalty := report.NarrativeDistanceDrift * 5
-	return round2(clamp01((sensoryScore+somaticScore+balanceScore+dialogueScore-summaryPenalty-repetitionPenalty-driftPenalty+35)/100) * 100)
+	languageScore := (report.SentencePressure + report.RhythmControl + report.ParagraphBreath + report.VoiceStability + (1 - report.LanguageFatigue)) / 5 * 10
+	return round2(clamp01((sensoryScore+somaticScore+balanceScore+dialogueScore+languageScore-summaryPenalty-repetitionPenalty-driftPenalty+30)/100) * 100)
 }
 
 func styleChapterRisk(report StyleConsistencyReport) string {
@@ -297,4 +315,84 @@ func absFloat(value float64) float64 {
 		return -value
 	}
 	return value
+}
+
+func sentencePressure(text string) float64 {
+	sentences := splitStyleSentences(text)
+	if len(sentences) == 0 {
+		return 0
+	}
+	good := 0
+	for _, s := range sentences {
+		l := utf8.RuneCountInString(s)
+		if l >= 12 && l <= 55 {
+			good++
+		}
+	}
+	return round4(float64(good) / float64(len(sentences)))
+}
+
+func rhythmControl(text string) float64 {
+	sentences := splitStyleSentences(text)
+	if len(sentences) < 2 {
+		return 0.5
+	}
+	var last int
+	changes := 0
+	for i, s := range sentences {
+		l := utf8.RuneCountInString(s)
+		if i > 0 && styleAbsInt(l-last) >= 6 {
+			changes++
+		}
+		last = l
+	}
+	return round4(clamp01(float64(changes) / float64(len(sentences)-1)))
+}
+
+func paragraphBreath(text string) float64 {
+	paras := strings.Split(text, "\n")
+	count, good := 0, 0
+	for _, p := range paras {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		count++
+		s := sentenceCount(p)
+		if s >= 1 && s <= 6 {
+			good++
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	return round4(float64(good) / float64(count))
+}
+
+func voiceStability(text string, psychological, action float64) float64 {
+	meta := float64(countWeightedHits(text, []string{"作者", "读者", "本章", "说明", "表现", "象征"})) / scaledRuneBase(utf8.RuneCountInString(text), 3)
+	imbalance := absFloat(psychological - action)
+	return round4(1 - clamp01(meta*0.7+imbalance*0.3))
+}
+
+func languageFatigue(text string) float64 {
+	return round4(clamp01(repetitionRisk(text)*0.6 + float64(countWeightedHits(text, []string{"然后", "于是", "开始", "最后", "知道", "觉得"}))/scaledRuneBase(utf8.RuneCountInString(text), 6)*0.4))
+}
+
+func languageLayerOverallScore(reports []StyleConsistencyReport) float64 {
+	if len(reports) == 0 {
+		return 100
+	}
+	var total float64
+	for _, r := range reports {
+		total += (r.SentencePressure + r.RhythmControl + r.ParagraphBreath + r.VoiceStability + (1 - r.LanguageFatigue)) / 5 * 100
+	}
+	return round2(total / float64(len(reports)))
+}
+
+func styleAbsInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
