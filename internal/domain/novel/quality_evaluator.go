@@ -707,9 +707,9 @@ func novelQualityScore(report NovelQualityReport, chapterScoreSum float64, langu
 	}
 	finalAuditScore := math.Max(0, 100-float64(report.FinalAuditIssueCounts.total())*5)
 	if report.WorldEngineMetrics == nil || report.WorldEngineMetrics.HealthOverallScore == 0 {
-		return avgChapter*0.20 + finalAuditScore*0.15 + report.WeightedValidatorScore*0.2 + languageScore*0.1 + readerScore*0.10 + aestheticScore*0.10 + arcScore*0.05 + structureScore*0.05 + payoffScore*0.05
+		return avgChapter*0.20 + finalAuditScore*0.15 + report.WeightedValidatorScore*0.15 + languageScore*0.1 + readerScore*0.10 + aestheticScore*0.10 + arcScore*0.07 + structureScore*0.07 + payoffScore*0.06
 	}
-	return avgChapter*0.05 + report.WeightedValidatorScore*0.2 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1 + readerScore*0.10 + aestheticScore*0.10 + arcScore*0.05 + structureScore*0.05 + payoffScore*0.05
+	return avgChapter*0.05 + report.WeightedValidatorScore*0.15 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1 + readerScore*0.10 + aestheticScore*0.10 + arcScore*0.07 + structureScore*0.07 + payoffScore*0.06
 }
 
 // readerSignalsToScore converts a ReaderSignalSummary to a 0-100 score for use
