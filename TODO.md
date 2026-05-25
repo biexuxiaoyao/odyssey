@@ -44,11 +44,22 @@
 - 代码位置: `internal/pack/` (manifest.go, contract.go, shim.go, loader.go, pack_test.go)
 - 零外部依赖，与现有 `plugins.registry` 共存，不改 core runtime
 
-**未完成 — v0.4.1+ 下一阶段**:
-1. `IntegratedRuntime` 集成 pack 加载 — 让 runtime 在初始化时从 pack 注册表发现和激活 pack
-2. 以 novel domain 作为验证样例，创建第一个 `pack.json` 定义文件
-3. 实现 `odysseyctl pack validate/list` 命令
-4. 添加 Pack → Plugin 的双向查找能力
+**v0.4.1: IntegratedRuntime pack 加载 — 已完成 ✅** (commit `c932c5e`)
+- `internal/runtime/integrated.go`: 构造器调用 `loadPacks()`，启动时激活已注册 pack
+- 失败隔离：单个 pack 失败不阻塞其他 pack 或 runtime 启动
+- `Pack()` / `PackRegistry()` 对外发现接口
+- `Shutdown()` 优雅关闭：先 deactivate 所有活跃 pack，再停 watcher
+
+**v0.4.2: 测试环境加固 + novel pack 样例 + CLI 命令 + 双向查找 — 已完成 ✅** (commit `0afc583`)
+- Makefile: 显式设置 `GOCACHE`/`GOMODCACHE`/`UV_CACHE_DIR`
+- `internal/runtime/integrated_pack_test.go`: loadPacks 行为测试、失败隔离、Shutdown 顺序
+- `examples/plugins/novel/pack.json`: 第一个 novel pack 验证样例
+- `odysseyctl pack validate/list`: CLI 命令，支持 table/json 格式
+- `Registry.LookupByPluginID`/`PluginForPack`: Pack↔Plugin 双向查找
+
+**v0.4.3 下一阶段**:
+1. 以 novel pack 为验证样例，集成测试全链路 pack 加载→执行→关闭
+2. 考虑 pack 依赖解析（目前 Registry 仅注册不解析依赖）
 
 ### P1: 结构性质量 soft backlog
 - Final audit 10 issues、Validator 64.5%、Closure 57.7% 已复盘，不继续作为当前 hard gate
@@ -158,6 +169,12 @@
 ### P3-04: World Engine 集成测试 [已归档 2026-05-25]
 - 6 bridge integration tests 全部 PASS
 - Cross-repo bridge smoke: `~/Projects/smoke-test-bridge.sh`
+
+### P3-04b: WE bridge 迁入 domain pack [已归档 2026-05-24]
+- **新增目录**: `internal/domain/novel/adapter/` (5 文件: interfaces.go, we_adapter.go, we_p1_adapter.go, noop_adapter.go, we_adapter_test.go)
+- **新增文件**: `internal/domain/novel/world_engine_fix.go` — WE 修复辅助
+- **操作**: WE bridge 从 `examples/plugins/novel/world_engine.go`(1763行) + `world_engine_p1.go`(257行) 迁入 domain pack adapter，旧文件已删除
+- **效果**: 桥接层从 plugin wrapper 降级为 domain pack adapter，零外部依赖
 
 ### P3-05: P5 回响结构·跨书呼应 [已归档 2026-05-25]
 - **代码位置**: `internal/domain/novel/aesthetic_echo.go`
