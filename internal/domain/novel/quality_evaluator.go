@@ -368,7 +368,6 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 		qualityReport.KeyDetailCoverage = round4(keyCoverageSum / float64(len(chapters)))
 		qualityReport.ClosureScoreAvg = round4(closureSum / float64(len(chapters)))
 	}
-	qualityReport.OverallScore = round2(novelQualityScore(qualityReport, scoreSum))
 	qualityReport.AffectiveQuality = p.EvaluateAudienceAffectiveQuality(chapters)
 	qualityReport.RelationshipArc = p.EvaluateRelationshipArcReview()
 	qualityReport.StyleConsistency = p.EvaluateStyleConsistencyReview()
@@ -379,6 +378,13 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.ForeshadowPayoff = p.EvaluateForeshadowPayoffReview(report)
 	qualityReport.PacingReview = p.EvaluatePacingReview(chapters)
 	qualityReport.AestheticSummary, qualityReport.AestheticRevisionTasks = p.runAestheticReview()
+	// Compute language layer signal from StyleConsistency.OverallScore
+	// and fold it into the overall score with 0.1 weight.
+	languageScore := 0.0
+	if qualityReport.StyleConsistency != nil {
+		languageScore = qualityReport.StyleConsistency.OverallScore
+	}
+	qualityReport.OverallScore = round2(novelQualityScore(qualityReport, scoreSum, languageScore))
 	readerSignals := NormalizeReaderPanelReview(nil)
 	qualityReport.ReaderSignals = &readerSignals
 
@@ -653,16 +659,16 @@ func chapterQualityScore(report ChapterQualityReport) float64 {
 	return report.WeightedValidatorScore*0.4 + wordScore*0.2 + keyScore*0.2 + closureScore*0.2
 }
 
-func novelQualityScore(report NovelQualityReport, chapterScoreSum float64) float64 {
+func novelQualityScore(report NovelQualityReport, chapterScoreSum float64, languageScore float64) float64 {
 	avgChapter := 100.0
 	if report.ChapterCount > 0 {
 		avgChapter = chapterScoreSum / float64(report.ChapterCount)
 	}
 	finalAuditScore := math.Max(0, 100-float64(report.FinalAuditIssueCounts.total())*5)
 	if report.WorldEngineMetrics == nil || report.WorldEngineMetrics.HealthOverallScore == 0 {
-		return avgChapter*0.65 + finalAuditScore*0.15 + report.WeightedValidatorScore*0.2
+		return avgChapter*0.55 + finalAuditScore*0.15 + report.WeightedValidatorScore*0.2 + languageScore*0.1
 	}
-	return avgChapter*0.5 + report.WeightedValidatorScore*0.2 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15
+	return avgChapter*0.4 + report.WeightedValidatorScore*0.2 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1
 }
 
 func buildQualityCharts(report NovelQualityReport) QualityCharts {
