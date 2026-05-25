@@ -851,6 +851,9 @@ var AllChapters = []ChapterDef{
 		PlotThreads: []ChapterThread{
 			{Title: "药盒误信", Status: "progressed"},
 		},
+		Foreshadowing: []ChapterShadow{
+			{Description: "信封药方在第23章重读——她终于看清背面是他为她调的方子", PlantedChapter: 6, PayoffChapter: 23, Status: "resolved"},
+		},
 		JayChouSong: "开不了口", JayChouUsage: "只用歌名——不是哪句歌词——'开不了口'四个字是他一生的判词，也是她的",
 		BeatType: "release", MonoNoAware: "砂锅还在煤气灶上，灶是凉的——母亲停止煎药的那个早晨",
 	},
@@ -896,6 +899,9 @@ var AllChapters = []ChapterDef{
 			{Title: "婚礼的雨", Status: "resolved"},
 			{Title: "药盒误信", Status: "resolved"},
 		},
+		Foreshadowing: []ChapterShadow{
+			{Description: "日记本在第24章到宋晚手上，她摸到被划破的纸痕但永远不会知道写的是什么", PlantedChapter: 5, PayoffChapter: 24, Status: "resolved"},
+		},
 		JayChouSong: "安静", JayChouUsage: "日记本上的歌词——她认出是因为高中广播站同一天放过——'我会学着放弃你 / 是因为我太爱你'",
 		BeatType: "release", MonoNoAware: "'你哪怕问过我一次呢'——方向盘前，一个人，雨刮器动了一下",
 	},
@@ -934,5 +940,8 @@ var AllChapters = []ChapterDef{
 		},
 		JayChouSong: "稻香", JayChouUsage: "小女孩书包上挂件在放——'回家吧回到最初的美好'——但她回不去了——他也回不去了",
 		BeatType: "release", MonoNoAware: "空气里什么味道都没有——安静得像一段音乐结束以后那几秒钟",
+		Foreshadowing: []ChapterShadow{
+			{Description: "身体记忆——右手按胸口在第25章做最后一次（已经不疼了）", PlantedChapter: 20, PayoffChapter: 25, Status: "resolved"},
+		},
 	},
 }
