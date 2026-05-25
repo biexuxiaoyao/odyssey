@@ -31,6 +31,7 @@ func run(ctx context.Context, args []string) error {
 	afterPath := flags.String("after", "", "after novel_quality_report.json for baseline-diff")
 	archive := flags.Bool("archive", false, "write timestamped quality baseline archive")
 	archiveDir := flags.String("archive-dir", "quality_baselines", "directory for timestamped quality baseline archives")
+	languageDetail := flags.Bool("language-detail", false, "append per-chapter language signal table")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -104,7 +105,40 @@ func run(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("unknown format %q", *format)
 	}
+	if *languageDetail {
+		languageTable := []byte(formatLanguageDetail(report))
+		if *format == "json" {
+			data = languageTable
+		} else {
+			data = append(data, '\n')
+			data = append(data, languageTable...)
+		}
+	}
 	return writeOutput(*output, data)
+}
+
+func formatLanguageDetail(report novel.NovelQualityReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Language Layer Detail\n")
+	fmt.Fprintf(&b, "chapter\tpressure\trhythm\tbreath\tvoice\tfatigue\n")
+	chapters := make([]string, 0, len(report.LanguageLayerBreakdown))
+	for chapter := range report.LanguageLayerBreakdown {
+		chapters = append(chapters, chapter)
+	}
+	sort.Slice(chapters, func(i, j int) bool { return languageChapterNumber(chapters[i]) < languageChapterNumber(chapters[j]) })
+	for _, chapter := range chapters {
+		signals := report.LanguageLayerBreakdown[chapter]
+		fmt.Fprintf(&b, "%s\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\n", chapter, signals.SentencePressure, signals.RhythmControl, signals.ParagraphBreath, signals.VoiceStability, signals.LanguageFatigue)
+	}
+	return b.String()
+}
+
+func languageChapterNumber(key string) int {
+	var chapter int
+	if _, err := fmt.Sscanf(key, "ch%d", &chapter); err != nil {
+		return 0
+	}
+	return chapter
 }
 
 func writeOutput(output string, data []byte) error {

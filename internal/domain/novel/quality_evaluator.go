@@ -18,51 +18,60 @@ import (
 const novelQualityVersion = "novel_quality_v0"
 
 type NovelQualityReport struct {
-	Version                  string                     `json:"version"`
-	Deterministic            bool                       `json:"deterministic"`
-	InputHash                string                     `json:"input_hash"`
-	OverallScore             float64                    `json:"overall_score"`
-	ChapterCount             int                        `json:"chapter_count"`
-	TotalWords               int                        `json:"total_words"`
-	TargetWords              int                        `json:"target_words"`
-	TargetWordRatio          float64                    `json:"target_word_ratio"`
-	ValidatorPassRate        float64                    `json:"validator_pass_rate"`
-	WeightedValidatorScore   float64                    `json:"weighted_validator_score"`
-	KeyDetailCoverage        float64                    `json:"key_detail_coverage"`
-	ClosureScoreAvg          float64                    `json:"closure_score_avg"`
-	FinalAuditPassed         bool                       `json:"final_audit_passed"`
-	FinalAuditIssueCounts    FinalAuditIssueCounts      `json:"final_audit_issue_counts"`
-	ValidatorFailureClusters []ValidatorFailureCluster  `json:"validator_failure_clusters,omitempty"`
-	WorldEngineMetrics       *WorldEngineQualityMetrics `json:"world_engine_metrics,omitempty"`
-	QualityGateStatus        string                     `json:"quality_gate_status"`
-	SoftGateTargets          []SoftGateTarget           `json:"soft_gate_targets,omitempty"`
-	BlockingReasons          []string                   `json:"blocking_reasons"`
-	WarningReasons           []string                   `json:"warning_reasons"`
-	Charts                   QualityCharts              `json:"charts"`
-	MetricLayers             QualityMetricLayers        `json:"metric_layers"`
-	AffectiveQuality         *AudienceAffectiveQuality  `json:"affective_quality,omitempty"`
-	RelationshipArc          *RelationshipArcReview     `json:"relationship_arc,omitempty"`
-	StyleConsistency         *StyleConsistencyReview    `json:"style_consistency,omitempty"`
-	MotifContinuity          *MotifContinuityReview     `json:"motif_continuity,omitempty"`
-	StructuralReview         *StructuralReview          `json:"structural_review,omitempty"`
-	CharacterArc             *CharacterArcReview        `json:"character_arc,omitempty"`
-	ForeshadowPayoff         *ForeshadowPayoffReview    `json:"foreshadow_payoff,omitempty"`
-	PacingReview             *PacingReview              `json:"pacing_review,omitempty"`
-	ReleaseReadiness         *ReleaseReadinessReview    `json:"release_readiness,omitempty"`
-	RevisionPlan             *RevisionPlan              `json:"revision_plan,omitempty"`
-	RevisionRepairQueue      []RevisionTask             `json:"revision_repair_queue,omitempty"`
-	TopRiskPackages          []RevisionRepairPackage    `json:"top_risk_packages,omitempty"`
-	ChapterRepairBriefs      []ChapterRepairBrief       `json:"chapter_repair_briefs,omitempty"`
-	WeakChapterRepairOrder   *WeakChapterRepairOrder    `json:"weak_chapter_repair_order,omitempty"`
-	RevisionPromptBundles    []RevisionPromptBundle     `json:"revision_prompt_bundles,omitempty"`
-	BaselineDiff             *RevisionBaselineDiff      `json:"revision_baseline_diff,omitempty"`
-	RevisionLoop             *RevisionLoopArtifact      `json:"revision_loop,omitempty"`
-	AestheticSummary         *AestheticSummary          `json:"aesthetic_summary,omitempty"`
-	AestheticRevisionTasks   []IntentRevisionTask       `json:"aesthetic_revision_tasks,omitempty"`
-	ReaderSignals            *ReaderSignalSummary       `json:"reader_signals,omitempty"`
-	Chapters                 []ChapterQualityReport     `json:"chapters"`
-	Recommendations          []QualityRecommendation    `json:"recommendations"`
-	Summary                  string                     `json:"summary"`
+	Version                  string                            `json:"version"`
+	Deterministic            bool                              `json:"deterministic"`
+	InputHash                string                            `json:"input_hash"`
+	OverallScore             float64                           `json:"overall_score"`
+	ChapterCount             int                               `json:"chapter_count"`
+	TotalWords               int                               `json:"total_words"`
+	TargetWords              int                               `json:"target_words"`
+	TargetWordRatio          float64                           `json:"target_word_ratio"`
+	ValidatorPassRate        float64                           `json:"validator_pass_rate"`
+	WeightedValidatorScore   float64                           `json:"weighted_validator_score"`
+	KeyDetailCoverage        float64                           `json:"key_detail_coverage"`
+	ClosureScoreAvg          float64                           `json:"closure_score_avg"`
+	FinalAuditPassed         bool                              `json:"final_audit_passed"`
+	FinalAuditIssueCounts    FinalAuditIssueCounts             `json:"final_audit_issue_counts"`
+	ValidatorFailureClusters []ValidatorFailureCluster         `json:"validator_failure_clusters,omitempty"`
+	WorldEngineMetrics       *WorldEngineQualityMetrics        `json:"world_engine_metrics,omitempty"`
+	QualityGateStatus        string                            `json:"quality_gate_status"`
+	SoftGateTargets          []SoftGateTarget                  `json:"soft_gate_targets,omitempty"`
+	BlockingReasons          []string                          `json:"blocking_reasons"`
+	WarningReasons           []string                          `json:"warning_reasons"`
+	Charts                   QualityCharts                     `json:"charts"`
+	MetricLayers             QualityMetricLayers               `json:"metric_layers"`
+	AffectiveQuality         *AudienceAffectiveQuality         `json:"affective_quality,omitempty"`
+	RelationshipArc          *RelationshipArcReview            `json:"relationship_arc,omitempty"`
+	StyleConsistency         *StyleConsistencyReview           `json:"style_consistency,omitempty"`
+	LanguageLayerBreakdown   map[string]LanguageChapterSignals `json:"language_layer_breakdown"`
+	MotifContinuity          *MotifContinuityReview            `json:"motif_continuity,omitempty"`
+	StructuralReview         *StructuralReview                 `json:"structural_review,omitempty"`
+	CharacterArc             *CharacterArcReview               `json:"character_arc,omitempty"`
+	ForeshadowPayoff         *ForeshadowPayoffReview           `json:"foreshadow_payoff,omitempty"`
+	PacingReview             *PacingReview                     `json:"pacing_review,omitempty"`
+	ReleaseReadiness         *ReleaseReadinessReview           `json:"release_readiness,omitempty"`
+	RevisionPlan             *RevisionPlan                     `json:"revision_plan,omitempty"`
+	RevisionRepairQueue      []RevisionTask                    `json:"revision_repair_queue,omitempty"`
+	TopRiskPackages          []RevisionRepairPackage           `json:"top_risk_packages,omitempty"`
+	ChapterRepairBriefs      []ChapterRepairBrief              `json:"chapter_repair_briefs,omitempty"`
+	WeakChapterRepairOrder   *WeakChapterRepairOrder           `json:"weak_chapter_repair_order,omitempty"`
+	RevisionPromptBundles    []RevisionPromptBundle            `json:"revision_prompt_bundles,omitempty"`
+	BaselineDiff             *RevisionBaselineDiff             `json:"revision_baseline_diff,omitempty"`
+	RevisionLoop             *RevisionLoopArtifact             `json:"revision_loop,omitempty"`
+	AestheticSummary         *AestheticSummary                 `json:"aesthetic_summary,omitempty"`
+	AestheticRevisionTasks   []IntentRevisionTask              `json:"aesthetic_revision_tasks,omitempty"`
+	ReaderSignals            *ReaderSignalSummary              `json:"reader_signals,omitempty"`
+	Chapters                 []ChapterQualityReport            `json:"chapters"`
+	Recommendations          []QualityRecommendation           `json:"recommendations"`
+	Summary                  string                            `json:"summary"`
+}
+
+type LanguageChapterSignals struct {
+	SentencePressure float64 `json:"sentence_pressure"`
+	RhythmControl    float64 `json:"rhythm_control"`
+	ParagraphBreath  float64 `json:"paragraph_breath"`
+	VoiceStability   float64 `json:"voice_stability"`
+	LanguageFatigue  float64 `json:"language_fatigue"`
 }
 
 type NovelQualitySummary struct {
@@ -363,6 +372,7 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.AffectiveQuality = p.EvaluateAudienceAffectiveQuality(chapters)
 	qualityReport.RelationshipArc = p.EvaluateRelationshipArcReview()
 	qualityReport.StyleConsistency = p.EvaluateStyleConsistencyReview()
+	qualityReport.LanguageLayerBreakdown = buildLanguageLayerBreakdown(qualityReport.StyleConsistency)
 	qualityReport.MotifContinuity = p.EvaluateMotifContinuityReview()
 	qualityReport.StructuralReview = p.EvaluateStructuralReview(chapters)
 	qualityReport.CharacterArc = p.EvaluateCharacterArcReview()
@@ -406,6 +416,23 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.Summary = fmt.Sprintf("Novel quality: %.1f/100 across %d chapters, validator pass %.0f%%, affective %.1f, release %s, final audit issues %d",
 		qualityReport.OverallScore, qualityReport.ChapterCount, qualityReport.ValidatorPassRate*100, qualityReport.AffectiveQuality.OverallScore, qualityReport.ReleaseReadiness.Stage, qualityReport.FinalAuditIssueCounts.total())
 	return qualityReport
+}
+
+func buildLanguageLayerBreakdown(review *StyleConsistencyReview) map[string]LanguageChapterSignals {
+	breakdown := make(map[string]LanguageChapterSignals)
+	if review == nil {
+		return breakdown
+	}
+	for _, chapter := range review.ChapterReports {
+		breakdown[fmt.Sprintf("ch%d", chapter.Chapter)] = LanguageChapterSignals{
+			SentencePressure: chapter.SentencePressure,
+			RhythmControl:    chapter.RhythmControl,
+			ParagraphBreath:  chapter.ParagraphBreath,
+			VoiceStability:   chapter.VoiceStability,
+			LanguageFatigue:  chapter.LanguageFatigue,
+		}
+	}
+	return breakdown
 }
 
 func (p *Plugin) evaluateValidatorsIsolated(ctx context.Context, chapterNum int, text string) []ValidatorQualityMetric {
