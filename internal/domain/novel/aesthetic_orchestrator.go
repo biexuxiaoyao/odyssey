@@ -570,12 +570,18 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 		reviews = append(reviews, strengthReview)
 	}
 
+	// P2-1: Detect mechanism-present-but-no-payoff failures.
+	// When aesthetic mechanisms (echo, irony, silence, object, motif) are detected
+	// but the prose-grounded emotional payoff score is low, the problem is not
+	// "add more echoes" but "why didn't the mechanism land emotionally."
+	proseGroundedScore := averageProseGroundedScore(allEvidence)
+	allFindings = detectMechanismFailures(orchestrator, allFindings, allEvidence, proseGroundedScore)
+
 	// Build and sort revision tasks
 	tasks := orchestrator.taskBuilder.BuildTasks(allFindings)
 	SortTasks(tasks)
 
 	// Build summary
-	proseGroundedScore := averageProseGroundedScore(allEvidence)
 	summary := orchestrator.BuildSummaryFromReviewsWithProseScore(reviews, tasks, proseGroundedScore)
 
 	// Build and stash the full artifact bundle for persistence by caller.
@@ -588,6 +594,138 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 	)
 
 	return &summary, tasks
+}
+
+// detectMechanismFailures checks whether aesthetic mechanisms are present but
+// failed to produce emotional payoff, and whether structural signals are strong
+// while emotion density is low. It appends findings of type
+// FindingMechanismNoPayoff and FindingEmotionNotCashedOut when triggered.
+func detectMechanismFailures(
+	o *AestheticReviewOrchestrator,
+	allFindings []IntentFinding,
+	allEvidence []StructuredEvidence,
+	proseGroundedScore float64,
+) []IntentFinding {
+	result := make([]IntentFinding, 0, len(allFindings))
+	result = append(result, allFindings...)
+
+	if len(allEvidence) == 0 {
+		return result
+	}
+
+	// Count mechanisms that are active (present in findings or evidence)
+	hasEchoMechanism := false
+	hasIronyMechanism := false
+	hasSilenceMechanism := false
+	hasObjectMechanism := false
+	hasMotifStrong := false
+
+	for _, f := range allFindings {
+		switch f.Type {
+		case FindingEchoStructure:
+			hasEchoMechanism = true
+		case FindingDramaticIrony:
+			hasIronyMechanism = true
+		case FindingSilenceQuality, FindingSilenceEvidence:
+			hasSilenceMechanism = true
+		case FindingObjectWeight:
+			hasObjectMechanism = true
+		case FindingMotifProgression:
+			// Motif findings are only produced when progression is below threshold;
+			// check evidence directly for strong motif signal
+		}
+	}
+
+	// Check for strong motif signal in evidence (Level >= 3)
+	for _, ev := range allEvidence {
+		for _, m := range ev.MotifMentions {
+			if m.Level >= 3 {
+				hasMotifStrong = true
+				break
+			}
+		}
+		if hasMotifStrong {
+			break
+		}
+	}
+
+	mechanismCount := 0
+	if hasEchoMechanism {
+		mechanismCount++
+	}
+	if hasIronyMechanism {
+		mechanismCount++
+	}
+	if hasSilenceMechanism {
+		mechanismCount++
+	}
+	if hasObjectMechanism {
+		mechanismCount++
+	}
+
+	// ── Finding: mechanism_present_but_no_payoff (score 3-6) ──
+	// Triggered when aesthetic mechanisms are active but prose-grounded
+	// emotional score is below threshold (the mechanisms didn't land).
+	if mechanismCount >= 1 && proseGroundedScore < 60 {
+		severity := SeverityMedium // score ~5
+		confidence := 0.65 + float64(mechanismCount)*0.05
+		if confidence > 0.9 {
+			confidence = 0.9
+		}
+		if proseGroundedScore < 30 {
+			severity = SeverityHigh // score ~3, severe failure
+		}
+
+		mechanismNames := []string{}
+		if hasEchoMechanism {
+			mechanismNames = append(mechanismNames, "回响结构")
+		}
+		if hasIronyMechanism {
+			mechanismNames = append(mechanismNames, "戏剧性反讽")
+		}
+		if hasSilenceMechanism {
+			mechanismNames = append(mechanismNames, "沉默")
+		}
+		if hasObjectMechanism {
+			mechanismNames = append(mechanismNames, "物件")
+		}
+
+		result = append(result, IntentFinding{
+			Type:              FindingMechanismNoPayoff,
+			ChapterID:         "book",
+			Severity:          severity,
+			Confidence:        round2(confidence),
+			AutoRepairAllowed: true,
+			Message: fmt.Sprintf(
+				"审美机制存在但情绪回报不足: %s 机制已部署，但散文落地分仅 %.0f/100。"+
+					"问题不是'继续添加机制'，而是'为什么已有机制没有打中读者'。"+
+					"请检查情绪兑现的具体位置，而非继续叠加回响次数。",
+				strings.Join(mechanismNames, "、"), proseGroundedScore,
+			),
+		})
+	}
+
+	// ── Finding: emotion_not_cashed_out (score 1-3) ──
+	// Triggered when structural signals are strong (motif Level >= 3, or
+	// high structural reviews) but emotional density is critically low.
+	if hasMotifStrong && proseGroundedScore < 40 {
+		result = append(result, IntentFinding{
+			Type:              FindingEmotionNotCashedOut,
+			ChapterID:         "book",
+			Severity:          SeverityHigh, // score ~2
+			Confidence:        0.75,
+			AutoRepairAllowed: true,
+			Message: fmt.Sprintf(
+				"结构性信号强但情绪未兑现: 母题已推进到关系机制/记忆触发层面，"+
+					"但散文情绪落地分仅 %.0f/100（< 40%%）。"+
+					"框架好但不动人——需要将结构性的母题推进转化为具体的情绪时刻。"+
+					"建议: 在母题出现的章节加入身体记忆/沉默/回头等情绪兑现动作。",
+				proseGroundedScore,
+			),
+		})
+	}
+
+	return result
 }
 
 // stageForObject determines the correct lifecycle stage for a chapter object

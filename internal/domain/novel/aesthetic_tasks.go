@@ -93,6 +93,38 @@ func (b *IntentRevisionTaskBuilder) buildTask(finding IntentFinding, index int) 
 		task.Instruction = fmt.Sprintf("加强跨章回响结构的意象重现，确保首尾呼应和嬗变清晰。")
 		task.RiskIfUnfixed = "回响结构缺失，读者不会感受到时间流逝和情感嬗变"
 		task.Summary = fmt.Sprintf("强化回响结构，完成跨章呼应")
+
+		// P2-1: echo tasks are soft debt — they dominate the task list
+		// but are often surface symptoms of deeper payoff failures.
+		// Priority is set to hold_as_soft_debt to allow higher-priority
+		// mechanism-failure tasks to survive top-N truncation.
+		task.Priority = "hold_as_soft_debt"
+	case FindingMechanismNoPayoff:
+		task.AllowedChange = "diagnose_why_no_payoff"
+		task.Instruction = fmt.Sprintf("不要继续添加回响或反讽。先诊断为什么已部署的审美机制没有产生情绪回报。" +
+			"在机制所在章节，检查是否缺少身体记忆、沉默、回头等情绪兑现动作。")
+		task.RiskIfUnfixed = "审美机制停留在结构层面，读者不会被打动"
+		task.Summary = fmt.Sprintf("机制存在但无情绪回报: 诊断而不是继续加机制")
+
+		// mechanism_present_but_no_payoff is P1 when severe (High), P2 otherwise
+		if finding.Severity == SeverityHigh {
+			task.Priority = "P1"
+		} else {
+			task.Priority = "P2"
+		}
+	case FindingEmotionNotCashedOut:
+		task.AllowedChange = "cash_out_emotion"
+		task.Instruction = fmt.Sprintf("框架好但不动人。在母题出现的章节加入身体记忆、沉默、回头或具体的时间对比标记，" +
+			"将结构性母题推进转化为可感知的情绪时刻。不改变情节框架。")
+		task.RiskIfUnfixed = "读者感受到结构完整但情绪空洞，不会产生共鸣"
+		task.Summary = fmt.Sprintf("情绪未兑现: 将结构性信号转化为情绪时刻")
+
+		// emotion_not_cashed_out is inherently P1 (critical emotional failure)
+		if finding.Severity == SeverityHigh {
+			task.Priority = "P1"
+		} else {
+			task.Priority = "P2"
+		}
 	}
 
 	return task
@@ -122,6 +154,10 @@ func targetScopeFromType(fType IntentFindingType) string {
 	case FindingCorrectButFlat:
 		return "local_scene"
 	case FindingEchoStructure:
+		return "multi_chapter"
+	case FindingMechanismNoPayoff:
+		return "multi_chapter"
+	case FindingEmotionNotCashedOut:
 		return "multi_chapter"
 	default:
 		return "local_scene"
@@ -154,6 +190,8 @@ func taskPriorityRank(p string) int {
 		return 2
 	case "P3":
 		return 3
+	case "hold_as_soft_debt":
+		return 50
 	default:
 		return 99
 	}

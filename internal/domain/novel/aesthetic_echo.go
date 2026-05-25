@@ -47,6 +47,31 @@ type EchoReviewResult struct {
 	Strengths []IntentStrength `json:"strengths,omitempty"`
 }
 
+// echoFindingDedupKey derives a deduplication key from an echo finding message
+// by extracting the primary failure category, so that findings with the same root
+// cause (e.g. "缺少情感种子标记" across many pairs) are collapsed together.
+func echoFindingDedupKey(rawMsg string) string {
+	// Prefer specific issue categories over generic one
+	issueCategories := []struct {
+		marker, key string
+	}{
+		{"首章关键词覆盖率", "early_keyword_coverage"},
+		{"首章泄露晚期关键词", "early_leak"},
+		{"缺少情感种子标记", "missing_emotion_seed"},
+		{"末章关键词覆盖率", "late_keyword_coverage"},
+		{"情感对比标记不足", "emotion_contrast_insufficient"},
+		{"缺少嬗变标记", "missing_transmutation"},
+		{"中间章节", "protection_leak"},
+		{"文本不可用", "text_unavailable"},
+	}
+	for _, cat := range issueCategories {
+		if strings.Contains(rawMsg, cat.marker) {
+			return cat.key
+		}
+	}
+	return "echo_other"
+}
+
 // Evaluate runs all echo pair evaluations at book level.
 func (e *EchoReviewEvaluator) Evaluate(input EchoReviewInput) EchoReviewResult {
 	result := EchoReviewResult{}
@@ -76,14 +101,35 @@ func (e *EchoReviewEvaluator) Evaluate(input EchoReviewInput) EchoReviewResult {
 			if pr.EarlyOK || pr.LateOK {
 				severity = SeverityMedium
 			}
-			result.Findings = append(result.Findings, IntentFinding{
-				Type:              FindingEchoStructure,
-				ChapterID:         fmt.Sprintf("book"),
-				Severity:          severity,
-				Confidence:        0.7,
-				AutoRepairAllowed: true,
-				Message:           fmt.Sprintf("[%s] %s", pair.LabelCN, strings.Join(msgParts, "; ")),
-			})
+			rawMsg := fmt.Sprintf("[%s] %s", pair.LabelCN, strings.Join(msgParts, "; "))
+			dedupKey := echoFindingDedupKey(rawMsg)
+
+			// Merge into existing finding with same dedup key
+			merged := false
+			for i := range result.Findings {
+				if result.Findings[i].DedupKey == dedupKey {
+					result.Findings[i].Message += " | " + rawMsg
+					result.Findings[i].DuplicateCount++
+					// Upgrade severity if any of the merged findings is high
+					if severity == SeverityHigh && result.Findings[i].Severity != SeverityHigh {
+						result.Findings[i].Severity = SeverityHigh
+					}
+					merged = true
+					break
+				}
+			}
+			if !merged {
+				result.Findings = append(result.Findings, IntentFinding{
+					Type:              FindingEchoStructure,
+					ChapterID:         "book",
+					Severity:          severity,
+					Confidence:        0.7,
+					AutoRepairAllowed: true,
+					Message:           rawMsg,
+					DedupKey:          dedupKey,
+					DuplicateCount:    0,
+				})
+			}
 		}
 	}
 

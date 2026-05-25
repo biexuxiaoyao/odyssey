@@ -9,8 +9,10 @@ const (
 	FindingMotifProgression IntentFindingType = "motif_progression"
 	FindingCorrectButFlat   IntentFindingType = "correct_but_flat"
 	FindingSilenceQuality   IntentFindingType = "silence_quality"
-	FindingEchoStructure    IntentFindingType = "echo_structure"
-	FindingDramaticIrony    IntentFindingType = "dramatic_irony"
+	FindingEchoStructure          IntentFindingType = "echo_structure"
+	FindingDramaticIrony          IntentFindingType = "dramatic_irony"
+	FindingMechanismNoPayoff      IntentFindingType = "mechanism_present_but_no_payoff"
+	FindingEmotionNotCashedOut    IntentFindingType = "emotion_not_cashed_out"
 )
 
 // IntentSeverity represents the severity of a finding.
@@ -91,6 +93,8 @@ type IntentFinding struct {
 	DoNot             []string          `json:"do_not,omitempty"`
 	Message           string            `json:"message"`
 	EvidenceRefs      []SourceRef       `json:"evidence_refs,omitempty"`
+	DedupKey          string            `json:"dedup_key,omitempty"`
+	DuplicateCount    int               `json:"duplicate_count,omitempty"`
 }
 
 // IntentDebt tracks accumulated aesthetic debt across the entire work.
