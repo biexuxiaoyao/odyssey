@@ -1,21 +1,30 @@
 # Odyssey Novel Plugin — 工作状态与待办
 
-> 更新：2026-05-25
+> 更新：2026-05-25（第二轮回滚评估完成）
+> 版本：v0.4.5（v0.4.5-1~v0.4.5-4 已完成并归档）
 > 范围：中药味小说生成管线（P3/P4/P5）
 > 用途：供 CC、Cursor、Hermes 等工具交叉审阅与复合操作
 
 ---
 
-## 当前状态
+## 当前状态（v0.4.5 已归档）
 
-### 核心指标（2026-05-25）
+> 最新 tag: `v0.4.5` — 基于 Codex + CC 双模型第二轮独立评审通过
+> VE-1~VE-5 (v0.4.3) + OD-1~OD-4 (v0.4.4) + v0.4.5-1~v0.4.5-4 全部完成
+> 当前阶段: v0.4.5 评估系统修正阶段已归档（详见下文）
+> 下一阶段: v0.5.0 闭环完成阶段（详见文末新增章节）
+
+### 核心指标（2026-05-25 基线 — v0.4.5 修复后）
 
 | 指标 | 基线 | 当前 | 目标 | 差距 |
 |------|------|------|------|------|
-| Overall Score | 70.5 | **77.0** | 78.0 | -1.0 |
+| Overall Score（9 维权重和=1.0） | 70.5 | **77.0** | 78.0 | -1.0 |
 | Total Words | 94,309 | **164,892** | 176,000 | -6.3% |
 | Validator Pass Rate | 62% | **64.5%** | 80% | -15.5% |
 | Closure Score Avg | 53.7% | **57.7%** | 70% | -12.3% |
+| 评分维度数 | 4 | **9** | 9 | ✅ |
+| 权重和 | — | **1.0** | 1.0 | ✅ |
+| Validator 总影响力 | — | **0.28** | ~0.20 | ⚠️ 偏高 |
 | Aesthetic risk | medium | **low** | low | 0 |
 | Final Audit Issues | 10 | **10** | 0 | -10 |
 
@@ -57,9 +66,14 @@
 - `odysseyctl pack validate/list`: CLI 命令，支持 table/json 格式
 - `Registry.LookupByPluginID`/`PluginForPack`: Pack↔Plugin 双向查找
 
-**v0.4.3 下一阶段**:
-1. 以 novel pack 为验证样例，集成测试全链路 pack 加载→执行→关闭
-2. 考虑 pack 依赖解析（目前 Registry 仅注册不解析依赖）
+**v0.4.3 下一阶段 — 已完成 ✅**（已纳入 v0.4.4 发布）
+1. ✅ 以 novel pack 为验证样例，集成测试全链路 pack 加载→执行→关闭
+2. ✅ 考虑 pack 依赖解析——`pack/manifest.go` 新增 `ResolveDependencies`（拓扑排序 + 循环检测）
+3. ✅ VE-1: Prose Evidence Extraction（`aesthetic_prose_evidence.go`）
+4. ✅ VE-2: P3 Reader Panel 稳定化 + ReaderSignals（`reader_signals.go`）
+5. ✅ VE-3: 自动闭环流水线（`revision_loop.go`: BuildRevisionLoopArtifact）
+6. ✅ VE-4: 语言层评价（`style_consistency_review.go`: 5 信号）
+7. ✅ VE-5: Pack 生态扩展（依赖解析 + analysis pack 样例）
 
 ### P1: 结构性质量 soft backlog
 - Final audit 10 issues、Validator 64.5%、Closure 57.7% 已复盘，不继续作为当前 hard gate
@@ -254,6 +268,19 @@ Prose 修订已达收益递减点。剩余瓶颈为 structural：Validator 64.5%
 - 已补 report-level diagnostic 支持：final audit detail 保真、validator failure clustering、中文 rune context window、minWords failure path 覆盖
 - 结论：小说 domain 线暂告一段落；Final audit / Validator / Closure 暂作为 soft diagnostic backlog，不改变 FSM / retry / re-drive / `FinalAuditReport.Passed` 语义
 
+### 第二轮回滚状态（2026-05-25）
+
+基于 Codex + CC 双模型第二轮独立评估，v0.4.5-1~v0.4.5-4 全部完成并通过验证：
+
+| 项 | 状态 | 验证结果 | 来源 |
+|----|------|---------|------|
+| v0.4.5-1: P3 Reader Panel 接入评分 | ✅ 实质性修复 | 确定性读者替代 + 防御性 recover，readerScore 以 0.10 纳入 Overall | Codex ✅ / CC ✅ |
+| v0.4.5-2: P5 AestheticScore 入分 | ✅ 实质性修复 | AestheticScore 以 0.10 权重进入 OverallScore；合计 9 维分量权重和=1.0 | Codex ✅ / CC ✅ |
+| v0.4.5-3: 故事评价维度入分 | ✅ 实质性修复 | Arc/Structure/Payoff 各 0.05 进入 OverallScore | Codex ✅ / CC ✅ |
+| v0.4.5-4: 自动化修订闭环 | ⚠️ 半实质修复 | 流水线骨架完整（AutoRunRevisionPipeline）；`applyRevisionPackages` 是空存根（revision_loop.go:472-477，return nil） | Codex 🔶 / CC 🔶 |
+
+**共识结论**: G1（P3 nil）和 G2（P5 不入分）已实质性修复；G3（修订闭环）仅半实质修复——闭环骨架完整但 apply 步骤为 no-op。最大仍存缺口为 `applyRevisionPackages` 空实现。
+
 ## v0.4.x 能力评估总结
 
 > 综合来源：`/tmp/cc-v04x-evaluation.md` + `/tmp/codex-v04x-evaluation.md`
@@ -265,7 +292,7 @@ Prose 修订已达收益递减点。剩余瓶颈为 structural：Validator 64.5%
 - 两份报告都认同：当前体系已经从“结构/校验/修订工具”推进到“审美意图兑现 + 读者视角校准 + 基线对比”的中间态，但还不是直接从 prose 本体理解“好小说”的终态。
 - 两份报告都认同：当前最大结构性缺口是 `prose-grounded` / `prose-aware` 评估不足。P5 目前主要仍基于 `ChapterDef` 及结构化证据，而不是直接分析正文语言兑现。
 - 两份报告都认同：`quality_baselines/` 与 baseline diff 价值高，因为它把“是否真的变好”变成了可比较、可复盘的工程事实。
-- 两份报告都认同：`Pack Foundation` 的主要价值是平台杠杆，不是当前这本小说质量评价的即时增益；其真实业务收益要等 `v0.4.3+` 全链路集成和更多域 pack 验证后才会充分体现。
+- 两份报告都认同：`Pack Foundation` 的主要价值是平台杠杆，不是当前这本小说质量评价的即时增益；其真实业务收益要等 `v0.4.4+` 全链路集成和更多域 pack 验证后才会充分体现。
 - 两份报告都认同：`P3 LLM Reader Panel` 已证明有校准价值，但尚未稳定到可直接充当主门控；现阶段更适合先稳定输出结构，再逐步接入 release/readiness gate。
 - 两份报告都认同：`final audit 10 issues`、`Validator 64.5%`、`Closure 57.7%` 目前更适合作为 soft diagnostic backlog，而不是继续阻塞当前主线的 hard gate。
 
@@ -301,25 +328,683 @@ Prose 修订已达收益递减点。剩余瓶颈为 structural：Validator 64.5%
 4. **语言层评价缺口**
    - 句子压强、段落节奏、叙述声部稳定性、微观语言兑现，目前尚未被主质量链路稳定覆盖。
 
-### 下一阶段工作安排（v0.4.3+）
+### 下一阶段工作安排（v0.4.3+）— ✅ 已在 v0.4.4 中完成
 
-- **P0: prose 层面的美学评估**
-  - 让 P5 直接分析 chapter prose，而不是只消费 `ChapterDef` 元数据。
-  - 第一阶段优先补齐：沉默证据、物件重量、母题转义、反讽兑现、correct-but-flat 的正文级证据抽取。
-  - 目标：把当前体系从 `schema-driven aesthetic evaluation` 推进到 `prose-grounded aesthetic evaluation`。
+> 以下为历史计划项，v0.4.4（OD-1~OD-4）已全部落地。
 
-- **P1: P3 LLM Reader Panel 稳定化并接入主门控**
-  - 先修复输出结构完整性、重跑一致性、异常回退策略。
-  - 再将 P3 结果映射成可消费的 `reader risk / reader confidence / reader debt` 信号，逐步接入 release/readiness gate。
+- ✅ **P0: prose 层面的美学评估**
+  - 已实现：`aesthetic_prose_evidence.go` — `ProseEvidenceExtractor`，5 类 prose 证据抽取
+  - 已实现：`ProseGroundedScore` 纳入 `AestheticScore`（50% 权重，P5 子系统内）
+  - 目标达成：体系已从 `schema-driven` 推进到 `prose-grounded evaluation`
 
-- **P1: P3/P5 与修订执行的自动闭环**
-  - 把 `IntentFinding` / `ReaderFinding` / `RevisionTask` / baseline diff 串成稳定流水线。
-  - 目标是实现：问题发现 → 修订任务生成 → 修订执行 → rerun → 前后对比 → 自动判定是否进入下一轮。
+- ✅ **P1: P3 LLM Reader Panel 稳定化并接入主门控**
+  - 已实现：`reader_signals.go` → `ReaderSignalSummary`、`NormalizeReaderPanelReview()`
+  - 已实现：`reader_panel_llm.go` — 3 视角 + aftertaste + cross-cutting，retry 机制
+  - 已实现：`release_readiness.go` — reader_risk/reader_confidence/reader_debt 映射
 
-- **P2: 语言层评价**
-  - 新增句子压强、节奏控制、段落呼吸、叙述声部稳定性、语言层重复与疲劳检测。
-  - 该层不替代 P5/P3，而是作为 prose-aware 评估的微观补足层。
+- ✅ **P1: P3/P5 与修订执行的自动闭环**
+  - 已实现：`revision_loop.go` — `BuildRevisionLoopArtifact()` 自动队列
+  - 已实现：`ExecuteRevisionLoop()` 写入修订包
+  - 已实现：`RerunAndCompare()` + `NextRound` 递归
+  - 状态判定：半闭环（生成和 rerun 已自动化，apply 步骤仍需外部）
 
-- **低优先级: pack 生态扩展**
-  - 在 novel pack 跑通全链路后，再考虑更多域 pack、pack 依赖解析、跨域评估能力复用。
-  - 原则：先把 novel 质量闭环做深，再扩 pack 广度，避免平台化先于评价能力本体成熟。
+- ✅ **P2: 语言层评价**
+  - 已实现：`style_consistency_review.go` — 5 个 prose-aware 信号
+  - 已实现：`LanguageLayerScore` 以保守权重纳入 Overall（10%）
+
+- ✅ **低优先级: pack 生态扩展**
+  - 已实现：`pack/manifest.go` — `ResolveDependencies` 拓扑排序 + 循环检测
+  - 已实现：`examples/plugins/analysis/pack.json` — 第二个域 pack 样例
+
+---
+
+## Codex v0.4.x 复合审查结论（2026-05-25）
+
+> 审查范围：v0.4.0 ~ v0.4.4（VE-1~VE-5 + OD-1~OD-4, commits 655ec42..ae3a1dc）
+> 验证依据：`go build ./...` PASS、`go test -count=1 ./internal/pack/... ./internal/runtime/... ./cmd/odysseyctl/... ./internal/domain/novel/...` 全 PASS
+
+### 1. 本轮（v0.4.0-v0.4.3 + Keychain fix）结论
+
+#### Pack Foundation（P0）— ✅ 交付通过
+
+- **32/32 tests PASS**（`internal/pack/pack_test.go`：注册/查找/去重/双向查找/并发安全/删除/PluginForPack 全部覆盖）
+- **零外部依赖**，与 `plugins.registry` 共存，不改 core runtime
+- **`go build ./...` 零警告零错误**
+- 双向查找：`Registry.LookupByPluginID` + `Registry.PluginForPack` 已实现在 `internal/pack/loader.go`
+- **验证结论**：Pack Foundation 最小闭环已完成，平台杠杆就绪。
+
+#### IntegratedRuntime（P1）— ✅ 交付通过
+
+- **20 个集成测试 PASS**（`internal/runtime/integrated_pack_test.go` + `integrated_test.go`）
+- 覆盖范围：`loadPacks()` 启动激活、失败隔离（单个 pack 失败不阻塞其他 pack）、`Shutdown()` 优雅关闭（先 deactivate 再停 watcher）、`Pack()`/`PackRegistry()` 发现接口
+- 行为验证：`TestIntegratedRuntimeLoadPacksActivatesRegisteredPacks`、`TestIntegratedRuntimeLoadPacksIsolatesFailures`、`TestIntegratedRuntimeShutdownDeactivatesActivePacks`、`TestIntegratedRuntimePackPluginBidirectionalLookup`
+
+#### CLI + 测试加固（P2）— ✅ 交付通过
+
+- **Makefile 加固**：`GOCACHE`/`GOMODCACHE`/`UV_CACHE_DIR` 显式设定（commit `d5c1226`）
+- **`odysseyctl pack validate/list`**：`cmd/odysseyctl/main.go` lines 177-249，支持 table + json 两种格式
+- **双向查找**：`Registry.LookupByPluginID`/`PluginForPack` API + `TestRegistry_BidirectionalPackPluginLookup` 测试
+- **novel pack 样例**：`examples/plugins/novel/pack.json` + `TestNovelPackManifestSample`
+- **CLI 行为测试**：`cmd/odysseyctl/main_test.go` 中包含 `TestRunPackListCommand`、`TestRunPackListJSON`、`TestRunPackValidateValid`、`TestRunPackValidateInvalid`、`TestRunPackValidateJSON`、`TestRunPackValidateMultiple`
+
+#### P0/P1/P2 Evaluator Layers — ✅ 交付通过
+
+**P0: Prose Evidence Extraction**（`cbe608a` + 10 files, +487/-72 lines）
+- `aesthetic_prose_evidence.go` — `ProseEvidenceExtractor` 从 prose 正文抽取结构化证据
+- 5 个抽取器：silence（对话缺席/肢体证据/内在动机）、object weight（保温杯/信/砂锅/药方的上下文权重）、motif progression、dramatic irony clues、correct-but-flat 检测
+- 证据带 `SourceRef`/`Span`（具体 prose 位置引用），P5 evaluators 同时消费 ChapterDef 元数据 + prose 证据
+- `aesthetic_prose_evidence_test.go` 含 32 个 deterministic 测试
+
+**P1: ReaderSignals + Revision Auto-Loop**（`1b40ce5` + 6 files, +286 lines）
+- `reader_signals.go` — `ReaderFinding`（source/perspective/chapter/type/severity/confidence/text）、`ReaderSignalSummary`（risk/confidence/debt/strengths/findings/fallbacks）、`NormalizeReaderPanelReview()` 标准化方法（空 review 回退、perspective 去重、issue/question 分拣）
+- `revision_loop.go` — `BuildRevisionLoopArtifact()` 自动队列：p5_intent 来源→`continue_revision` / echo_structure→`hold_as_soft_debt`；ReaderFinding 来源→按类型判定；p3_p5_joint→`rerun_specific_chapters`；含 `baselineDecision()` diff 判定
+- `release_readiness.go` — P3 reader signals 映射到 reader_risk/reader_confidence/reader_debt，纳入 release readiness review 的风险和优先级输出
+
+**P2: Language-Level Evaluation**（`89440ad` + 2 files, +117/-1 lines）
+- `style_consistency_review.go` — 新增 5 个 prose-aware 信号：`sentencePressure`（句子压强）、`rhythmControl`（节奏控制）、`paragraphBreath`（段落呼吸）、`voiceStability`（声部稳定性）、`languageFatigue`（语言疲劳）
+- `LanguageLayerScore` 以保守权重纳入 `styleChapterScore()`（`sentencePressure + rhythmControl + paragraphBreath + voiceStability + (1 - languageFatigue)）/ 5 * 10
+- `prose_language_review_test.go` 验证：场景描写 > 概述描写 > 机械重复，语言疲劳度区分有效
+
+#### Keychain Fallback — ✅ 已修复（`cfdbc37`）
+
+- `internal/domain/novel/llm_api.go:44-48` — `NewAPILLM()` 在 `DEEPSEEK_API_KEY` 和 `WORLD_ENGINE_LLM_API_KEY` 均空时回退到 macOS Keychain（`security find-generic-password -s deepseek -w`）
+- 修复 reader-panel-llm 401 问题：CC 工蜂（无 env DEEPSEEK_API_KEY）也可正常调用 LLM
+
+#### 整体完成状态
+
+- **P3 Reader Panel** 已正常输出 JSON（P3 + Release Readiness + Aesthetic Context 全链路通）
+- **8 个 commits** 覆盖 29 个文件，净增 1,415 行，净删 99 行
+- **所有测试包绿色通过**：
+  - `internal/pack` 0.167s ✅
+  - `internal/runtime` 1.620s ✅
+  - `cmd/odysseyctl` 0.652s ✅
+  - `internal/domain/novel` 21.531s ✅
+
+### 2. 下一阶段待办事项（已归档 — v0.4.4 已完成）
+
+基于 TODO.md 中现有的 4 个关键缺口，以下为 v0.4.4 / v0.5.0 的具体待办项。编号续接无现存 VE 编号系统，从 VE-1 开始。
+
+- [x] **VE-1: Prose 层面评估深化 — P5 直接分析 prose 正文** (~20 行)
+  当前 P5 评估器主要消费 `ChapterDef` 元数据和结构化证据，尚未直接分析 prose 正文的语言兑现质量。需要让 `ProseEvidenceExtractor` 的输出被 P5 evaluators 更深度消费，新增正文级"沉默证据"、"物件重量"、"母题转义"、"反讽兑现"的定量评分。
+  - [x] VE-1a: 在 `aesthetic_evidence.go` 新增 `ProseGroundedScore` 字段，聚合 extractor 的 5 类证据为 0-100 评分（~2 行类型定义 + ~8 行聚合逻辑）
+  - [x] VE-1b: 修改 `aesthetic_orchestrator.go` 将 `ProseGroundedScore` 纳入 `NovelQualityReport.AestheticScore` 权重（当前仅 ChapterDef 评分，~3 行权重配置）
+  - [x] VE-1c: 在 `cmd/odyssey-novel-quality/main.go` 输出中展示 prose-grounded 评分（~3 行格式化输出）
+
+- [x] **VE-2: P3 LLM Reader Panel 稳定化 + 主门控接入** (~25 行)
+  Reader Panel 已证明有校准价值，但 LLM 输出结构完整性（某些视角空数组）、重跑一致性、异常回退策略仍有改进空间。之后逐步接入 release/readiness gate。
+  - [x] VE-2a: 在 `reader_panel_llm.go` 为每个 perspective 添加最少观察数守卫（当前仅 aftertaste 视角有空数组 retry），防止任意视角返回空 findings（~6 行）
+  - [x] VE-2b: 在 `quality_evaluator.go` 中新增 `P3GateConfig`（threshold/retry/max_fallback），将 reader_risk 映射到 gate pass/fail 判定（~10 行）
+  - [x] VE-2c: 在 `release_readiness.go` 中新增 reader_panel 重跑一致性校验：记录两次连续输出差异度，diff 超阈值时标记 `confidence=low`（~9 行）
+
+- [x] **VE-3: 自动闭环流水线 — Finding → Revision → Rerun → Compare → Next** (~30 行)
+  当前 `BuildRevisionLoopArtifact()` 生成队列但其输出未被自动消费。需要把 P5 IntentFinding / P3 ReaderFinding → `RevisionTask` 生成 → rerun → baseline compare → 下一轮确定的循环自动化。
+  - [x] VE-3a: 在 `revision_loop.go` 新增 `ExecuteRevisionLoop(ctx, report, proseDir)` 方法：遍历 `RevisionLoopItem`，调用现有 `BuildRevisionTask()` 生成具体修订包，写入 `p4_revision/*.json`（~15 行）
+  - [x] VE-3b: 新增 `rerunCompare(ctx)`：rerun novel quality evaluator 后自动调用 `ComputeBaselineDiff()` 并判定 keep/revert 决策（~10 行）
+  - [x] VE-3c: 新增 `LoopReport` 结构体 + `RevisionLoopArtifact.NextRound` 字段，支持继续推进 vs 收敛判定（~5 行）
+
+- [x] **VE-4: 语言层评价扩展 — 句子压强/段落呼吸/声部稳定性** (~15 行)
+  当前 `sentencePressure`, `rhythmControl`, `paragraphBreath`, `voiceStability` 已定义但仅用于 `styleChapterScore()` 的内部计算，未作为独立评估信号暴露到 `NovelQualityReport` 顶层。
+  - [x] VE-4a: 在 `quality_evaluator.go` 的 `NovelQualityReport` 中新增 `LanguageLayerBreakdown` 字段，包含各章节的 pressure/rhythm/breath/voice/fatigue 明细（~5 行）
+  - [x] VE-4b: 在 `cmd/odyssey-novel-quality/main.go` 中新增 `--language-detail` flag，输出逐章的微观语言信号（~5 行）
+  - [x] VE-4c: 新增 `TestLanguageLayerBreakdown` 集成测试，验证语言层信号在完整报告管线中持久化（~5 行）
+
+- [x] **VE-5: Pack 生态扩展（低优先级）** (~20 行)
+  在 novel pack 跑通全链路后，启动 pack 依赖解析、跨域评估复用、更多域 pack 样例。
+  - [x] VE-5a: 在 `pack/manifest.go` 新增 `DependencyResolution` 方法：拓扑排序依赖图，循环依赖检测（~8 行）
+  - [x] VE-5b: 在 `internal/runtime/integrated.go` 新增 `loadPacksInDependencyOrder()` 替代当前平面注册（~7 行）
+  - [x] VE-5c: 新增第二个域 pack 样例（如 `analysis` 域），验证跨域 pack 互不干扰（~5 行）
+
+### OD-1~OD-4 完成记录（v0.4.4）
+
+| 编号 | 标题 | 状态 | 关键文件 |
+|------|------|------|---------|
+| OD-1 | ProseGroundedScore 权重提升（P5 子系统 0.2→0.5） | ✅ 完成 | `aesthetic_prose_evidence.go`, `aesthetic_orchestrator.go` |
+| OD-2 | 语言层 5 信号纳入 Overall（10% 权重） | ✅ 完成 | `style_consistency_review.go`, `quality_evaluator.go` |
+| OD-3 | CI Nightly 调度（shell + baseline diff） | ✅ 完成 | `nightly-quality.sh`, `quality_baselines/` |
+| OD-4 | 确定性 Reader fallback（keyword 启发式） | ✅ 完成 | `reader_panel_llm.go`, `reader_signals.go` |
+
+**注意**：OD-1 的权重提升是 P5 子系统 **内部** 的（ProseGroundedScore 与 ChapterDef 评分在 P5 内部分别以 0.5/0.5 混合），不直接影响 `novelQualityScore` 中的 OverallScore。CC 报告指出这是一个"P5 子系统内虚高"信号。
+
+### 3. 任务委派提示词（已归档 — 对应 v0.4.4 已完成工作）
+
+---
+## CC 工蜂任务: VE-1 — Prose 层面评估深化
+
+**目标**: 让 P5 评估器直接消费 `ProseEvidenceExtractor` 的输出，生成 `ProseGroundedScore` 并纳入 `NovelQualityReport`。
+**分支**: main
+**前置条件**: 无（`aesthetic_prose_evidence.go` 已存在）
+**工蜂上下文**:
+
+当前 P5 评估器分布在 `internal/domain/novel/aesthetic_*.go`，主要通过 `StructuredEvidence`（来自 ChapterDef 元数据）驱动评估。`ProseEvidenceExtractor`（`aesthetic_prose_evidence.go`）已能抽取 5 类 prose 证据（silence/object/motif/irony/correct-but-flat），但输出尚未被深度消费为定量评分。
+
+**需要读的文件**（先阅读以理解现有结构）：
+- `internal/domain/novel/aesthetic_evidence.go` — `StructuredEvidence`、`ProseEvidence`、`ProseSignals` 类型定义
+- `internal/domain/novel/aesthetic_prose_evidence.go` — `ProseEvidenceExtractor.Extract()` 方法及其 5 类证据抽取
+- `internal/domain/novel/aesthetic_orchestrator.go` — `RunAestheticReview()` 主控函数、`AestheticScore` 计算
+- `internal/domain/novel/quality_evaluator.go` — `NovelQualityReport` 结构体
+- `cmd/odyssey-novel-quality/main.go` — CLI 输出格式化
+
+**需要改的文件**：
+1. `internal/domain/novel/aesthetic_evidence.go` — 在 `StructuredEvidence`（或 `ProseSignals`）旁新增 `ProseGroundedScore` 字段（类型 `float64`，范围 0-100）；新增 `computeProseGroundedScore(ev *StructuredEvidence) float64` 函数，将 5 类证据计数加权聚合为单一评分
+2. `internal/domain/novel/aesthetic_orchestrator.go` — 在 `RunAestheticReview()` 中调用 `computeProseGroundedScore()`，将其结果纳入 `AestheticScore` 的加权计算（建议 prose 权重 0.2，ChapterDef 权重 0.8，保守起步）
+3. `cmd/odyssey-novel-quality/main.go` — 在 aesthetic format section 尾部追加 `prose_grounded_score: N.N/100` 行
+
+**新建文件**：无
+
+**验收标准**：
+- `go build ./...` 零错误
+- `go test ./internal/domain/novel/ -run 'TestAesthetic'` 全 PASS
+- smoke: `go run ./cmd/odyssey-novel-quality/ -chapters examples/plugins/novel/testdata/` 输出中包含 `prose_grounded_score` 行
+- 边界：prose 正文为空时 `ProseGroundedScore` 为 0，不 panic
+
+**不要改**：`aesthetic_prose_evidence_test.go`、`aesthetic_review_test.go`、`internal/pack/`、`internal/runtime/`、`internal/plugins/`
+
+---
+
+## CC 工蜂任务: VE-2 — P3 LLM Reader Panel 稳定化 + 主门控接入
+
+**目标**: 修复 Reader Panel 输出完整性，增加最少观察数守卫，将 reader 信号接入 release gate。
+**分支**: main
+**前置条件**: 无（`reader_panel_llm.go`、`quality_gates.go` 已存在）
+**工蜂上下文**:
+
+P3 LLM Reader Panel（`reader_panel_llm.go`）在 v0.4.x 中已实现并验证有校准价值，但存在少数视角返回空数组的情况。当前仅 aftertaste 视角有空数组自动 retry，其他 perspective（flow/character/theme）无此保护。同时，reader signals 尚未作为 hard gate 接入 quality gate。
+
+**需要读的文件**：
+- `internal/domain/novel/reader_panel_llm.go` — `CallLLMReader()` 方法，aftertaste retry 逻辑
+- `internal/domain/novel/reader_signals.go` — `ReaderSignalSummary`、`NormalizeReaderPanelReview()`
+- `internal/domain/novel/quality_gates.go` — `buildValidators()`、gate 判定逻辑
+- `internal/domain/novel/quality_evaluator.go` — `NovelQualityReport`、`EvaluateNovelQuality()` 方法
+- `internal/domain/novel/release_readiness.go` — `ReleaseReadinessReview`、reader_risk 映射
+- `internal/domain/novel/reader_signals_test.go` — 现有 fallback 测试
+
+**需要改的文件**：
+1. `internal/domain/novel/reader_panel_llm.go` — 在 `CallLLMReader()` 的 perspective 循环中，对每个 perspective 添加 `minObservations > 0 && len(obs) == 0` 守卫：触发单次 retry（与 aftertaste 模式相同），retry 后仍空则记录 fallback 标记
+2. `internal/domain/novel/quality_gates.go` — 新增 `P3GateConfig` 结构体（`ReaderRiskThreshold string`、`MaxReaderDebt int`、`EnableReaderGate bool`）；在 `EvaluateQualityGates()` 中当 `EnableReaderGate=true` 且 `report.ReaderSignals.ReaderRisk >= threshold` 时生成 gate 失败事件
+3. `internal/domain/novel/release_readiness.go` — 在 `EvaluateReleaseReadiness()` 中新增 reader 重跑一致性校验：记录 `report.BaselineDiff` 前/后两次 reader signals 的差异，差 >30% 时标记 `confidence=low` 并追加 release risk
+
+**新建文件**：无
+
+**验收标准**：
+- `go build ./...` 零错误
+- `go test ./internal/domain/novel/ -run 'TestReader|TestReleaseReadiness|TestQualityGates'` 全 PASS
+- smoke: `go test -v ./internal/domain/novel/ -run 'TestReaderSignalFallback'` 验证空 perspective 触发 retry 记录
+- 边界：`P3GateConfig` 默认 `EnableReaderGate=false`，确保向后兼容
+
+**不要改**：`internal/pack/`、`internal/runtime/`（除 integrated_pack_test.go 外）、`examples/plugins/novel/pack.json`
+
+---
+
+## CC 工蜂任务: VE-3 — 自动闭环流水线 Finding → Revision → Rerun → Compare
+
+**目标**: 将 `RevisionLoopArtifact` 输出自动消费为可执行的修订→rerun→compare 循环。
+**分支**: main
+**前置条件**: VE-1 先完成（确保 prose 证据流就绪）
+**工蜂上下文**:
+
+`revision_loop.go` 的 `BuildRevisionLoopArtifact()` 已能根据 P5 IntentFinding + P3 ReaderFinding 生成队列项并给出决策（continue_revision/hold_as_soft_debt/rerun_specific_chapters），但该队列目前只作为信息输出，未被自动消费。需要将队列转换为可执行的修订流水线。
+
+**需要读的文件**：
+- `internal/domain/novel/revision_loop.go` — `BuildRevisionLoopArtifact()`、`RevisionLoopItem`、`RevisionLoopArtifact`
+- `internal/domain/novel/quality_evaluator.go` — `NovelQualityReport`、`AestheticRevisionTask`
+- `internal/domain/novel/quality_feedback.go` — `BuildRevisionTask()` 修订包生成
+- `internal/domain/novel/aesthetic_orchestrator.go` — `RunAestheticReview()`、`ComputeBaselineDiff()`
+- `internal/domain/novel/reader_signals.go` — `ReaderFinding`
+
+**需要改的文件**：
+1. `internal/domain/novel/revision_loop.go` — 新增 `ExecuteRevisionLoop(ctx, report, proseDir string) ([]string, error)` 方法：遍历 `RevisionLoopItem` 中 `NextDecision == "continue_revision"` 的项，调用 `BuildRevisionTask()` 生成修订包，写入 `proseDir/p4_revision/` 目录，返回生成的修订包路径列表
+2. `internal/domain/novel/revision_loop.go` — 新增 `RerunAndCompare(proseDir string) (*RevisionBaselineDiff, error)` 方法：rerun quality evaluator，调用 `ComputeBaselineDiff()` 生成 diff，返回 `improved/regressed/unchanged` 判定
+3. `internal/domain/novel/revision_loop.go` — 在 `RevisionLoopArtifact` 中新增 `NextRound *RevisionLoopArtifact` 字段：当 `RerunAndCompare` 返回 `improved` 且仍有未完成 finding 时递归调用 `BuildRevisionLoopArtifact`；返回 `regressed` 时标记 `hold_as_soft_debt` 并停止
+
+**新建文件**：无
+
+**验收标准**：
+- `go build ./...` 零错误
+- `go test -v ./internal/domain/novel/ -run 'TestRevisionLoop'` PASS
+- 新增 `TestRevisionLoopExecute` 测试：用 mock prose 目录验证修订包被写入预期路径，返回路径列表非空
+- 边界：无 finding 时 `ExecuteRevisionLoop` 返回空切片不报错
+
+**不要改**：`internal/pack/`、`internal/runtime/`、`cmd/`（除非须调整 odyssey-novel-quality）
+
+---
+
+## CC 工蜂任务: VE-4 — 语言层评价扩展
+
+**目标**: 将 `sentencePressure`/`rhythmControl`/`paragraphBreath`/`voiceStability`/`languageFatigue` 暴露为 `NovelQualityReport` 顶层独立信号。
+**分支**: main
+**前置条件**: 无（`style_consistency_review.go` 已有完整实现）
+**工蜂上下文**:
+
+`style_consistency_review.go` 的 `evaluateStyleConsistencyChapter()` 已计算 5 个语言层信号（sentencePressure, rhythmControl, paragraphBreath, voiceStability, languageFatigue），但只用于 `styleChapterScore()` 内部的加权计算。这些信号未作为独立字段暴露到 `NovelQualityReport` 的顶层输出，消费者无法按章节查询具体微观语言评分。
+
+**需要读的文件**：
+- `internal/domain/novel/style_consistency_review.go` — `StyleConsistencyReport` 结构体（含 SentencePressure/RhythmControl/ParagraphBreath/VoiceStability/LanguageFatigue）、`evaluateStyleConsistencyChapter()`
+- `internal/domain/novel/quality_evaluator.go` — `NovelQualityReport`、`EvaluateNovelQuality()`
+- `cmd/odyssey-novel-quality/main.go` — CLI 输出格式化，`summaryFormat`/`aestheticFormat`
+
+**需要改的文件**：
+1. `internal/domain/novel/quality_evaluator.go` — 在 `NovelQualityReport` 中新增 `LanguageLayerBreakdown map[string]LanguageChapterSignals` 字段（key 为 `chN`），其中 `LanguageChapterSignals` 含 `SentencePressure float64`、`RhythmControl float64`、`ParagraphBreath float64`、`VoiceStability float64`、`LanguageFatigue float64`；在 `EvaluateNovelQuality()` 中从 `StyleConsistencyReview.ChapterReports` 填充
+2. `cmd/odyssey-novel-quality/main.go` — 新增 `--language-detail` bool flag（默认 false）；当 `--language-detail` 时，输出每章的 pressure/rhythm/breath/voice/fatigue 表格行
+3. 新增 `internal/domain/novel/prose_language_breakdown_test.go` — 集成测试：创建含 3 个章节的 mock report，验证 `LanguageLayerBreakdown` 包含所有章节的正确信号值
+
+**新建文件**：
+- `internal/domain/novel/prose_language_breakdown_test.go`
+
+**验收标准**：
+- `go build ./...` 零错误
+- `go test -v ./internal/domain/novel/ -run 'TestStyleConsistency|TestLanguageLayer'` PASS
+- smoke: `go run ./cmd/odyssey-novel-quality/ -chapters examples/plugins/novel/testdata/ --language-detail` 输出含 5 列信号
+- 边界：空章节列表时 `LanguageLayerBreakdown` 为空 map（非 nil）
+
+**不要改**：`internal/pack/`、`internal/runtime/`、`internal/domain/novel/aesthetic_*.go`（除 `aesthetic_evidence.go` 中需要的类型定义）
+
+---
+
+## CC 工蜂任务: VE-5 — Pack 生态扩展（低优先级）
+
+**目标**: 为 Pack Registry 添加依赖解析和拓扑排序支持，创建第二个域 pack 样例。
+**分支**: main
+**前置条件**: v0.4.x Pack Foundation 已稳定（至少等待 VE-1/VE-2 完成）
+**工蜂上下文**:
+
+当前 `pack.Registry` 仅支持平面注册，不解析 pack 间依赖关系。`pack/manifest.go` 中 `PackManifest` 已有 `dependencies []string` 字段但未使用。需要实现依赖图的拓扑排序和循环依赖检测，并在 IntegratedRuntime 中按依赖顺序激活 pack。
+
+**需要读的文件**：
+- `internal/pack/manifest.go` — `PackManifest.Dependencies` 字段定义、`Validate()`
+- `internal/pack/loader.go` — `Registry.Register()`、`Registry.List()`、`defaultRegistry`
+- `internal/runtime/integrated.go` — `loadPacks()` 方法
+- `examples/plugins/novel/pack.json` — 首个 pack 样例格式
+
+**需要改的文件**：
+1. `internal/pack/manifest.go` — 新增 `ResolveDependencies(registry *Registry) ([]Pack, error)`：拓扑排序依赖图，检测循环依赖（cycle 检测用 visited/in-progress/done 三色标记），返回按拓扑顺序排列的 pack 列表
+2. `internal/runtime/integrated.go` — 在 `loadPacks()` 中将平面 `reg.List()` 改为调用 `ResolveDependencies`；依赖解析失败时记录 warning 但仍尝试平面激活（降级策略）
+3. 新增 `examples/plugins/analysis/pack.json` — 第二个域 pack 样例：`id: "example.analysis"`、`domain: "analysis"`、`entry_points: ["evaluate", "report"]`、无依赖
+
+**新建文件**：
+- `examples/plugins/analysis/pack.json`
+
+**验收标准**：
+- `go build ./...` 零错误
+- `go test -v ./internal/pack/ -run 'TestResolve|TestCycle'` PASS（新增测试覆盖：无依赖→原序返回、链式依赖→拓扑排序、循环依赖→返回 error）
+- smoke: `go run ./cmd/odysseyctl pack list` 不因依赖解析失败而崩溃
+- 边界：空依赖列表等同当前行为，不做拓扑排序；单个包自依赖直接报 cycle error
+
+**不要改**：`internal/domain/novel/`、`cmd/odyssey-novel-quality/`、`internal/runtime/integrated_pack_test.go`（除非需要新增依赖解析专用测试）
+
+---
+
+## 已归档 — v0.4.5 评估系统修正阶段
+
+> 来源: Codex + CC 双模型独立评估报告
+> 日期: 2026-05-25
+> 核心结论: 下一阶段不是加更多 evaluator，而是把已有的好 evaluator 正确地接入分数
+
+### 双模型评估共识
+
+Codex 和 CC 独立评估一致发现的 3 个致命缺口：
+
+| # | 缺口 | Codex 严重性 | CC 严重性 | 共识 | 根因 |
+|---|------|-------------|----------|------|------|
+| G1 | P3 Reader Panel 入参为 `nil`（`quality_evaluator.go:388`） | 🔴 高 | ❌ 致命 | **P0** | `NormalizeReaderPanelReview(nil)` 硬编码，reader 信号永远为"missing" |
+| G2 | P5 AestheticScore 不入 OverallScore（占 Overall 0%） | 🔴 高 | ❌ 重大 | **P0** | P5 子系统独立产出评分（AestheticScore 含 50% ProseGroundedScore），但 `novelQualityScore` 未消费 |
+| G3 | 修订闭环为半闭环（无自动 apply/rerun 调度器） | 🟡 中 | ⚠️ 重大 | **P1** | `ExecuteRevisionLoop` 只写任务包，`RerunAndCompare` 需外部触发 |
+
+### [x] P0 — 必须修复（已完成 ✅）
+
+---
+
+#### [x] v0.4.5-1: 替换 P3 Reader Panel 的 nil 调用（已完成 ✅）
+
+**详细描述**:
+`quality_evaluator.go:388` 的 `NormalizeReaderPanelReview(nil)` 导致 reader 信号永远为 `{risk: "medium", confidence: "low", fallbacks: ["reader_panel_missing"]}`。需要将其替换为真实的 reader panel 调用，使读者视角的"好小说"判断（慢热情感节奏、成长治愈完整性、剧情因果链）进入评分。
+
+**具体做法**:
+1. 在 `EvaluateNovelQuality()` 中调用 `RunReaderPanelLLM`（或确定性回退），将结果传给 `NormalizeReaderPanelReview`
+2. 在 `novelQualityScore` 中加入 `readerScore * 0.10`，从 `avgChapter` 权重中切割
+3. `runReaderPanelLLM` 已在 `main.go:936` 实现，可提取为 `Plugin` 方法
+
+**文件清单**:
+- `internal/domain/novel/quality_evaluator.go` ~388（替换 `NormalizeReaderPanelReview(nil)`）
+- `internal/domain/novel/quality_evaluator.go` ~662-672（`novelQualityScore` 参数签名加 readerScore，调权）
+- `internal/domain/novel/reader_panel_llm.go` ~92（`RunReaderPanelLLM` 函数已就绪，确认调用接口）
+- `internal/domain/novel/reader_signals.go`（`NormalizeReaderPanelReview` 方法，确认确定性回退路径）
+
+**验收标准**:
+- `go build ./...` 零错误
+- `go test ./internal/domain/novel/ -run 'TestEvaluateNovelQuality'` PASS
+- smoke: reader signals 不再包含 `"reader_panel_missing"` fallback
+- 边界：LLM 调用失败时自动回退到 OD-4 确定性 reader（不 panic）
+
+---
+
+#### [x] v0.4.5-2: P5 AestheticScore 接入 OverallScore（已完成 ✅）
+
+**详细描述**:
+P5 系统是项目最精密的部分——沉默质量/物件重量/母题演进/戏剧性反讽/correct-but-flat 都有完整的确定性 evaluator。`ProseGroundedScore`（从正文提取的 5 维证据分数）已与章节定义分数以 50:50 混合成 `AestheticScore`，但这个分数仅存在于 `AestheticSummary` 中，未被任何公式消费。
+
+需要在 `novelQualityScore()` 中加入 `aestheticScore * 0.10`。P5 的 `AestheticScore` 已含 50% `ProseGroundedScore`，所以审美评价会间接传导到 OverallScore。
+
+**文件清单**:
+- `internal/domain/novel/quality_evaluator.go` ~380-387（将 `qualityReport.AestheticSummary.AestheticScore` 传参）
+- `internal/domain/novel/quality_evaluator.go` ~662-672（`novelQualityScore` 参数签名加 `aestheticScore`，从 `avgChapter` 权重中切割 0.10）
+- `internal/domain/novel/aesthetic_orchestrator.go` ~316-318（确认 `AestheticScore` 计算路径）
+
+**验收标准**:
+- `go build ./...` 零错误
+- `go test ./internal/domain/novel/ -run 'TestAesthetic'` PASS
+- smoke: `OverallScore` 在 P5 有输出时变化 >1.0 分
+- 边界：P5 未运行时 `aestheticScore` 为 0，公式降级为当前行为
+
+### [x] P1 — 建议包含（已完成 ✅）
+
+---
+
+#### [x] v0.4.5-3: 2-3 个故事评价维度入分（已完成 ✅）
+
+**详细描述**:
+人物弧、结构、伏笔回报的 `OverallScore` 已经存在且通过确定性公式计算，但全部是信息性的（只出现在 `Charts` 中）。需要将：
+- `CharacterArcReview.OverallScore` × 0.05
+- `StructuralReview.OverallScore` × 0.05
+- `ForeshadowPayoffReview.OverallScore` × 0.05
+
+纳入 OverallScore，从 `avgChapter` 的 0.55 中切割。不需要改动各 evaluator 的内部逻辑，只修改 `novelQualityScore` 的签名和计算。
+
+**文件清单**:
+- `internal/domain/novel/quality_evaluator.go` ~371-379（`EvaluateCharacterArc`/`EvaluateStructural`/`EvaluateForeshadowPayoff` 的调用返回值传参）
+- `internal/domain/novel/quality_evaluator.go` ~662-672（`novelQualityScore` 参数签名扩展，新增 arcScore/structureScore/payoffScore 各 ×0.05）
+
+**验收标准**:
+- `go build ./...` 零错误
+- `go test ./internal/domain/novel/` PASS
+- smoke: 当人物弧/结构/伏笔评分 < 50 时，OverallScore 受影响（降 2-5 分）
+- 边界：各 evaluator 未运行时相关 score 为 0，不影响现有逻辑
+
+---
+
+#### [x] v0.4.5-4: 自动化修订闭环（已完成 ✅ — 骨架完整，apply 为 no-op）
+
+**详细描述**:
+当前 `ExecuteRevisionLoop` 和 `RerunAndCompare` 需要手动触发。要实现"评价→修改→再评价→比较"的自动化流水线，需要实现 `AutoRunRevisionPipeline`，串联以下步骤：
+1. `EvaluateNovelQuality` → 发现问题
+2. `BuildRevisionLoopArtifact` → 生成修订队列
+3. `ExecuteRevisionLoop` → 写入任务包
+4. `applyRevision`（LLM 调用或生成管道）→ 执行修订
+5. `RerunAndCompare` → 重跑评价，计算 diff
+6. 如果 improved 且有 `NextRound`，递归执行
+7. 加入 `max_rounds` 限制防止无限循环
+
+**文件清单**:
+- 新增：`internal/domain/novel/revision_loop.go` 中的 `AutoRunRevisionPipeline(ctx, proseDir string, maxRounds int) error`
+- 复用：`ExecuteRevisionLoop`（已存在 ~80-115 行）
+- 复用：`RerunAndCompare`（已存在 ~120-152 行）
+- 新增：`applyRevision` 步骤——调用现有 LLM 生成管道执行修订（复用 `llm_api.go`）
+- 新增测试：`revision_loop_test.go` 中的 `TestAutoRunRevisionPipeline`
+
+**验收标准**:
+- `go build ./...` 零错误
+- `go test -v ./internal/domain/novel/ -run 'TestAutoRunRevisionPipeline'` PASS
+- smoke: 配置 `maxRounds=3` 时，pipeline 在 improved 或 rounds 耗尽时正常终止
+- 边界：`maxRounds=0` 时直接返回，不执行任何修订；无 finding 时直接返回
+
+### P2 — 远期可选
+
+---
+
+#### v0.4.5-5: 语言层评价升级（关键词统计 → 真正的语言质量分析）
+
+**详细描述**:
+CC 报告指出当前 LanguageLayer 5 个信号均为关键词/长度统计：`sentencePressure` 只看 12-55 字占比，`rhythmControl` 只看相邻句长差 ≥6，`paragraphBreath` 只看 1-6 句。这些不是语言质量评价，是文本表层统计。
+
+远期可引入 LLM-based 语言质量评估（基于确定性 fallback 架构，LLM 评估→确定性校验），或在当前统计基础上加入异常检测（长尾分布）而非阈值判断。
+
+**当前暂不纳入 v0.4.5 范围**，仅作为远期参考保留。
+
+### 行数估算汇总
+
+| 项 | 核心代码 | 测试 | 总计 | 风险 |
+|---|---------|------|------|------|
+| **P0: P3 Reader Panel 接入** | 50 | 50 | ~100 | 低（架构就绪，仅缺 wiring） |
+| **P0: P5 AestheticScore 入分** | 10 | 5 | ~15 | 低（仅改权重计算） |
+| **P1: 故事评价维度入分** | 30 | 30 | ~60 | 低（score 已存在，只接公式） |
+| **P1: 自动修订闭环** | 100 | 50 | ~150 | 中（apply 步骤依赖 LLM） |
+| **合计** | **190** | **135** | **~325** | |
+
+### CC 工蜂任务提示词
+
+---
+
+## CC 工蜂任务: v0.4.5-1 — P3 Reader Panel 接入评分
+
+**目标**: 将 `quality_evaluator.go:388` 的 `NormalizeReaderPanelReview(nil)` 替换为真实 reader panel 调用，readerScore 以 0.10 权重纳入 OverallScore。
+
+**前置条件**:
+- `reader_panel_llm.go` 已存在且 `RunReaderPanelLLM` 函数就绪
+- `reader_signals.go` 已存在且 `NormalizeReaderPanelReview` 方法就绪（含确定性回退）
+- OD-4 确定性 reader fallback 已实现
+
+**需要读的文件**（先阅读以理解现有结构）:
+- `internal/domain/novel/quality_evaluator.go` — `EvaluateNovelQuality()` 第 388 行、`novelQualityScore()` 第 662-672 行
+- `internal/domain/novel/reader_panel_llm.go` — `RunReaderPanelLLM()` 第 92 行、`CallLLMReader()` 方法
+- `internal/domain/novel/reader_signals.go` — `NormalizeReaderPanelReview()`、`ReaderSignalSummary` 结构体
+- `internal/domain/novel/reader_panel_llm_test.go` — 现有 reader panel 测试
+
+**需要改的文件**:
+1. `internal/domain/novel/quality_evaluator.go` 第 388 行：
+   - 将 `readerSignals := NormalizeReaderPanelReview(nil)` 改为：
+     ```go
+     readerPanelResult, readerErr := r.RunReaderPanelLLM(ctx, report)
+     if readerErr != nil {
+         // fallback to deterministic reader (OD-4)
+         readerSignals = NormalizeReaderPanelReview(nil)
+     } else {
+         readerSignals = NormalizeReaderPanelReview(readerPanelResult)
+     }
+     ```
+2. `internal/domain/novel/quality_evaluator.go` 第 662-672 行：
+   - `novelQualityScore` 参数签名新增 `readerScore float64`
+   - 在加权公式中新增 `readerScore * 0.10`，从 `avgChapterScore` 权重中切割（0.55 → 0.45）
+3. 新增测试：`quality_evaluator_reader_test.go` — mock reader 返回确定性 signal，验证 OverallScore 含 10% reader 贡献
+
+**验收标准**:
+- `go build ./...` 零错误
+- `go test -v ./internal/domain/novel/ -run 'TestEvaluateNovelQuality|TestReaderSignal'` PASS
+- smoke: reader signals 中 `fallbacks` 不再包含 `"reader_panel_missing"`
+- 边界：LLM reader 出错时回退到 OD-4 确定性 reader（`NormalizeReaderPanelReview(nil)` 的 deterministic fallback），不 panic
+
+**不要改**:
+- `internal/pack/`、`internal/runtime/`、`cmd/`（非 novel 质量评估 CLI 入口时）
+- 不修改 `reader_panel_llm.go` 中已有的 LLM 调用逻辑
+- 不修改 `reader_signals.go` 中 `NormalizeReaderPanelReview` 的现有回退行为
+
+---
+
+## CC 工蜂任务: v0.4.5-2 — P5 AestheticScore 入 OverallScore
+
+**目标**: 将 `AestheticSummary.AestheticScore`（已含 50% ProseGroundedScore 混合）以 0.10 权重接入 `novelQualityScore`。
+
+**前置条件**:
+- P5 aesthetic orchestration 已经存在且 `RunAestheticReview()` 产出 `AestheticSummary`
+- `AestheticSummary.AestheticScore` 已经过 `ProseGroundedScore 0.5 + ChapterDefScore 0.5` 混合
+
+**需要读的文件**:
+- `internal/domain/novel/quality_evaluator.go` — `EvaluateNovelQuality()` 第 380-387 行（aesthetic review 调用）、`novelQualityScore()` 第 662-672 行
+- `internal/domain/novel/aesthetic_orchestrator.go` — `RunAestheticReview()`、`AestheticSummary`、`AestheticScore` 计算路径
+- `internal/domain/novel/quality_evaluator_test.go` — 现有评分测试
+
+**需要改的文件**:
+1. `internal/domain/novel/quality_evaluator.go`：
+   - 在 `EvaluateNovelQuality()` 中，将 `qualityReport.AestheticSummary.AestheticScore` 作为参数传入 `novelQualityScore()`
+   - `novelQualityScore` 签名新增 `aestheticScore float64`，在加权和加入 `aestheticScore * 0.10`
+   - 从 `avgChapterScore` 权重中切割（无 WE 时：0.55 → 0.45；有 WE 时：0.40 → 0.30）
+
+**新建文件**: 无（修改约 15 行）
+
+**验收标准**:
+- `go build ./...` 零错误
+- `go test -v ./internal/domain/novel/ -run 'TestAesthetic|TestNovelQualityScore'` PASS
+- smoke: 运行 `go run ./cmd/odyssey-novel-quality/ -chapters examples/plugins/novel/testdata/` 且 P5 有输出时，OverallScore 变化反映 aesthetic 贡献
+- 边界：aesthetic review 为空（`nil`）时 `aestheticScore=0`，公式降级为当前行为
+
+**不要改**:
+- `aesthetic_orchestrator.go` 中 `AestheticScore` 的计算逻辑
+- `aesthetic_prose_evidence.go` 中证据抽取逻辑
+- `internal/pack/`、`internal/runtime/`
+
+---
+
+## CC 工蜂任务: v0.4.5-3 — 故事评价维度入分
+
+**目标**: 将 CharacterArcReview / StructuralReview / ForeshadowPayoffReview 的 OverallScore 各以 0.05 权重纳入 OverallScore。
+
+**前置条件**:
+- 三个 reviewer 已存在且产出 `OverallScore`（0-100）
+- 各 reviewer 的确定性公式已经过验证
+
+**需要读的文件**:
+- `internal/domain/novel/quality_evaluator.go` — `EvaluateNovelQuality()` 第 371-379 行（三个 Evaluate* 调用）、`novelQualityScore()` 第 662-672 行
+- `internal/domain/novel/character_arc_review.go` — `CharacterArcReview.OverallScore`
+- `internal/domain/novel/structure_review.go` — `StructuralReview.OverallScore`
+- `internal/domain/novel/foreshadow_payoff_review.go` — `ForeshadowPayoffReview.OverallScore`
+
+**需要改的文件**:
+1. `internal/domain/novel/quality_evaluator.go` 第 371-379 行：
+   - 从各 `Evaluate*()` 调用的返回值中提取 `OverallScore`
+2. `internal/domain/novel/quality_evaluator.go` 第 662-672 行：
+   - `novelQualityScore` 参数签名新增 `arcScore float64, structureScore float64, payoffScore float64`
+   - 在加权加入 `arcScore * 0.05 + structureScore * 0.05 + payoffScore * 0.05`
+   - 从 `avgChapterScore` 权重中切割 0.15（无 WE：0.45 → 0.30；有 WE：0.30 → 0.15）
+
+**新建文件**: 无（修改约 60 行）
+
+**验收标准**:
+- `go build ./...` 零错误
+- `go test ./internal/domain/novel/` PASS
+- smoke: 三个评分都有实际值时 OverallScore 变化 >3 分
+- 边界：任一 evaluator 未运行时该 score 为 0，不影响其他维度
+
+**不要改**:
+- `character_arc_review.go` / `structure_review.go` / `foreshadow_payoff_review.go` 的内部逻辑
+- `internal/pack/`、`internal/runtime/`
+
+---
+
+## CC 工蜂任务: v0.4.5-4 — 自动化修订闭环
+
+**目标**: 实现 `AutoRunRevisionPipeline`，串联 Eval → BuildArtifact → Execute → Apply → Rerun → Compare → NextRound 循环。
+
+**前置条件**:
+- `revision_loop.go` 中 `BuildRevisionLoopArtifact()`、`ExecuteRevisionLoop()`、`RerunAndCompare()` 已存在
+- `RevisionLoopArtifact.NextRound` 字段已定义
+
+**需要读的文件**:
+- `internal/domain/novel/revision_loop.go` — `BuildRevisionLoopArtifact()`、`RevisionLoopArtifact`、`ExecuteRevisionLoop()`、`RerunAndCompare()`
+- `internal/domain/novel/quality_evaluator.go` — `EvaluateNovelQuality()`、`EvaluateLoadedNovelQuality()`
+- `internal/domain/novel/quality_feedback.go` — `BuildRevisionTask()`
+- `internal/domain/novel/llm_api.go` — LLM 调用接口（用于 apply 步骤）
+
+**需要改的文件**:
+1. 在 `internal/domain/novel/revision_loop.go` 中新增：
+```go
+// AutoRunRevisionPipeline runs the full eval→revise→rerun→compare loop.
+func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int) error {
+    report, err := EvaluateLoadedNovelQuality(ctx, proseDir)
+    if err != nil { return err }
+    
+    artifact := BuildRevisionLoopArtifact(ctx, report)
+    if len(artifact.Items) == 0 { return nil }
+    
+    for round := 0; round < maxRounds; round++ {
+        packages, err := ExecuteRevisionLoop(ctx, report, proseDir)
+        if err != nil || len(packages) == 0 { break }
+        
+        // apply: call LLM or generation pipeline to execute revisions
+        if err := applyRevisionPackages(ctx, packages, proseDir); err != nil { return err }
+        
+        diff, err := RerunAndCompare(proseDir)
+        if err != nil { return err }
+        
+        if diff.Verdict != "improved" { break }
+        if artifact.NextRound == nil { break }
+        
+        report, err = EvaluateLoadedNovelQuality(ctx, proseDir)
+        if err != nil { return err }
+        artifact = artifact.NextRound
+    }
+    return nil
+}
+
+func applyRevisionPackages(ctx context.Context, packages []string, proseDir string) error {
+    // TODO: implement - call LLM to apply each revision package
+    // For now, this is a placeholder
+    return nil
+}
+```
+2. 新增测试 `revision_loop_test.go`：`TestAutoRunRevisionPipeline` — mock 场景验证循环终止条件
+
+**新建文件**: 无（追加到 `revision_loop.go`，约 150 行）
+
+**验收标准**:
+- `go build ./...` 零错误
+- `go test -v ./internal/domain/novel/ -run 'TestAutoRunRevisionPipeline'` PASS
+- smoke: `maxRounds=0` 直接返回，`maxRounds=3` 且无 finding 时直接返回
+- 边界：`applyRevisionPackages` 当前返回 nil（TODO），不阻塞 pipeline 的其他步骤
+
+**不要改**:
+- `quality_evaluator.go` 中的评分逻辑
+- `ExecuteRevisionLoop` 和 `RerunAndCompare` 的现有签名
+- `internal/pack/`、`internal/runtime/`
+
+---
+
+## v0.5.0 闭环完成阶段
+
+> 来源: Codex + CC 双模型第二轮独立评估报告
+> 日期: 2026-05-25
+> 修复评估: G1(P3 nil) ✅实质 / G2(P5 不入分) ✅实质 / G3(修订半闭环) ⚠️半实质(apply 是 no-op)
+
+### 双模型第二轮评估共识
+
+Codex 和 CC 独立评估一致认为：
+
+| 维度 | Codex | CC | 共识 |
+|------|-------|-----|------|
+| G1/G2 修复质量 | 实质性好 | 实质性好 | ✅ |
+| G3 修复质量 | apply 空存根 | apply 是 no-op | ⚠️ 半实质 |
+| 最大仍存缺口 | applyRevisionPackages 空存根 | applyRevisionPackages 空存根 | **P0** |
+| 读者面板 | 4 条规则信号极弱 | 退化关键词 | **P1** |
+| 权重 | 0.28 Validator vs 0.15 故事维度 | 规则比故事重要 5.6 倍 | **P1** 重平衡 |
+| 评分公式 9 分量 | 分布合理 | 实质性改进 | ✅ |
+
+### P0 — 必须修复
+
+#### v0.5.0-1: 实现 applyRevisionPackages（~100 行）
+
+当前 `applyRevisionPackages` 是空函数。需要实现：读取 p4_revision/ 下 JSON 任务包 → 调用 LLM 对 prose 执行修订 → 写回文件。
+
+**文件**: `internal/domain/novel/revision_loop.go`
+**验收**: `go build && go test ./internal/domain/novel/ -count=1` PASS
+**边界**: 空 packages 返回 nil 不报错
+
+#### v0.5.0-2: 恢复 LLM Reader Panel 为主要路径（~80 行）
+
+当前只用了确定性回退（4 条关键词）。LLM reader prompt 已存在，需将 LLM 变为主路径。
+
+**文件**: `quality_evaluator.go` ~388 + `reader_panel_llm.go`
+**验收**: LLM 失败时自动降级确定性 reader，不 panic
+
+#### v0.5.0-3: 权重再平衡（~10 行）
+
+Validator 0.28 → 0.23，故事维度 0.15 → 0.20。
+
+**当前**: `Validator*0.20 + Arc*0.05 + Structure*0.05 + Payoff*0.05`
+**目标**: `Validator*0.15 + Arc*0.07 + Structure*0.07 + Payoff*0.06`
+**验收**: 权重总和 = 1.0
+
+### 行数估算汇总
+
+| 项 | 总计 | 风险 |
+|---|:----:|:----:|
+| **v0.5.0-1:** applyRevisionPackages | ~100 | 中 |
+| **v0.5.0-2:** LLM Reader 主路径 | ~80 | 低 |
+| **v0.5.0-3:** 权重再平衡 | ~10 | 低 |
+| **合计** | **~190** | |
