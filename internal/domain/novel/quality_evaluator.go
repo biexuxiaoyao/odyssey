@@ -30,6 +30,7 @@ type NovelQualityReport struct {
 	WeightedValidatorScore   float64                           `json:"weighted_validator_score"`
 	KeyDetailCoverage        float64                           `json:"key_detail_coverage"`
 	ClosureScoreAvg          float64                           `json:"closure_score_avg"`
+	ProseClosureScoreAvg     float64                           `json:"prose_closure_score_avg"`
 	FinalAuditPassed         bool                              `json:"final_audit_passed"`
 	FinalAuditIssueCounts    FinalAuditIssueCounts             `json:"final_audit_issue_counts"`
 	ValidatorFailureClusters []ValidatorFailureCluster         `json:"validator_failure_clusters,omitempty"`
@@ -100,6 +101,7 @@ type ChapterQualityReport struct {
 	WeightedValidatorScore float64                  `json:"weighted_validator_score"`
 	QualityGatePassed      bool                     `json:"quality_gate_passed"`
 	ClosureScore           float64                  `json:"closure_score"`
+	ProseClosureScore     float64                  `json:"prose_closure_score"`
 	StalledThreadCount     int                      `json:"stalled_thread_count"`
 	WarningsCount          int                      `json:"warnings_count"`
 	ValidatorResults       []ValidatorQualityMetric `json:"validator_results"`
@@ -147,6 +149,10 @@ type FinalAuditIssueCounts struct {
 	WorldEngineCritical     int `json:"world_engine_critical"`
 	WorldEngineWarning      int `json:"world_engine_warning"`
 
+	// Prose-visible closure (v0.5.1-P1-2)
+	VisibilityGaps       int `json:"visibility_gaps"`
+	BookkeepingOnlyIssues int `json:"bookkeeping_only_issues"`
+
 	ForeshadowingDetails     []ForeshadowingGap       `json:"foreshadowing_details,omitempty"`
 	ThreadDetails            []PlotThreadGap          `json:"thread_details,omitempty"`
 	ObjectDetails            []ObjectGap              `json:"object_details,omitempty"`
@@ -156,6 +162,7 @@ type FinalAuditIssueCounts struct {
 	MetaBeliefDetails        []MetaBeliefGap          `json:"meta_belief_details,omitempty"`
 	DramaticIronyDetails     []DramaticIronyGap       `json:"dramatic_irony_details,omitempty"`
 	ClosureFindingDetails    []adapter.ClosureFinding `json:"closure_finding_details,omitempty"`
+	VisibilityGapDetails     []string                 `json:"visibility_gap_details,omitempty"`
 }
 
 type QualityCharts struct {
@@ -307,6 +314,19 @@ func (p *Plugin) EvaluateChapterQuality(ctx context.Context, chapterNum int, tex
 	if report.ClosureScore == 0 && closure.ChapterNumber == 0 {
 		report.ClosureScore = 1
 	}
+
+	// Compute prose closure score from prose closure cues (v0.5.1-P1-2)
+	if len(closure.ProseClosureCues) > 0 {
+		var cueSum float64
+		for _, conf := range closure.ProseClosureCues {
+			cueSum += conf
+		}
+		report.ProseClosureScore = round4(cueSum / float64(len(closure.ProseClosureCues)))
+	}
+	if report.ProseClosureScore == 0 && closure.ChapterNumber == 0 {
+		report.ProseClosureScore = 1
+	}
+
 	report.StalledThreadCount = len(closure.PlotThreadsStalled)
 	report.WarningsCount = len(closure.Warnings)
 	report.ValidatorResults = p.evaluateValidatorsIsolated(ctx, chapterNum, text)
@@ -1052,6 +1072,8 @@ func buildIssueCountPoints(counts FinalAuditIssueCounts) []IssueCountPoint {
 		{IssueType: "blocking_closure_findings", Count: counts.BlockingClosureFindings},
 		{IssueType: "world_engine_critical", Count: counts.WorldEngineCritical},
 		{IssueType: "world_engine_warning", Count: counts.WorldEngineWarning},
+		{IssueType: "visibility_gaps", Count: counts.VisibilityGaps},
+		{IssueType: "bookkeeping_only_issues", Count: counts.BookkeepingOnlyIssues},
 	}
 }
 
@@ -1138,6 +1160,10 @@ func countFinalAuditIssues(report *FinalAuditReport) FinalAuditIssueCounts {
 		DramaticIronyGaps:       len(report.DramaticIronyGaps),
 		BlockingClosureFindings: countBlockingNovelClosureFindings(report.NovelClosureFindings),
 
+		// Prose-visible closure (v0.5.1-P1-2)
+		VisibilityGaps:       len(report.VisibilityGaps),
+		BookkeepingOnlyIssues: report.BookkeepingOnlyIssues,
+
 		ForeshadowingDetails:     append([]ForeshadowingGap(nil), report.UnresolvedForeshadowing...),
 		ThreadDetails:            append([]PlotThreadGap(nil), report.UnresolvedThreads...),
 		ObjectDetails:            append([]ObjectGap(nil), report.OrphanedObjects...),
@@ -1147,6 +1173,7 @@ func countFinalAuditIssues(report *FinalAuditReport) FinalAuditIssueCounts {
 		MetaBeliefDetails:        append([]MetaBeliefGap(nil), report.MetaBeliefDrift...),
 		DramaticIronyDetails:     append([]DramaticIronyGap(nil), report.DramaticIronyGaps...),
 		ClosureFindingDetails:    blockingNovelClosureFindings(report.NovelClosureFindings),
+		VisibilityGapDetails:     append([]string(nil), report.VisibilityGaps...),
 	}
 	if metrics := extractWorldEngineQualityMetrics(report); metrics != nil {
 		counts.WorldEngineCritical = metrics.HealthCriticalCount + metrics.GranularityCriticalCount
@@ -1168,7 +1195,8 @@ func blockingNovelClosureFindings(findings []adapter.ClosureFinding) []adapter.C
 func (c FinalAuditIssueCounts) total() int {
 	return c.UnresolvedForeshadowing + c.UnresolvedThreads + c.OrphanedObjects + c.CognitiveClosureGaps +
 		c.NeverRevealFactLeaks + c.KeyDetailCoverageGaps + c.MetaBeliefDrift + c.DramaticIronyGaps +
-		c.BlockingClosureFindings + c.WorldEngineCritical + c.WorldEngineWarning
+		c.BlockingClosureFindings + c.WorldEngineCritical + c.WorldEngineWarning +
+		c.VisibilityGaps + c.BookkeepingOnlyIssues
 }
 
 func extractWorldEngineQualityMetrics(report *FinalAuditReport) *WorldEngineQualityMetrics {

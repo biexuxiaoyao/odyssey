@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/odyssey-ai/odyssey/internal/artifact"
 )
@@ -19,6 +20,12 @@ type ChapterClosureReport struct {
 	ClosureScore        float64  `json:"closure_score"`
 	QualityGatePassed   bool     `json:"quality_gate_passed"`
 	Warnings            []string `json:"warnings,omitempty"` // P3: health check warnings
+
+	// Prose-visible closure cues (v0.5.1-P1-2)
+	// 正文层面的闭合信号提取，区分 declared progressed/resolved 与 reader-visible progressed/resolved。
+	ProseClosureCues        map[string]float64 `json:"prose_closure_cues"`
+	ReaderVisibleProgressed bool               `json:"reader_visible_progressed"`
+	ClosureSource           string             `json:"closure_source"` // "bookkeeping" | "prose_visible" | "mixed"
 }
 
 // generateChapterClosure 基于当前章节和前序所有章节的情节线状态，
@@ -106,7 +113,166 @@ func (p *Plugin) generateChapterClosure(ctx context.Context, chapterNum int, qua
 		report.ClosureScore = 1.0 // 无线索即视为已闭环
 	}
 
+	// ── Prose-visible closure cues (v0.5.1-P1-2) ──
+	// 从正文中提取读者可感知的闭合信号。
+	report.ProseClosureCues = make(map[string]float64)
+
+	proseText := ""
+	if chapterNum > 0 && chapterNum <= len(p.chapters) {
+		proseText = p.chapters[chapterNum-1]
+	}
+
+	if proseText != "" {
+		// 1. 线索词出现密度：plot thread 关键词在正文中出现比例
+		threadKeywordHit := 0
+		threadKeywordTotal := 0
+		for _, rec := range threadMap {
+			keywords := splitPlotThreadKeywords(rec.title)
+			threadKeywordTotal += len(keywords)
+			for _, kw := range keywords {
+				if strings.Contains(proseText, kw) {
+					threadKeywordHit++
+				}
+			}
+		}
+		if threadKeywordTotal > 0 {
+			report.ProseClosureCues["keyword_density"] = round4(float64(threadKeywordHit) / float64(threadKeywordTotal))
+		}
+
+		// 2. 关系推进信号：角色名字 + 动作词组合
+		relationshipCueCount := countRelationshipCuesInProse(proseText, chapters[:chapterNum])
+		if totalActive > 0 {
+			report.ProseClosureCues["relationship_progression"] = round4(float64(relationshipCueCount) / float64(totalActive))
+		}
+
+		// 3. 情感收束信号：closure 标记词
+		emotionalCues := countEmotionalClosureMarkers(proseText)
+		if totalActive > 0 {
+			report.ProseClosureCues["emotional_closure"] = round4(float64(emotionalCues) / float64(totalActive))
+		}
+
+		// 4. 物件收束信号：LastApp=true 的物件在正文中出现
+		objectCues := 0
+		objectTotal := 0
+		for i := 0; i < chapterNum && i < len(chapters); i++ {
+			for _, obj := range chapters[i].Objects {
+				if obj.LastApp {
+					objectTotal++
+					if i == chapterNum-1 && strings.Contains(proseText, obj.Name) {
+						objectCues++
+					}
+				}
+			}
+		}
+		if objectTotal > 0 {
+			report.ProseClosureCues["object_closure"] = round4(float64(objectCues) / float64(objectTotal))
+		}
+
+		// 计算可感知的推进线索数
+		proseCueCount := 0
+		if report.ProseClosureCues["keyword_density"] >= 0.3 {
+			proseCueCount++
+		}
+		if report.ProseClosureCues["relationship_progression"] >= 0.3 {
+			proseCueCount++
+		}
+		if report.ProseClosureCues["emotional_closure"] >= 0.3 {
+			proseCueCount++
+		}
+		if report.ProseClosureCues["object_closure"] >= 0.3 {
+			proseCueCount++
+		}
+
+		if totalActive > 0 && float64(proseCueCount)/float64(totalActive) >= 0.3 {
+			report.ReaderVisibleProgressed = true
+		}
+	}
+
+	// ── 判断 ClosureSource ──
+	hasBookkeeping := advancedCount > 0
+	hasProseVisible := report.ReaderVisibleProgressed
+	switch {
+	case hasBookkeeping && hasProseVisible:
+		report.ClosureSource = "mixed"
+	case hasBookkeeping:
+		report.ClosureSource = "bookkeeping"
+	case hasProseVisible:
+		report.ClosureSource = "prose_visible"
+	default:
+		report.ClosureSource = "bookkeeping"
+	}
+
 	return report
+}
+
+// splitPlotThreadKeywords splits a plot thread title into individual search keywords.
+// Handles Chinese compound terms by extracting meaningful substrings.
+func splitPlotThreadKeywords(title string) []string {
+	keywords := []string{title}
+	// Split on common delimiters and extract meaningful substrings
+	if strings.Contains(title, "的") {
+		parts := strings.Split(title, "的")
+		for _, p := range parts {
+			if p != "" && len([]rune(p)) >= 2 {
+				keywords = append(keywords, p)
+			}
+		}
+	}
+	// For compound titles, extract individual meaningful characters/words
+	runes := []rune(title)
+	if len(runes) >= 2 {
+		for i := 0; i <= len(runes)-2; i++ {
+			pair := string(runes[i : i+2])
+			if !strings.Contains(pair, "的") && pair != title {
+				keywords = append(keywords, pair)
+			}
+		}
+	}
+	return keywords
+}
+
+// countRelationshipCuesInProse counts relationship progression cues in prose text.
+// Checks for character names appearing together with action words.
+func countRelationshipCuesInProse(prose string, chapters []ChapterDef) int {
+	// Collect character names from chapters up to the current one
+	names := make(map[string]bool)
+	for _, ch := range chapters {
+		for _, char := range ch.Characters {
+			names[char.Name] = true
+		}
+	}
+
+	actionWords := []string{"看", "说", "等", "走", "来", "去", "笑", "哭", "抱", "递", "给", "碰", "站", "坐"}
+	count := 0
+	for name := range names {
+		if strings.Contains(prose, name) {
+			for _, action := range actionWords {
+				if strings.Contains(prose, action) {
+					count++
+					break // count once per character found
+				}
+			}
+		}
+	}
+	return count
+}
+
+// closureMarkerWords 是用于检测情感收束的闭合标记词列表。
+var closureMarkerWords = []string{
+	"最后", "结束了", "走了", "再也没有", "都过去了",
+	"不再", "终于", "到头了", "散", "消失",
+	"放手", "放下了", "算了", "明白了",
+}
+
+// countEmotionalClosureMarkers counts how many closure marker words appear in prose.
+func countEmotionalClosureMarkers(prose string) int {
+	count := 0
+	for _, marker := range closureMarkerWords {
+		if strings.Contains(prose, marker) {
+			count++
+		}
+	}
+	return count
 }
 
 // isThreadAdvancedInWindow 检查指定情节线在 [startChapter, endChapter] 区间内

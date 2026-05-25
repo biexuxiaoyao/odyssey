@@ -228,6 +228,11 @@ type FinalAuditReport struct {
 	SelfHealSuggestions     []AuditSuggestion      `json:"self_heal_suggestions,omitempty"`
 	Quality                 *NovelQualitySummary   `json:"quality,omitempty"`
 
+	// Prose-visible closure (v0.5.1-P1-2)
+	// VisibilityGaps: 声明已闭合但正文不可见的项（declared resolved ≠ reader-visible resolved）
+	VisibilityGaps       []string `json:"visibility_gaps,omitempty"`
+	BookkeepingOnlyIssues int     `json:"bookkeeping_only_issues"`
+
 	Passed  bool   `json:"passed"`
 	Summary string `json:"summary"`
 }
@@ -393,6 +398,10 @@ func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
 	// ── 9. Dramatic irony evaluation ──
 	report.DramaticIronyGaps = p.evaluateDramaticIrony()
 
+	// ── 10. Prose-visible closure check (v0.5.1-P1-2) ──
+	// 检查声明已闭合（status="resolved"）但正文中无可见证据的项
+	report.VisibilityGaps, report.BookkeepingOnlyIssues = p.collectProseVisibilityGaps(report)
+
 	report.recalculateStatus()
 
 	return report, knowledgeWrites
@@ -402,7 +411,7 @@ func (r *FinalAuditReport) recalculateStatus() {
 	issueCount := len(r.UnresolvedForeshadowing) + len(r.UnresolvedThreads) + len(r.OrphanedObjects) +
 		len(r.CognitiveClosureGaps) + len(r.NeverRevealFactLeaks) + len(r.KeyDetailCoverageGaps) +
 		len(r.MetaBeliefDrift) + len(r.DramaticIronyGaps) +
-		countBlockingNovelClosureFindings(r.NovelClosureFindings)
+		countBlockingNovelClosureFindings(r.NovelClosureFindings) + r.BookkeepingOnlyIssues
 	driftedCount := 0
 	for _, gd := range r.DriftedGoals {
 		if gd.DriftStatus != "on_track" {
@@ -768,6 +777,132 @@ func collectObjectGaps() []ObjectGap {
 	}
 	sort.Slice(gaps, func(i, j int) bool { return gaps[i].Name < gaps[j].Name })
 	return gaps
+}
+
+// ── Prose visibility gap collection (v0.5.1-P1-2) ─────────────────
+
+// collectProseVisibilityGaps checks which resolved-in-bookkeeping items lack
+// visible evidence in the corresponding chapter prose text. Returns the list
+// of visibility gap descriptions and the count of bookkeeping-only issues.
+func (p *Plugin) collectProseVisibilityGaps(report *FinalAuditReport) ([]string, int) {
+	var gaps []string
+	bookkeepingOnly := 0
+
+	// Check foreshadowing: items that are NOT in unresolved list (i.e., declared
+	// resolved in chapter def) but whose payoff chapter prose lacks keywords.
+	for _, ch := range AllChapters {
+		for _, fs := range ch.Foreshadowing {
+			if fs.Status == "resolved" && fs.PayoffChapter > 0 && fs.PayoffChapter <= 25 {
+				if !isForeshadowingResolvedInProse(fs.Description, fs.PayoffChapter, p.chapters) {
+					gaps = append(gaps, fmt.Sprintf("foreshadowing %q declared resolved in ch%d def but not visible in ch%d prose",
+						fs.Description, ch.Number, fs.PayoffChapter))
+					bookkeepingOnly++
+				}
+			}
+		}
+	}
+
+	// Check plot threads: items that are declared resolved in chapter def but
+	// have no evidence in the resolution chapter's prose.
+	for _, ch := range AllChapters {
+		for _, pt := range ch.PlotThreads {
+			if pt.Status == "resolved" {
+				// Find the first chapter where this thread was resolved
+				if !isPlotThreadResolvedInProse(pt.Title, ch.Number, p.chapters) {
+					gaps = append(gaps, fmt.Sprintf("plot thread %q declared resolved in ch%d def but not visible in prose",
+						pt.Title, ch.Number))
+					bookkeepingOnly++
+				}
+			}
+		}
+	}
+
+	return gaps, bookkeepingOnly
+}
+
+// isForeshadowingResolvedInProse checks if the payoff chapter's prose text
+// contains keywords from the foreshadowing description.
+func isForeshadowingResolvedInProse(description string, payoffChapter int, chapters []string) bool {
+	if payoffChapter <= 0 || payoffChapter > len(chapters) {
+		return true // no prose to check, assume OK
+	}
+	prose := chapters[payoffChapter-1]
+	if strings.TrimSpace(prose) == "" {
+		return false
+	}
+
+	// Extract keywords from the foreshadowing description
+	keywords := extractForeshadowingKeywords(description)
+	matchCount := 0
+	for _, kw := range keywords {
+		if strings.Contains(prose, kw) {
+			matchCount++
+		}
+	}
+	// Require at least 1 keyword match for resolution evidence
+	return matchCount >= 1
+}
+
+// isPlotThreadResolvedInProse checks if a plot thread has visible evidence
+// in the resolution chapter's prose.
+func isPlotThreadResolvedInProse(title string, resolutionChapter int, chapters []string) bool {
+	if resolutionChapter <= 0 || resolutionChapter > len(chapters) {
+		return true
+	}
+	prose := chapters[resolutionChapter-1]
+	if strings.TrimSpace(prose) == "" {
+		return false
+	}
+
+	keywords := splitPlotThreadKeywords(title)
+	for _, kw := range keywords {
+		if strings.Contains(prose, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractForeshadowingKeywords extracts search keywords from a foreshadowing
+// description by splitting on common delimiters and keeping meaningful substrings.
+func extractForeshadowingKeywords(description string) []string {
+	var keywords []string
+	keywords = append(keywords, description)
+
+	// Extract nouns and meaningful phrases by splitting on common particles
+	delimiters := []string{"的", "在", "是", "被", "把", "从", "到", "和", "或", "中"}
+	for _, delim := range delimiters {
+		if strings.Contains(description, delim) {
+			parts := strings.Split(description, delim)
+			for _, p := range parts {
+				p = strings.TrimSpace(p)
+				if len([]rune(p)) >= 2 {
+					keywords = append(keywords, p)
+				}
+			}
+		}
+	}
+
+	// Also extract 2-character sliding windows
+	runes := []rune(description)
+	for i := 0; i <= len(runes)-2; i++ {
+		pair := string(runes[i : i+2])
+		if !containsStringGeneric(delimiters, pair) {
+			keywords = append(keywords, pair)
+		}
+	}
+
+	return keywords
+}
+
+// containsStringGeneric checks if a string slice contains a specific string.
+func containsStringGeneric(slice []string, target string) bool {
+	for _, s := range slice {
+		if s == target {
+			return true
+		}
+	}
+	return false
 }
 
 // ── Goal drift evaluation ───────────────────────────────────────
