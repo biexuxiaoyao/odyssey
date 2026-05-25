@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,12 +13,49 @@ import (
 
 const revisionLoopBaselineFile = "revision_loop_baseline.json"
 
+// RevisionApplyMode controls how revision packages are applied to chapter text.
+type RevisionApplyMode int
+
+const (
+	// ModeDirectApply calls the LLM to revise the target chapter and writes the
+	// result back to disk. This is the production behaviour.
+	ModeDirectApply RevisionApplyMode = iota
+
+	// ModeDryRun reads each revision package, prints a summary, and skips the
+	// LLM call. No files are modified. Safe to run without an API key.
+	ModeDryRun
+
+	// ModeExternalWriter writes the revision package together with the original
+	// chapter text into p4_revision_output/ so an external writing tool can
+	// consume them later.
+	ModeExternalWriter
+)
+
+// String returns a human-readable label for the apply mode.
+func (m RevisionApplyMode) String() string {
+	switch m {
+	case ModeDirectApply:
+		return "direct-apply"
+	case ModeDryRun:
+		return "dry-run"
+	case ModeExternalWriter:
+		return "external-writer"
+	default:
+		return "unknown"
+	}
+}
+
 type RevisionLoopArtifact struct {
 	Version       string                `json:"version"`
 	Deterministic bool                  `json:"deterministic"`
 	Items         []RevisionLoopItem    `json:"items"`
 	Summary       string                `json:"summary"`
 	NextRound     *RevisionLoopArtifact `json:"next_round,omitempty"`
+	// FailedPackages accumulates paths of revision packages whose application
+	// failed during per-package isolated execution. A non-empty slice means
+	// that at least one package could not be applied, but the remaining
+	// packages (if any) were processed normally.
+	FailedPackages []string `json:"failed_packages,omitempty"`
 }
 
 type RevisionLoopItem struct {
@@ -117,6 +155,10 @@ func (a *RevisionLoopArtifact) ExecuteRevisionLoop(ctx context.Context, report N
 // RerunAndCompare reruns the deterministic quality evaluator over proseDir,
 // compares it with the baseline stored by ExecuteRevisionLoop, updates item
 // decisions with improved/regressed/unchanged, and links a next round when useful.
+//
+// When the verdict is "regressed", RerunAndCompare automatically restores
+// chapter backups (*.txt.bak) created by applyRevisionPackages so prose is
+// reverted to its pre-revision state.
 func (a *RevisionLoopArtifact) RerunAndCompare(proseDir string) (*RevisionBaselineDiff, error) {
 	if a == nil {
 		return nil, nil
@@ -142,6 +184,15 @@ func (a *RevisionLoopArtifact) RerunAndCompare(proseDir string) (*RevisionBaseli
 			a.Items[i].NextDecision = "hold_as_soft_debt"
 		}
 	}
+
+	// — automatic rollback on regressed —
+	if decision == "regressed" {
+		restored := restoreRevisionBackups(proseDir)
+		if restored > 0 {
+			log.Printf("[revision-loop] RerunAndCompare: regressed — restored %d chapter backup(s)", restored)
+		}
+	}
+
 	if decision == "improved" {
 		next := BuildRevisionLoopArtifact(after)
 		if hasContinueRevisionItems(next.Items) {
@@ -370,20 +421,35 @@ func findReaderFinding(signals *ReaderSignalSummary, generatedTask string) (Read
 	return ReaderFinding{}, false
 }
 
-// AutoRunRevisionPipeline runs the automated revision loop pipeline.
-// It evaluates novel quality, builds a revision loop artifact, and iteratively
-// executes revisions, applies them (via applyRevisionPackages with real LLM
-// calls), reruns quality comparison, and follows NextRound links until one of
-// these conditions:
-//   - maxRounds is reached
-//   - no findings are produced
+// AutoRunRevisionPipeline runs the automated revision loop pipeline with an
+// explicit split between PhasePlanning (evaluate → build artifact → generate
+// packages → rerun baseline) and PhaseExecuting (apply packages → verify
+// quality).
+//
+// Parameters:
+//   - ctx: request-scoped context for cancellation propagation
+//   - proseDir: directory containing chapter txt files (ch01.txt …)
+//   - maxRounds: maximum number of revision rounds; 0 returns immediately
+//   - mode: controls how revision packages are applied (direct-apply, dry-run,
+//     or external-writer)
+//
+// The pipeline stops when:
+//   - maxRounds is exhausted
+//   - the quality evaluator produces no actionable findings
 //   - no revision packages are generated
-//   - the post-revision verdict is not "improved"
+//   - the post-revision verdict is not "improved" (regressed restores backups)
 //   - there is no NextRound to follow
-func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int) error {
+//
+// Per-package failures are recorded in artifact.FailedPackages and do not
+// prevent the remaining packages from being applied.
+func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int, mode RevisionApplyMode) error {
 	if maxRounds <= 0 {
 		return nil
 	}
+
+	// ══════════════════════════════════════════════════════════════════
+	// PhasePlanning — evaluate novel quality and build the revision plan
+	// ══════════════════════════════════════════════════════════════════
 
 	// 1. Load chapters and evaluate initial novel quality.
 	chapters, err := readRevisionLoopChapters(proseDir)
@@ -403,7 +469,7 @@ func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int
 	report := p.EvaluateLoadedNovelQuality(ctx)
 	artifact := BuildRevisionLoopArtifact(report)
 
-	// 2. No findings → return nil.
+	// 2. No findings → early exit.
 	if !hasContinueRevisionItems(artifact.Items) {
 		return nil
 	}
@@ -414,30 +480,55 @@ func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int
 			return err
 		}
 
-		// a. ExecuteRevisionLoop → get revision package paths.
+		// ═══════════════════════════════════════════════════════════
+		// PhasePlanning — generate revision packages for this round
+		// ═══════════════════════════════════════════════════════════
+
+		// a. ExecuteRevisionLoop → get deterministic revision package paths.
 		packages, err := artifact.ExecuteRevisionLoop(ctx, report, proseDir)
 		if err != nil {
 			return fmt.Errorf("auto revision pipeline round %d: execute revision loop: %w", round+1, err)
 		}
 
-		// b. No packages → nothing to revise.
+		// b. No packages → nothing to revise in this round.
 		if len(packages) == 0 {
 			break
 		}
 
-		// c. Apply revision packages (stub — currently a no-op).
-		if err := applyRevisionPackages(ctx, packages, proseDir); err != nil {
+		// ═══════════════════════════════════════════════════════════
+		// PhaseExecuting — apply packages and verify post-revision
+		// quality (mode-aware with per-package failure isolation)
+		// ═══════════════════════════════════════════════════════════
+
+		// c. Apply revision packages with the requested mode.
+		//    Per-package failures are isolated and accumulated in
+		//    artifact.FailedPackages — they do not abort the round.
+		if err := applyRevisionPackages(ctx, packages, proseDir, mode, artifact); err != nil {
 			return fmt.Errorf("auto revision pipeline round %d: apply revision packages: %w", round+1, err)
 		}
 
-		// d. Rerun and compare.
+		// d. Rerun quality evaluator and compare against baseline.
 		diff, err := artifact.RerunAndCompare(proseDir)
 		if err != nil {
 			return fmt.Errorf("auto revision pipeline round %d: rerun and compare: %w", round+1, err)
 		}
 
-		// e. Verdict must be "improved" to continue.
+		// e. Verdict-based routing.
 		decision := revisionLoopDiffDecision(diff)
+		switch decision {
+		case "regressed":
+			// Automatically restore chapter backups so prose
+			// is reverted to its pre-round state.
+			restored := restoreRevisionBackups(proseDir)
+			if restored > 0 {
+				log.Printf("[revision-loop] round %d: regressed — restored %d chapter backup(s)", round+1, restored)
+			}
+			// Do not continue to the next round.
+		case "improved":
+			// Continue — fall through to NextRound check.
+		default:
+			// "unchanged" — stop iterating.
+		}
 		if decision != "improved" {
 			break
 		}
@@ -459,21 +550,47 @@ func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int
 		break
 	}
 
+	// ══════════════════════════════════════════════════════════════════
+	// Summary — log any accumulated per-package failures
+	// ══════════════════════════════════════════════════════════════════
+	if len(artifact.FailedPackages) > 0 {
+		log.Printf("[revision-loop] %d package(s) failed: %v", len(artifact.FailedPackages), artifact.FailedPackages)
+	}
+
 	return nil
 }
 
 // applyRevisionPackages reads each revision task package from the given file
-// paths, calls the LLM to revise the target chapter, and writes the revised
-// text back to the prose directory.  When packages is empty it returns nil
-// immediately without error.
-func applyRevisionPackages(ctx context.Context, packages []string, proseDir string) error {
+// paths and, depending on mode, either:
+//
+//	ModeDryRun        — prints a summary of what would be applied (no LLM call, no writes)
+//	ModeDirectApply   — backs up chapter → calls LLM → writes revised text → re-reads for
+//	                   the subsequent RerunAndCompare
+//	ModeExternalWriter — writes the full package + original chapter text to
+//	                   p4_revision_output/ for external tooling
+//
+// Per-package failures are recorded in artifact.FailedPackages and do not
+// prevent remaining packages from being processed. The function only returns
+// a non-nil error for context cancellation.
+func applyRevisionPackages(ctx context.Context, packages []string, proseDir string, mode RevisionApplyMode, artifact *RevisionLoopArtifact) error {
 	if len(packages) == 0 {
 		return nil
 	}
 
-	llm := NewAPILLM()
+	var (
+		failed []string
+		llm    interface {
+			Generate(context.Context, string) (string, error)
+		}
+	)
+
+	// Only initialise the LLM client when we are going to use it.
+	if mode == ModeDirectApply {
+		llm = NewAPILLM()
+	}
 
 	for _, pkgPath := range packages {
+		// — context cancellation is the only hard-stop —
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -481,12 +598,14 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 		// Read and parse the revision task package.
 		data, err := os.ReadFile(pkgPath)
 		if err != nil {
-			return fmt.Errorf("apply revision packages: read %s: %w", pkgPath, err)
+			failed = append(failed, pkgPath)
+			continue
 		}
 
 		var pkg RevisionLoopTaskPackage
 		if err := json.Unmarshal(data, &pkg); err != nil {
-			return fmt.Errorf("apply revision packages: parse %s: %w", pkgPath, err)
+			failed = append(failed, pkgPath)
+			continue
 		}
 
 		// Skip packages without a target chapter.
@@ -494,29 +613,84 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 			continue
 		}
 
-		// Determine the target chapter file (e.g. "ch03" → "ch03.txt").
 		chapterFile := pkg.TargetChapter + ".txt"
 		chapterPath := filepath.Join(proseDir, chapterFile)
 
 		// Read the existing chapter text.
 		chapterText, err := os.ReadFile(chapterPath)
 		if err != nil {
-			return fmt.Errorf("apply revision packages: read chapter %s: %w", chapterPath, err)
+			failed = append(failed, pkgPath)
+			continue
 		}
 
-		// Build the revision prompt with original text + instruction + constraints.
-		prompt := buildRevisionPrompt(string(chapterText), pkg)
+		switch mode {
+		case ModeDryRun:
+			// Print what would be done without touching files or the LLM.
+			fmt.Printf("[DRY-RUN   ] package      : %s\n", pkgPath)
+			fmt.Printf("[DRY-RUN   ] target       : %s\n", chapterFile)
+			fmt.Printf("[DRY-RUN   ] instruction  : %s\n", pkg.Instruction)
+			if len(pkg.Preserve) > 0 {
+				fmt.Printf("[DRY-RUN   ] preserve     : %v\n", pkg.Preserve)
+			}
+			if len(pkg.ForbiddenChange) > 0 {
+				fmt.Printf("[DRY-RUN   ] forbidden    : %v\n", pkg.ForbiddenChange)
+			}
+			fmt.Println(strings.Repeat("-", 60))
 
-		// Call the LLM to generate revised text.
-		revisedText, err := llm.Generate(ctx, prompt)
-		if err != nil {
-			return fmt.Errorf("apply revision packages: llm generate for %s: %w", pkgPath, err)
-		}
+		case ModeDirectApply:
+			// — backup before writing —
+			bakPath := chapterPath + ".bak"
+			if bakErr := os.WriteFile(bakPath, chapterText, 0644); bakErr != nil {
+				failed = append(failed, pkgPath)
+				continue
+			}
 
-		// Write the revised text back to the chapter file.
-		if err := os.WriteFile(chapterPath, []byte(revisedText), 0644); err != nil {
-			return fmt.Errorf("apply revision packages: write chapter %s: %w", chapterPath, err)
+			// Build the revision prompt and call the LLM.
+			prompt := buildRevisionPrompt(string(chapterText), pkg)
+			revisedText, llmErr := llm.Generate(ctx, prompt)
+			if llmErr != nil {
+				failed = append(failed, pkgPath)
+				// Remove the orphaned backup so it isn't accidentally
+				// restored later.
+				_ = os.Remove(bakPath)
+				continue
+			}
+
+			// Write the revised text back to the chapter file.
+			if writeErr := os.WriteFile(chapterPath, []byte(revisedText), 0644); writeErr != nil {
+				failed = append(failed, pkgPath)
+			}
+
+		case ModeExternalWriter:
+			// Write a self-contained package for external consumption.
+			outDir := filepath.Join(proseDir, "p4_revision_output")
+			if mkErr := os.MkdirAll(outDir, 0755); mkErr != nil {
+				failed = append(failed, pkgPath)
+				continue
+			}
+			outPayload := struct {
+				RevisionLoopTaskPackage
+				OriginalChapterText string `json:"original_chapter_text"`
+			}{
+				RevisionLoopTaskPackage: pkg,
+				OriginalChapterText:     string(chapterText),
+			}
+			outData, marshalErr := json.MarshalIndent(outPayload, "", "  ")
+			if marshalErr != nil {
+				failed = append(failed, pkgPath)
+				continue
+			}
+			outPath := filepath.Join(outDir, filepath.Base(pkgPath))
+			if writeErr := os.WriteFile(outPath, outData, 0644); writeErr != nil {
+				failed = append(failed, pkgPath)
+			}
 		}
+	}
+
+	// Accumulate failures on the artifact so callers can inspect them.
+	if artifact != nil {
+		// Preserve any failures accumulated across rounds.
+		artifact.FailedPackages = append(artifact.FailedPackages, failed...)
 	}
 
 	return nil
@@ -564,6 +738,35 @@ func buildRevisionPrompt(originalText string, pkg RevisionLoopTaskPackage) strin
 	b.WriteString("请输出修订后的完整章节正文，保持原文的风格和叙事基调。仅输出正文，不要包含任何解释或前缀。")
 
 	return b.String()
+}
+
+// restoreRevisionBackups looks for *.txt.bak files in proseDir (and also
+// proseDir/chapters as a fallback), renames each back to *.txt, and returns
+// the number of files restored.
+//
+// It is called by RerunAndCompare when the post-revision quality verdict is
+// "regressed", and also by AutoRunRevisionPipeline for a secondary safety net.
+func restoreRevisionBackups(proseDir string) int {
+	dirs := []string{proseDir, filepath.Join(proseDir, "chapters")}
+	restored := 0
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".txt.bak") {
+				continue
+			}
+			bakPath := filepath.Join(dir, name)
+			origPath := strings.TrimSuffix(bakPath, ".bak")
+			if renErr := os.Rename(bakPath, origPath); renErr == nil {
+				restored++
+			}
+		}
+	}
+	return restored
 }
 
 func safeRevisionFileName(value string) string {
