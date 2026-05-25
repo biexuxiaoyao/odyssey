@@ -384,9 +384,21 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	if qualityReport.StyleConsistency != nil {
 		languageScore = qualityReport.StyleConsistency.OverallScore
 	}
-	qualityReport.OverallScore = round2(novelQualityScore(qualityReport, scoreSum, languageScore))
-	readerSignals := NormalizeReaderPanelReview(nil)
+	// Generate deterministic reader panel signals (P3, OD-4/OD-5).
+	// Falls back to NormalizeReaderPanelReview(nil) if the deterministic
+	// panel panics (defensive — purely deterministic code should not panic).
+	readerSignals := func() (s ReaderSignalSummary) {
+		defer func() {
+			if r := recover(); r != nil {
+				s = NormalizeReaderPanelReview(nil)
+			}
+		}()
+		review := buildDeterministicReaderPanelReview(p.qualityChapterDefs(), p.chapters, nil)
+		return NormalizeReaderPanelReview(review)
+	}()
 	qualityReport.ReaderSignals = &readerSignals
+	readerScore := readerSignalsToScore(readerSignals)
+	qualityReport.OverallScore = round2(novelQualityScore(qualityReport, scoreSum, languageScore, readerScore))
 
 	// Truncate report-level tasks to top N; full tasks live only in the artifact bundle.
 	const defaultAestheticTopN = 20
@@ -659,16 +671,32 @@ func chapterQualityScore(report ChapterQualityReport) float64 {
 	return report.WeightedValidatorScore*0.4 + wordScore*0.2 + keyScore*0.2 + closureScore*0.2
 }
 
-func novelQualityScore(report NovelQualityReport, chapterScoreSum float64, languageScore float64) float64 {
+func novelQualityScore(report NovelQualityReport, chapterScoreSum float64, languageScore float64, readerScore float64) float64 {
 	avgChapter := 100.0
 	if report.ChapterCount > 0 {
 		avgChapter = chapterScoreSum / float64(report.ChapterCount)
 	}
 	finalAuditScore := math.Max(0, 100-float64(report.FinalAuditIssueCounts.total())*5)
 	if report.WorldEngineMetrics == nil || report.WorldEngineMetrics.HealthOverallScore == 0 {
-		return avgChapter*0.55 + finalAuditScore*0.15 + report.WeightedValidatorScore*0.2 + languageScore*0.1
+		return avgChapter*0.45 + finalAuditScore*0.15 + report.WeightedValidatorScore*0.2 + languageScore*0.1 + readerScore*0.10
 	}
-	return avgChapter*0.4 + report.WeightedValidatorScore*0.2 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1
+	return avgChapter*0.3 + report.WeightedValidatorScore*0.2 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1 + readerScore*0.10
+}
+
+// readerSignalsToScore converts a ReaderSignalSummary to a 0-100 score for use
+// in the novel quality weighted formula. "low" risk = 100, "medium" = 65,
+// "high" = 30, unknown = 50.
+func readerSignalsToScore(s ReaderSignalSummary) float64 {
+	switch s.ReaderRisk {
+	case "low":
+		return 100.0
+	case "medium":
+		return 65.0
+	case "high":
+		return 30.0
+	default:
+		return 50.0
+	}
 }
 
 func buildQualityCharts(report NovelQualityReport) QualityCharts {
