@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 )
@@ -39,6 +40,12 @@ func NewAPILLM() *APILLM {
 
 	if apiKey == "" {
 		apiKey = os.Getenv("WORLD_ENGINE_LLM_API_KEY")
+	}
+	if apiKey == "" {
+		// Fallback to macOS Keychain (deepseek entry)
+		if data, err := exec.Command("security", "find-generic-password", "-s", "deepseek", "-w").Output(); err == nil {
+			apiKey = strings.TrimSpace(string(data))
+		}
 	}
 	if baseURL == "" {
 		baseURL = "https://api.deepseek.com/v1"
