@@ -1,0 +1,567 @@
+Revision Prompt Bundles
+
+1. ch19 药盒 — 71.8/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff
+rewrite objectives:
+  - revise ch19《药盒》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+preserved facts:
+  - time: 婚后某年，约2012年
+  - pov: 宋晚+江辞
+  - emotional target: 两个'不能说的秘密'同时存在。
+  - beat type: separate_lives
+  - mono no aware: 药盒放了六年没拆——他以为是苏念北送的，她没署名
+  - character: 宋晚 — 听说他身体差，托人带药，没有署名
+  - character: 江辞 — 收到药，放床头六年没拆——以为是苏念北送的
+  - object: 药盒 — 放了六年没拆——他以为是苏念北送的
+key details:
+  - 宋晚听说江辞身体越来越差——托人带了一盒进口药回去
+  - 没有署名——不是忘了，是她不知道以什么身份署名
+  - 江辞收到——放在床头柜上
+  - 放了六年，没拆
+  - 他以为'这世界上还在乎我的人只有苏念北了'
+  - 他不知道——她不知道他不知道
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+recheck hints:
+  - rerun quality report and inspect ch19 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第19章《药盒》
+当前评分：71.8
+
+弱点原因：
+- length 34.4% below 70% minimum
+- closure 50.0% below 70% target
+- validator pass rate 58.8% below 80%
+- pacing risk is high
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-04-character_arc/character_arc
+- linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+
+改写目标：
+- revise ch19《药盒》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+
+必须保留的事实：
+- time: 婚后某年，约2012年
+- pov: 宋晚+江辞
+- emotional target: 两个'不能说的秘密'同时存在。
+- beat type: separate_lives
+- mono no aware: 药盒放了六年没拆——他以为是苏念北送的，她没署名
+- character: 宋晚 — 听说他身体差，托人带药，没有署名
+- character: 江辞 — 收到药，放床头六年没拆——以为是苏念北送的
+- object: 药盒 — 放了六年没拆——他以为是苏念北送的
+- object: 保温杯 — 
+- object: 信与药方 — 
+- thread: 药盒误信 — introduced
+
+关键细节：
+- 宋晚听说江辞身体越来越差——托人带了一盒进口药回去
+- 没有署名——不是忘了，是她不知道以什么身份署名
+- 江辞收到——放在床头柜上
+- 放了六年，没拆
+- 他以为'这世界上还在乎我的人只有苏念北了'
+- 他不知道——她不知道他不知道
+
+原始约束：
+- 她为什么不署名——不是忘了，这段心理不超过三行
+
+修订任务：
+- none
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+
+复验提示：
+- rerun quality report and inspect ch19 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun character arc review
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+
+
+2. ch16 她忘了味道 — 72.0/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff
+rewrite objectives:
+  - revise ch16《她忘了味道》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+  - P2/structure: Rebuild structural function for ch16: look_back.
+preserved facts:
+  - time: 大三或大四
+  - pov: 宋晚
+  - emotional target: 全书最安静的章节。读者一个人记得。整章不出现'江辞'两个字。
+  - beat type: look_back
+  - mono no aware: 路过中药房站了一秒，什么也没想起来——隔壁奶茶店的甜味盖住了一切
+  - character: 宋晚 — 普通的一天，路过中药房，站了一秒，走了，没想起来
+  - object: 保温杯 — 
+  - object: 信与药方 — 
+key details:
+  - 宋晚的某一天——早上起床，坐地铁去新街口，见一个朋友，吃饭，一个人走回地铁站
+  - 路过一间中药房——很小的店面，门口晒着当归和枸杞，药味从半开玻璃门飘出来
+  - 苦的，热苦热苦的
+  - 她站了一秒
+  - 然后走了
+  - 没想起来
+  - 药房隔壁是奶茶店，甜味和苦味叠在一起——她闻不出来，因为她忘了那个味道
+  - 晚上回宿舍，洗漱，看了一集电视剧，关灯，睡觉
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+  - Beat coverage, goal alignment and section balance are all above medium risk thresholds.
+recheck hints:
+  - rerun quality report and inspect ch16 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第16章《她忘了味道》
+当前评分：72.0
+
+弱点原因：
+- length 30.8% below 70% minimum
+- key detail coverage 75.0% below 80%
+- validator pass rate 64.7% below 80%
+- structure risk is medium
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-04-character_arc/character_arc
+- linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+
+改写目标：
+- revise ch16《她忘了味道》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+- P2/structure: Rebuild structural function for ch16: look_back.
+
+必须保留的事实：
+- time: 大三或大四
+- pov: 宋晚
+- emotional target: 全书最安静的章节。读者一个人记得。整章不出现'江辞'两个字。
+- beat type: look_back
+- mono no aware: 路过中药房站了一秒，什么也没想起来——隔壁奶茶店的甜味盖住了一切
+- character: 宋晚 — 普通的一天，路过中药房，站了一秒，走了，没想起来
+- object: 保温杯 — 
+- object: 信与药方 — 
+
+关键细节：
+- 宋晚的某一天——早上起床，坐地铁去新街口，见一个朋友，吃饭，一个人走回地铁站
+- 路过一间中药房——很小的店面，门口晒着当归和枸杞，药味从半开玻璃门飘出来
+- 苦的，热苦热苦的
+- 她站了一秒
+- 然后走了
+- 没想起来
+- 药房隔壁是奶茶店，甜味和苦味叠在一起——她闻不出来，因为她忘了那个味道
+- 晚上回宿舍，洗漱，看了一集电视剧，关灯，睡觉
+
+原始约束：
+- 整章不出现'江辞'两个字
+- 不能写'她几乎想起来了'——她没有几乎
+- 不能写心理活动——就是她的一天
+- 不要写中药房有什么特别的——就是一个普通的中药房
+- 她站的那一秒可能是因为累了、鞋带松了、等红灯——读者永远不知道
+
+修订任务：
+- [rev-22-ch16-structure/P2/structure] Rebuild structural function for ch16: look_back.
+  acceptance: Beat coverage, goal alignment and section balance are all above medium risk thresholds.
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+- Beat coverage, goal alignment and section balance are all above medium risk thresholds.
+
+复验提示：
+- rerun quality report and inspect ch16 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun character arc review
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+
+
+3. ch04 两个人的冬天 — 73.4/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+rewrite objectives:
+  - revise ch04《两个人的冬天》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+preserved facts:
+  - time: 初二冬天
+  - pov: 宋晚+江辞
+  - emotional target: 他等她回来。准备了七天的那句话。并排走了很短一段路。
+  - beat type: warmth
+  - mono no aware: 七天准备三个字，说出来的时候梧桐叶正好掉在他肩上
+  - character: 宋晚 — 请假一周后回来，药味变淡了，说'习惯了'
+  - character: 江辞 — 一个人走了四天另一条路又回来，准备了七天那句'苦不苦'
+  - object: 保温杯 — 保温杯不在桌上——在他的桌上，蒸汽还往外冒
+key details:
+  - 宋晚心脏不舒服请假一周，在家躺了七天每天喝药
+  - 江辞一个人走宝塔路，发现走路变快了，不用等谁
+  - 他走了三天另一条路，第四天又走回宝塔路——另一条路没有梧桐树
+  - 她回来，保温杯里是父亲新配的药方，药味不一样，淡了一些
+  - 江辞进教室站在她桌子旁边，她抬头
+  - '苦不苦。'——这四个字他准备了七天
+  - '习惯了。'
+  - 他在她旁边的空位坐了一分钟，然后回了自己座位
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+recheck hints:
+  - rerun quality report and inspect ch04 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第04章《两个人的冬天》
+当前评分：73.4
+
+弱点原因：
+- closure 0.0% below 70% target
+- validator pass rate 76.5% below 80%
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-04-character_arc/character_arc
+- linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+- linked top risk package trp-06-pacing/pacing
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+- trp-06-pacing:pacing
+
+改写目标：
+- revise ch04《两个人的冬天》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+
+必须保留的事实：
+- time: 初二冬天
+- pov: 宋晚+江辞
+- emotional target: 他等她回来。准备了七天的那句话。并排走了很短一段路。
+- beat type: warmth
+- mono no aware: 七天准备三个字，说出来的时候梧桐叶正好掉在他肩上
+- character: 宋晚 — 请假一周后回来，药味变淡了，说'习惯了'
+- character: 江辞 — 一个人走了四天另一条路又回来，准备了七天那句'苦不苦'
+- object: 保温杯 — 保温杯不在桌上——在他的桌上，蒸汽还往外冒
+- thread: 药味联结 — active
+- thread: 江辞的退缩 — active
+
+关键细节：
+- 宋晚心脏不舒服请假一周，在家躺了七天每天喝药
+- 江辞一个人走宝塔路，发现走路变快了，不用等谁
+- 他走了三天另一条路，第四天又走回宝塔路——另一条路没有梧桐树
+- 她回来，保温杯里是父亲新配的药方，药味不一样，淡了一些
+- 江辞进教室站在她桌子旁边，她抬头
+- '苦不苦。'——这四个字他准备了七天
+- '习惯了。'
+- 他在她旁边的空位坐了一分钟，然后回了自己座位
+- 她请假七天，他的保温杯在桌上但没怎么喝——一个人喝药什么都不想
+- 她药味变了，他注意到了，她不知道他注意到了
+
+原始约束：
+- 并排场景严格限制在一分钟以内
+
+修订任务：
+- none
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+
+复验提示：
+- rerun quality report and inspect ch04 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun character arc review
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+
+
+4. ch11 高三的走廊 — 74.2/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff, trp-06-pacing:pacing
+rewrite objectives:
+  - revise ch11《高三的走廊》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+preserved facts:
+  - time: 高三，2004年
+  - pov: 宋晚
+  - emotional target: 最后一次机会。两个人都没走过去。
+  - beat type: pretend_normal
+  - mono no aware: 走廊五十米，谁都没有走过去——从五米到五十米，时间把距离拉长了十倍
+  - character: 宋晚 — 路过七班，远远看见他在走廊尽头，转身走了——不需要再问了
+  - character: 江辞 — 在走廊尽头靠着栏杆，没看到她或者假装没看到
+  - object: 保温杯 — 
+key details:
+  - 高三，教室灯从早上六点亮到晚上十点，她很久没去过七班了
+  - 某天晚自习前宋晚去办公室交作业，路过七班门口
+  - 江辞在走廊尽头靠着栏杆——一个人
+  - 她远远站着——他没看到她，或者说他在看另一个方向
+  - 她转身走了——这是最后一次，她在走廊这一头他在那一头，谁都没有走过去
+  - 走廊长度约五十米——初中宝塔路上隔了五米，现在是五十米
+  - 她没有问'你是不是在躲我'——因为她不需要问了
+  - 他也没有说'不是'——因为他骗不了她了
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+recheck hints:
+  - rerun quality report and inspect ch11 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第11章《高三的走廊》
+当前评分：74.2
+
+弱点原因：
+- length 30.4% below 70% minimum
+- validator pass rate 64.7% below 80%
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-04-character_arc/character_arc
+- linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+- linked top risk package trp-06-pacing/pacing
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+- trp-06-pacing:pacing
+
+改写目标：
+- revise ch11《高三的走廊》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+
+必须保留的事实：
+- time: 高三，2004年
+- pov: 宋晚
+- emotional target: 最后一次机会。两个人都没走过去。
+- beat type: pretend_normal
+- mono no aware: 走廊五十米，谁都没有走过去——从五米到五十米，时间把距离拉长了十倍
+- character: 宋晚 — 路过七班，远远看见他在走廊尽头，转身走了——不需要再问了
+- character: 江辞 — 在走廊尽头靠着栏杆，没看到她或者假装没看到
+- object: 保温杯 — 
+- object: 信与药方 — 
+
+关键细节：
+- 高三，教室灯从早上六点亮到晚上十点，她很久没去过七班了
+- 某天晚自习前宋晚去办公室交作业，路过七班门口
+- 江辞在走廊尽头靠着栏杆——一个人
+- 她远远站着——他没看到她，或者说他在看另一个方向
+- 她转身走了——这是最后一次，她在走廊这一头他在那一头，谁都没有走过去
+- 走廊长度约五十米——初中宝塔路上隔了五米，现在是五十米
+- 她没有问'你是不是在躲我'——因为她不需要问了
+- 他也没有说'不是'——因为他骗不了她了
+
+原始约束：
+- 这一章几乎没有对话——两个人在走廊两端的姿势
+
+修订任务：
+- none
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+
+复验提示：
+- rerun quality report and inspect ch11 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun character arc review
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+
+
+5. ch14 徐州的冬天 — 74.5/100
+linked packages: trp-01-closure:closure, trp-02-final_audit:final_audit, trp-04-character_arc:character_arc, trp-05-foreshadow_payoff:foreshadow_payoff
+rewrite objectives:
+  - revise ch14《徐州的冬天》 without changing chapter identity or downstream facts
+  - raise chapter-level score out of the first-batch weak set
+  - prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+preserved facts:
+  - time: 大学期间
+  - pov: 江辞
+  - emotional target: 他的日常。急诊室。朋友圈。'这样也挺好。'
+  - beat type: separate_lives
+  - mono no aware: 急诊室的钟永远停在凌晨三点——他每次去看都是凌晨三点
+  - character: 江辞 — 急诊室常客，看到她朋友圈火锅照片，说'这样也挺好'
+  - character: 宋晚 — 不在场——通过朋友圈照片被看到
+  - character: 王海 — 室友，习惯了他的喘息声，在床头放一瓶水
+key details:
+  - 师范学校在老城区，宿舍六人间，他在靠窗下铺，床头放着雾化器
+  - 室友习惯了半夜被他的喘息声吵醒，有人在床头给他备了一瓶水
+  - 深夜哮喘发作，一个人打车去急诊——护士认识他，不需要登记
+  - 急诊室的钟是坏的，永远停在凌晨三点——他每次去看都是凌晨三点
+  - 输液室里翻手机——她朋友圈更新了照片：她和朋友吃火锅，笑得很开心，围巾红色
+  - 他看了两秒，锁屏，手机放进枕头底下
+  - 然后他想到——她再也不用在冬天的凌晨被送进急诊了
+  - '这样也挺好。'——他是认真的，没有任何讽刺，这是他坚持了五年的信念的唯一回报
+acceptance criteria:
+  - chapter score reaches >= 70 or exits the lowest five chapter set
+  - target word ratio reaches >= 70% for the chapter target
+  - closure score reaches >= 70%
+  - all preserved facts and motifs remain present after revision
+recheck hints:
+  - rerun quality report and inspect ch14 score, word ratio, closure and validators
+  - confirm chapter leaves the first-batch weak chapter set
+  - confirm preserved facts and motifs remain present
+  - rerun novel quality summary
+  - check closure_score_avg and chapter closure timeline
+  - confirm weak chapters left the repair queue
+  - rerun final audit
+  - compare revision_baseline_diff.final_audit_issues
+prompt:
+修订第14章《徐州的冬天》
+当前评分：74.5
+
+弱点原因：
+- length 32.7% below 70% minimum
+- closure 60.0% below 70% target
+- validator pass rate 76.5% below 80%
+- linked top risk package trp-01-closure/closure
+- linked top risk package trp-02-final_audit/final_audit
+- linked top risk package trp-04-character_arc/character_arc
+- linked top risk package trp-05-foreshadow_payoff/foreshadow_payoff
+
+关联高风险修订包：
+- trp-01-closure:closure
+- trp-02-final_audit:final_audit
+- trp-04-character_arc:character_arc
+- trp-05-foreshadow_payoff:foreshadow_payoff
+
+改写目标：
+- revise ch14《徐州的冬天》 without changing chapter identity or downstream facts
+- raise chapter-level score out of the first-batch weak set
+- prioritize closure, target length, validator pass rate and key detail coverage before prose polish
+
+必须保留的事实：
+- time: 大学期间
+- pov: 江辞
+- emotional target: 他的日常。急诊室。朋友圈。'这样也挺好。'
+- beat type: separate_lives
+- mono no aware: 急诊室的钟永远停在凌晨三点——他每次去看都是凌晨三点
+- character: 江辞 — 急诊室常客，看到她朋友圈火锅照片，说'这样也挺好'
+- character: 宋晚 — 不在场——通过朋友圈照片被看到
+- character: 王海 — 室友，习惯了他的喘息声，在床头放一瓶水
+- character: 林晓 — 急诊室护士，初中同学——认出了孤独
+- object: 保温杯 — 
+- object: 信与药方 — 
+
+关键细节：
+- 师范学校在老城区，宿舍六人间，他在靠窗下铺，床头放着雾化器
+- 室友习惯了半夜被他的喘息声吵醒，有人在床头给他备了一瓶水
+- 深夜哮喘发作，一个人打车去急诊——护士认识他，不需要登记
+- 急诊室的钟是坏的，永远停在凌晨三点——他每次去看都是凌晨三点
+- 输液室里翻手机——她朋友圈更新了照片：她和朋友吃火锅，笑得很开心，围巾红色
+- 他看了两秒，锁屏，手机放进枕头底下
+- 然后他想到——她再也不用在冬天的凌晨被送进急诊了
+- '这样也挺好。'——他是认真的，没有任何讽刺，这是他坚持了五年的信念的唯一回报
+- 护士之一是他的初中同学——不知道他认识宋晚，没人知道
+
+原始约束：
+- '这样也挺好'是认真的——不能有讽刺
+
+修订任务：
+- none
+
+验收标准：
+- chapter score reaches >= 70 or exits the lowest five chapter set
+- target word ratio reaches >= 70% for the chapter target
+- closure score reaches >= 70%
+- all preserved facts and motifs remain present after revision
+
+复验提示：
+- rerun quality report and inspect ch14 score, word ratio, closure and validators
+- confirm chapter leaves the first-batch weak chapter set
+- confirm preserved facts and motifs remain present
+- rerun novel quality summary
+- check closure_score_avg and chapter closure timeline
+- confirm weak chapters left the repair queue
+- rerun final audit
+- compare revision_baseline_diff.final_audit_issues
+- confirm soft gate remains descriptive only
+- rerun character arc review
+
+输出要求：只输出修订后的章节正文；不解释修订过程；不得引入不在保留事实、关键细节或既有上下文中的新设定。
+

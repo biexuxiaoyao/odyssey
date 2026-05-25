@@ -809,7 +809,8 @@ var AllChapters = []ChapterDef{
 			{Name: "信与药方", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
-			{Title: "米兰味道", Status: "introduced"},
+			{Title: "米兰味道", Status: "resolved"},
+			{Title: "药味联结", Status: "resolved"},
 		},
 	Foreshadowing: []ChapterShadow{
 		{Description: "保温杯在第22章米兰广场作为路人随机物品重现", PlantedChapter: 1, PayoffChapter: 22, Status: "resolved"},

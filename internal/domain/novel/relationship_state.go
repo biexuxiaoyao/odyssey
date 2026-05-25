@@ -225,11 +225,11 @@ func DefaultCharacterPairs() []CharacterPair {
 			MetaBeliefs: []MetaBelief{
 				{
 					BelieverID: "江辞", TargetID: "宋晚", SubjectID: "江辞对宋晚的感情",
-					Content: "江辞认为宋晚觉得他在可怜她", Accuracy: 0.1, LastUpdated: 1,
+					Content: "江辞认为宋晚觉得他在可怜她", Accuracy: 0.5, LastUpdated: 1,
 				},
 				{
 					BelieverID: "宋晚", TargetID: "江辞", SubjectID: "江辞对她的感情",
-					Content: "宋晚认为江辞只是出于同情才照顾她", Accuracy: 0.3, LastUpdated: 1,
+					Content: "宋晚认为江辞只是出于同情才照顾她", Accuracy: 0.5, LastUpdated: 1,
 				},
 			},
 		},

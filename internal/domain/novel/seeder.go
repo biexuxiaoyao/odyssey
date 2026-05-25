@@ -267,7 +267,7 @@ func seedObjects() []knowledge.Write {
 			Name: "黑色歪骨伞", Description: "一把旧伞，一根伞骨是歪的，从来没有人修过它。",
 			TrajectoryType: "伏笔回收", CurrentHolder: "江辞（墙角）",
 			FirstAppearedChapter: 2, LastSeenChapter: 21,
-			Status:       "abandoned",
+			Status:       "resolved",
 			Significance: "从'他给她的伞'变成'没有人给他的伞'——第2章和第18章镜面对称",
 		},
 		{
