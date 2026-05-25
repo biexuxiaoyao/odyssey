@@ -83,12 +83,17 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		readerSignals := domainnovel.NormalizeReaderPanelReview(llmPanel)
 		out := struct {
-			Review  domainnovel.ReaderPanelReview `json:"review"`
-			Context *domainnovel.AestheticSummary `json:"aesthetic_context,omitempty"`
+			Review          domainnovel.ReaderPanelReview       `json:"review"`
+			ReaderSummary   domainnovel.ReaderSignalSummary     `json:"reader_summary"`
+			ReadinessSignal *domainnovel.ReleaseReadinessReview `json:"release_readiness,omitempty"`
+			Context         *domainnovel.AestheticSummary       `json:"aesthetic_context,omitempty"`
 		}{
-			Review:  *llmPanel,
-			Context: report.AestheticSummary,
+			Review:          *llmPanel,
+			ReaderSummary:   readerSignals,
+			ReadinessSignal: report.ReleaseReadiness,
+			Context:         report.AestheticSummary,
 		}
 		data, err = json.MarshalIndent(out, "", "  ")
 		if err != nil {
@@ -255,6 +260,12 @@ func formatRevision(report novel.NovelQualityReport) string {
 	}
 	fmt.Fprintf(&b, "\nTop risk packages:\n")
 	writePackageSummary(&b, report.TopRiskPackages)
+	if report.RevisionLoop != nil {
+		fmt.Fprintf(&b, "\nRevision loop artifact: %s\n", report.RevisionLoop.Summary)
+		for _, item := range firstNRevisionLoopItems(report.RevisionLoop.Items, 12) {
+			fmt.Fprintf(&b, "  - %s/%s -> %s target=%s decision=%s diff=%s provenance=%s\n", item.FindingSource, item.FindingType, item.GeneratedTask, item.RerunTarget, item.NextDecision, item.AfterDiff, item.Provenance)
+		}
+	}
 	return b.String()
 }
 
@@ -893,4 +904,11 @@ func runReaderPanelLLM(ctx context.Context, chaptersDir string) (*domainnovel.Re
 		return nil, fmt.Errorf("read chapters: %w", err)
 	}
 	return domainnovel.RunReaderPanelLLM(ctx, llm, domainnovel.AllChapters, chapters)
+}
+
+func firstNRevisionLoopItems(items []domainnovel.RevisionLoopItem, n int) []domainnovel.RevisionLoopItem {
+	if len(items) <= n {
+		return items
+	}
+	return items[:n]
 }
