@@ -16,6 +16,7 @@ import (
 type Registry struct {
 	mu           sync.RWMutex
 	packs        map[string]Pack
+	packOrder    []string
 	pluginToPack map[string]string
 }
 
@@ -57,6 +58,7 @@ func List() []Pack {
 func NewRegistry() *Registry {
 	return &Registry{
 		packs:        make(map[string]Pack),
+		packOrder:    make([]string, 0),
 		pluginToPack: make(map[string]string),
 	}
 }
@@ -88,6 +90,7 @@ func (r *Registry) Register(pack Pack) error {
 		}
 	}
 	r.packs[m.ID] = pack
+	r.packOrder = append(r.packOrder, m.ID)
 	return nil
 }
 
@@ -120,12 +123,25 @@ func (r *Registry) PluginForPack(packID string) plugins.Plugin {
 	return p.Plugin()
 }
 
-// List returns snapshot of all registered packs.
+// List returns snapshot of all registered packs in registration order.
 func (r *Registry) List() []Pack {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	result := make([]Pack, 0, len(r.packs))
-	for _, p := range r.packs {
+	seen := make(map[string]struct{}, len(r.packs))
+	for _, id := range r.packOrder {
+		p := r.packs[id]
+		if p == nil {
+			continue
+		}
+		result = append(result, p)
+		seen[id] = struct{}{}
+	}
+	// Include packs registered before packOrder existed, if any.
+	for id, p := range r.packs {
+		if _, ok := seen[id]; ok {
+			continue
+		}
 		result = append(result, p)
 	}
 	return result
@@ -148,6 +164,12 @@ func (r *Registry) Remove(id string) {
 		}
 	}
 	delete(r.packs, id)
+	for i, packID := range r.packOrder {
+		if packID == id {
+			r.packOrder = append(r.packOrder[:i], r.packOrder[i+1:]...)
+			break
+		}
+	}
 }
 
 // Loader discovers and loads packs from manifests and directories.

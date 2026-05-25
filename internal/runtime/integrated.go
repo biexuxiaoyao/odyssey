@@ -177,7 +177,13 @@ func (r *IntegratedRuntime) loadPacks(ctx context.Context) {
 		r.failedPacks = make(map[string]error)
 	}
 
-	for _, p := range r.packRegistry.List() {
+	packs, err := pack.ResolveDependencies(r.packRegistry)
+	if err != nil {
+		log.Printf("pack: dependency resolution failed: %v; falling back to flat activation order", err)
+		packs = r.packRegistry.List()
+	}
+
+	for _, p := range packs {
 		manifest := p.Manifest()
 		runner, err := pack.ActivatePack(ctx, p)
 		if err != nil {

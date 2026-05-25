@@ -810,3 +810,163 @@ func TestReadManifestPath(t *testing.T) {
 		t.Fatalf("unexpected manifest: %#v", manifest)
 	}
 }
+
+func TestResolveDependencies_NoDependenciesPreservesRegistryOrder(t *testing.T) {
+	reg := pack.NewRegistry()
+	packs := []pack.Pack{
+		pack.NewPluginPack(nil, pack.PackManifest{ID: "alpha", Name: "Alpha", Version: "1.0.0"}),
+		pack.NewPluginPack(nil, pack.PackManifest{ID: "beta", Name: "Beta", Version: "1.0.0"}),
+		pack.NewPluginPack(nil, pack.PackManifest{ID: "gamma", Name: "Gamma", Version: "1.0.0"}),
+	}
+	for _, p := range packs {
+		if err := reg.Register(p); err != nil {
+			t.Fatalf("Register(%q): %v", p.Manifest().ID, err)
+		}
+	}
+
+	listed := reg.List()
+	resolved, err := pack.ResolveDependencies(reg)
+	if err != nil {
+		t.Fatalf("ResolveDependencies: unexpected error: %v", err)
+	}
+	if len(resolved) != len(listed) {
+		t.Fatalf("expected %d packs, got %d", len(listed), len(resolved))
+	}
+	for i := range listed {
+		if resolved[i].Manifest().ID != listed[i].Manifest().ID {
+			t.Fatalf("expected registry order %v, got %v", packIDs(listed), packIDs(resolved))
+		}
+	}
+}
+
+func TestResolveDependencies_ChainDependencyTopologicalOrder(t *testing.T) {
+	reg := pack.NewRegistry()
+	packs := []pack.Pack{
+		pack.NewPluginPack(nil, pack.PackManifest{
+			ID:      "app",
+			Name:    "App",
+			Version: "1.0.0",
+			Dependencies: []pack.PackDependency{
+				{ID: "service", Version: "1.0.0", Required: true},
+			},
+		}),
+		pack.NewPluginPack(nil, pack.PackManifest{
+			ID:      "service",
+			Name:    "Service",
+			Version: "1.0.0",
+			Dependencies: []pack.PackDependency{
+				{ID: "base", Version: "1.0.0", Required: true},
+			},
+		}),
+		pack.NewPluginPack(nil, pack.PackManifest{ID: "base", Name: "Base", Version: "1.0.0"}),
+	}
+	for _, p := range packs {
+		if err := reg.Register(p); err != nil {
+			t.Fatalf("Register(%q): %v", p.Manifest().ID, err)
+		}
+	}
+
+	resolved, err := pack.ResolveDependencies(reg)
+	if err != nil {
+		t.Fatalf("ResolveDependencies: unexpected error: %v", err)
+	}
+	assertBefore(t, resolved, "base", "service")
+	assertBefore(t, resolved, "service", "app")
+}
+
+func TestResolveDependencies_CycleReturnsError(t *testing.T) {
+	reg := pack.NewRegistry()
+	packs := []pack.Pack{
+		pack.NewPluginPack(nil, pack.PackManifest{
+			ID:      "alpha",
+			Name:    "Alpha",
+			Version: "1.0.0",
+			Dependencies: []pack.PackDependency{
+				{ID: "beta", Version: "1.0.0", Required: true},
+			},
+		}),
+		pack.NewPluginPack(nil, pack.PackManifest{
+			ID:      "beta",
+			Name:    "Beta",
+			Version: "1.0.0",
+			Dependencies: []pack.PackDependency{
+				{ID: "alpha", Version: "1.0.0", Required: true},
+			},
+		}),
+	}
+	for _, p := range packs {
+		if err := reg.Register(p); err != nil {
+			t.Fatalf("Register(%q): %v", p.Manifest().ID, err)
+		}
+	}
+
+	if _, err := pack.ResolveDependencies(reg); err == nil {
+		t.Fatal("expected cycle error")
+	}
+}
+
+func TestResolveDependencies_SelfDependencyReturnsCycleError(t *testing.T) {
+	reg := pack.NewRegistry()
+	p := pack.NewPluginPack(nil, pack.PackManifest{
+		ID:      "self",
+		Name:    "Self",
+		Version: "1.0.0",
+		Dependencies: []pack.PackDependency{
+			{ID: "self", Version: "1.0.0", Required: true},
+		},
+	})
+	if err := reg.Register(p); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	if _, err := pack.ResolveDependencies(reg); err == nil {
+		t.Fatal("expected self-dependency cycle error")
+	}
+}
+
+func TestDependencyResolve_MissingRequiredReturnsError(t *testing.T) {
+	reg := pack.NewRegistry()
+	p := pack.NewPluginPack(nil, pack.PackManifest{
+		ID:      "app",
+		Name:    "App",
+		Version: "1.0.0",
+		Dependencies: []pack.PackDependency{
+			{ID: "missing", Version: "1.0.0", Required: true},
+		},
+	})
+	if err := reg.Register(p); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	if _, err := pack.ResolveDependencies(reg); err == nil {
+		t.Fatal("expected missing required dependency error")
+	}
+}
+
+func packIDs(packs []pack.Pack) []string {
+	ids := make([]string, len(packs))
+	for i, p := range packs {
+		ids[i] = p.Manifest().ID
+	}
+	return ids
+}
+
+func assertBefore(t *testing.T, packs []pack.Pack, beforeID, afterID string) {
+	t.Helper()
+	beforeIndex := -1
+	afterIndex := -1
+	for i, p := range packs {
+		switch p.Manifest().ID {
+		case beforeID:
+			beforeIndex = i
+		case afterID:
+			afterIndex = i
+		}
+	}
+	if beforeIndex == -1 || afterIndex == -1 {
+		t.Fatalf("expected both %q and %q in resolved packs: %v", beforeID, afterID, packIDs(packs))
+	}
+	if beforeIndex >= afterIndex {
+		t.Fatalf("expected %q before %q, got %v", beforeID, afterID, packIDs(packs))
+	}
+}

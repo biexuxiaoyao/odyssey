@@ -1,0 +1,9 @@
+{
+  "id": "example.analysis",
+  "name": "Analysis",
+  "version": "0.1.0",
+  "description": "Validation sample pack for the Odyssey analysis domain.",
+  "domain": "analysis",
+  "entry_points": ["evaluate", "report"],
+  "dependencies": []
+}
