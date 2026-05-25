@@ -398,7 +398,11 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	}()
 	qualityReport.ReaderSignals = &readerSignals
 	readerScore := readerSignalsToScore(readerSignals)
-	qualityReport.OverallScore = round2(novelQualityScore(qualityReport, scoreSum, languageScore, readerScore))
+	aestheticScore := 0.0
+	if qualityReport.AestheticSummary != nil {
+		aestheticScore = qualityReport.AestheticSummary.AestheticScore
+	}
+	qualityReport.OverallScore = round2(novelQualityScore(qualityReport, scoreSum, languageScore, readerScore, aestheticScore))
 
 	// Truncate report-level tasks to top N; full tasks live only in the artifact bundle.
 	const defaultAestheticTopN = 20
@@ -671,16 +675,16 @@ func chapterQualityScore(report ChapterQualityReport) float64 {
 	return report.WeightedValidatorScore*0.4 + wordScore*0.2 + keyScore*0.2 + closureScore*0.2
 }
 
-func novelQualityScore(report NovelQualityReport, chapterScoreSum float64, languageScore float64, readerScore float64) float64 {
+func novelQualityScore(report NovelQualityReport, chapterScoreSum float64, languageScore float64, readerScore float64, aestheticScore float64) float64 {
 	avgChapter := 100.0
 	if report.ChapterCount > 0 {
 		avgChapter = chapterScoreSum / float64(report.ChapterCount)
 	}
 	finalAuditScore := math.Max(0, 100-float64(report.FinalAuditIssueCounts.total())*5)
 	if report.WorldEngineMetrics == nil || report.WorldEngineMetrics.HealthOverallScore == 0 {
-		return avgChapter*0.45 + finalAuditScore*0.15 + report.WeightedValidatorScore*0.2 + languageScore*0.1 + readerScore*0.10
+		return avgChapter*0.35 + finalAuditScore*0.15 + report.WeightedValidatorScore*0.2 + languageScore*0.1 + readerScore*0.10 + aestheticScore*0.10
 	}
-	return avgChapter*0.3 + report.WeightedValidatorScore*0.2 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1 + readerScore*0.10
+	return avgChapter*0.2 + report.WeightedValidatorScore*0.2 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1 + readerScore*0.10 + aestheticScore*0.10
 }
 
 // readerSignalsToScore converts a ReaderSignalSummary to a 0-100 score for use
