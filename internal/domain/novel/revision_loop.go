@@ -372,17 +372,14 @@ func findReaderFinding(signals *ReaderSignalSummary, generatedTask string) (Read
 
 // AutoRunRevisionPipeline runs the automated revision loop pipeline.
 // It evaluates novel quality, builds a revision loop artifact, and iteratively
-// executes revisions, applies them (via applyRevisionPackages stub), reruns
-// quality comparison, and follows NextRound links until one of these conditions:
+// executes revisions, applies them (via applyRevisionPackages with real LLM
+// calls), reruns quality comparison, and follows NextRound links until one of
+// these conditions:
 //   - maxRounds is reached
 //   - no findings are produced
 //   - no revision packages are generated
 //   - the post-revision verdict is not "improved"
 //   - there is no NextRound to follow
-//
-// applyRevisionPackages is a placeholder for future LLM-based revision
-// application.  It currently returns nil (no-op) so the pipeline skeleton
-// can be tested end-to-end without real revision writing.
 func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int) error {
 	if maxRounds <= 0 {
 		return nil
@@ -465,15 +462,108 @@ func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int
 	return nil
 }
 
-// applyRevisionPackages is a placeholder for applying LLM- or tool-based
-// revision changes to the prose directory.  It receives the list of package
-// file paths written by ExecuteRevisionLoop and should modify the chapter
-// text files in proseDir accordingly.  Currently a no-op that returns nil.
+// applyRevisionPackages reads each revision task package from the given file
+// paths, calls the LLM to revise the target chapter, and writes the revised
+// text back to the prose directory.  When packages is empty it returns nil
+// immediately without error.
 func applyRevisionPackages(ctx context.Context, packages []string, proseDir string) error {
-	_ = ctx
-	_ = packages
-	_ = proseDir
+	if len(packages) == 0 {
+		return nil
+	}
+
+	llm := NewAPILLM()
+
+	for _, pkgPath := range packages {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		// Read and parse the revision task package.
+		data, err := os.ReadFile(pkgPath)
+		if err != nil {
+			return fmt.Errorf("apply revision packages: read %s: %w", pkgPath, err)
+		}
+
+		var pkg RevisionLoopTaskPackage
+		if err := json.Unmarshal(data, &pkg); err != nil {
+			return fmt.Errorf("apply revision packages: parse %s: %w", pkgPath, err)
+		}
+
+		// Skip packages without a target chapter.
+		if pkg.TargetChapter == "" {
+			continue
+		}
+
+		// Determine the target chapter file (e.g. "ch03" → "ch03.txt").
+		chapterFile := pkg.TargetChapter + ".txt"
+		chapterPath := filepath.Join(proseDir, chapterFile)
+
+		// Read the existing chapter text.
+		chapterText, err := os.ReadFile(chapterPath)
+		if err != nil {
+			return fmt.Errorf("apply revision packages: read chapter %s: %w", chapterPath, err)
+		}
+
+		// Build the revision prompt with original text + instruction + constraints.
+		prompt := buildRevisionPrompt(string(chapterText), pkg)
+
+		// Call the LLM to generate revised text.
+		revisedText, err := llm.Generate(ctx, prompt)
+		if err != nil {
+			return fmt.Errorf("apply revision packages: llm generate for %s: %w", pkgPath, err)
+		}
+
+		// Write the revised text back to the chapter file.
+		if err := os.WriteFile(chapterPath, []byte(revisedText), 0644); err != nil {
+			return fmt.Errorf("apply revision packages: write chapter %s: %w", chapterPath, err)
+		}
+	}
+
 	return nil
+}
+
+// buildRevisionPrompt constructs a structured revision prompt for the LLM.
+// It includes the original chapter text, the revision instruction, preserve
+// constraints, forbidden changes, and acceptance criteria.
+func buildRevisionPrompt(originalText string, pkg RevisionLoopTaskPackage) string {
+	var b strings.Builder
+	b.WriteString("你正在修订小说《病怏怏的中药味》的章节。请根据以下指令修改原文。\n\n")
+
+	b.WriteString("=== 原文 ===\n")
+	b.WriteString(originalText)
+	b.WriteString("\n\n")
+
+	b.WriteString("=== 修订指令 ===\n")
+	b.WriteString(pkg.Instruction)
+	b.WriteString("\n\n")
+
+	if len(pkg.Preserve) > 0 {
+		b.WriteString("=== 必须保留 ===\n")
+		for _, item := range pkg.Preserve {
+			b.WriteString("- " + item + "\n")
+		}
+		b.WriteString("\n")
+	}
+
+	if len(pkg.ForbiddenChange) > 0 {
+		b.WriteString("=== 禁止修改 ===\n")
+		for _, item := range pkg.ForbiddenChange {
+			b.WriteString("- " + item + "\n")
+		}
+		b.WriteString("\n")
+	}
+
+	if len(pkg.AcceptanceCriteria) > 0 {
+		b.WriteString("=== 验收标准 ===\n")
+		for _, item := range pkg.AcceptanceCriteria {
+			b.WriteString("- " + item + "\n")
+		}
+		b.WriteString("\n")
+	}
+
+	b.WriteString("请输出修订后的完整章节正文，保持原文的风格和叙事基调。仅输出正文，不要包含任何解释或前缀。")
+
+	return b.String()
 }
 
 func safeRevisionFileName(value string) string {

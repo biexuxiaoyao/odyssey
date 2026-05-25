@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -127,4 +128,92 @@ func TestAutoRunRevisionPipeline(t *testing.T) {
 			t.Log("p4_revision directory not found — this is expected when the quality evaluation produces no revision findings")
 		}
 	})
+}
+
+func TestApplyRevisionPackages(t *testing.T) {
+	t.Run("empty packages returns nil", func(t *testing.T) {
+		err := applyRevisionPackages(context.Background(), nil, "/tmp")
+		if err != nil {
+			t.Fatalf("expected nil for nil packages, got: %v", err)
+		}
+		err = applyRevisionPackages(context.Background(), []string{}, "/tmp")
+		if err != nil {
+			t.Fatalf("expected nil for empty packages, got: %v", err)
+		}
+	})
+
+	t.Run("non-existent package file returns error", func(t *testing.T) {
+		err := applyRevisionPackages(context.Background(), []string{"/nonexistent/pkg.json"}, "/tmp")
+		if err == nil {
+			t.Fatal("expected error for non-existent package file")
+		}
+	})
+
+	t.Run("invalid package JSON returns error", func(t *testing.T) {
+		dir := t.TempDir()
+		pkgPath := filepath.Join(dir, "bad.json")
+		if err := os.WriteFile(pkgPath, []byte("{invalid json}"), 0644); err != nil {
+			t.Fatalf("write bad json: %v", err)
+		}
+		err := applyRevisionPackages(context.Background(), []string{pkgPath}, dir)
+		if err == nil {
+			t.Fatal("expected error for invalid package JSON")
+		}
+	})
+}
+
+func TestBuildRevisionPrompt(t *testing.T) {
+	pkg := RevisionLoopTaskPackage{
+		Instruction:        "增强角色的感官描写，特别是视觉和嗅觉细节。",
+		Preserve:           []string{"人物之间的关系定位", "故事时间线"},
+		ForbiddenChange:    []string{"不要改变章节结局", "不要删除关键对话"},
+		AcceptanceCriteria: []string{"感官密度评分提高至 0.7 以上", "保留原有情节结构"},
+	}
+
+	prompt := buildRevisionPrompt("第一章的原文内容。这里是一些测试文本。", pkg)
+
+	if !strings.Contains(prompt, "修订指令") {
+		t.Error("prompt should contain 修订指令 section")
+	}
+	if !strings.Contains(prompt, "增强角色的感官描写") {
+		t.Error("prompt should contain the instruction text")
+	}
+	if !strings.Contains(prompt, "必须保留") {
+		t.Error("prompt should contain 必须保留 section")
+	}
+	if !strings.Contains(prompt, "人物之间的关系定位") {
+		t.Error("prompt should contain preserve items")
+	}
+	if !strings.Contains(prompt, "禁止修改") {
+		t.Error("prompt should contain 禁止修改 section")
+	}
+	if !strings.Contains(prompt, "不要删除关键对话") {
+		t.Error("prompt should contain forbidden change items")
+	}
+	if !strings.Contains(prompt, "验收标准") {
+		t.Error("prompt should contain 验收标准 section")
+	}
+	if !strings.Contains(prompt, "感官密度评分提高") {
+		t.Error("prompt should contain acceptance criteria items")
+	}
+	if !strings.Contains(prompt, "第一章的原文内容") {
+		t.Error("prompt should contain original chapter text")
+	}
+
+	minimalPkg := RevisionLoopTaskPackage{
+		Instruction: "修复语法错误。",
+	}
+	minimalPrompt := buildRevisionPrompt("这是原文。", minimalPkg)
+	if !strings.Contains(minimalPrompt, "修复语法错误") {
+		t.Error("minimal prompt should contain instruction")
+	}
+	if !strings.Contains(minimalPrompt, "这是原文") {
+		t.Error("minimal prompt should contain original text")
+	}
+	if strings.Contains(minimalPrompt, "必须保留") {
+		t.Error("minimal prompt should not contain preserve section when empty")
+	}
+	if strings.Contains(minimalPrompt, "禁止修改") {
+		t.Error("minimal prompt should not contain forbidden section when empty")
+	}
 }
