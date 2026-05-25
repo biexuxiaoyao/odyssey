@@ -405,7 +405,14 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 			}
 		}
 
-		// Fallback: deterministic reader panel.
+		// Fallback: deterministic reader panel enriched with style consistency reports
+		// when available. This produces substantially richer findings than the bare
+		// prose-only fallback in reader_panel_llm.go.
+		if qualityReport.StyleConsistency != nil {
+			panel := NewDeterministicReaderPanel(qualityReport.StyleConsistency)
+			review := buildDeterministicReviewFromPanel(panel, p.qualityChapterDefs(), p.chapters)
+			return NormalizeReaderPanelReview(review)
+		}
 		review := buildDeterministicReaderPanelReview(p.qualityChapterDefs(), p.chapters, nil)
 		return NormalizeReaderPanelReview(review)
 	}()
@@ -712,21 +719,6 @@ func novelQualityScore(report NovelQualityReport, chapterScoreSum float64, langu
 	return avgChapter*0.05 + report.WeightedValidatorScore*0.15 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1 + readerScore*0.10 + aestheticScore*0.10 + arcScore*0.07 + structureScore*0.07 + payoffScore*0.06
 }
 
-// readerSignalsToScore converts a ReaderSignalSummary to a 0-100 score for use
-// in the novel quality weighted formula. "low" risk = 100, "medium" = 65,
-// "high" = 30, unknown = 50.
-func readerSignalsToScore(s ReaderSignalSummary) float64 {
-	switch s.ReaderRisk {
-	case "low":
-		return 100.0
-	case "medium":
-		return 65.0
-	case "high":
-		return 30.0
-	default:
-		return 50.0
-	}
-}
 
 func buildQualityCharts(report NovelQualityReport) QualityCharts {
 	charts := QualityCharts{

@@ -1,6 +1,9 @@
 package noveldomain
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 type ReaderFinding struct {
 	Source      string            `json:"source"`
@@ -19,6 +22,19 @@ type ReaderSignalSummary struct {
 	ReaderStrengths  []ReaderFinding `json:"reader_strengths,omitempty"`
 	Findings         []ReaderFinding `json:"findings,omitempty"`
 	Fallbacks        []string        `json:"fallbacks,omitempty"`
+
+	// Continuous scoring fields (v0.5.1-P0-2).
+	// Each field represents a dimension of reader-panel quality:
+	// - PerspectiveCompleteness: ratio of perspectives with observations vs total.
+	// - IssueSeverityScore: weighted severity of issues (1.0 = all mild, 0.0 = all critical).
+	// - AftertasteCompleteness: ratio of filled aftertaste items vs total.
+	// - CrossCuttingRichness: richness of cross-cutting patterns (0-1).
+	// - ConfidencePenalty: deduction from confidence gaps or fallback reliance.
+	PerspectiveCompleteness float64 `json:"-"`
+	IssueSeverityScore      float64 `json:"-"`
+	AftertasteCompleteness  float64 `json:"-"`
+	CrossCuttingRichness    float64 `json:"-"`
+	ConfidencePenalty       float64 `json:"-"`
 }
 
 func NormalizeReaderPanelReview(review *ReaderPanelReview) ReaderSignalSummary {
@@ -28,6 +44,13 @@ func NormalizeReaderPanelReview(review *ReaderPanelReview) ReaderSignalSummary {
 		s.ReaderConfidence = "low"
 		s.ReaderDebt = 1
 		s.Fallbacks = append(s.Fallbacks, "reader_panel_missing")
+		// Continuous defaults for nil review: zero coverage, neutral severity,
+		// significant confidence penalty.
+		s.PerspectiveCompleteness = 0
+		s.IssueSeverityScore = 0.7
+		s.AftertasteCompleteness = 0
+		s.CrossCuttingRichness = 0
+		s.ConfidencePenalty = 20
 		return s
 	}
 	s.Fallbacks = append(s.Fallbacks, review.Fallbacks...)
@@ -105,7 +128,65 @@ func NormalizeReaderPanelReview(review *ReaderPanelReview) ReaderSignalSummary {
 	if len(s.ReaderStrengths) > 8 {
 		s.ReaderStrengths = s.ReaderStrengths[:8]
 	}
+
+	// Compute continuous scoring fields (v0.5.1-P0-2).
+	computeContinuousReaderFields(&s, review, seenPerspective, critical, notable, mild, lowConfidence)
+
 	return s
+}
+
+// computeContinuousReaderFields populates the continuous scoring dimensions
+// from the data already collected during normalize.
+func computeContinuousReaderFields(s *ReaderSignalSummary, review *ReaderPanelReview, seenPerspective map[ReaderPerspective]bool, critical, notable, mild, lowConfidence int) {
+	// PerspectiveCompleteness: ratio of filled perspectives.
+	totalPerspectives := len(DefaultPerspectives())
+	if totalPerspectives > 0 {
+		filled := len(seenPerspective)
+		s.PerspectiveCompleteness = float64(filled) / float64(totalPerspectives)
+	}
+
+	// IssueSeverityScore: weighted severity (1.0 = all mild / no issues).
+	totalIssues := critical + notable + mild
+	if totalIssues > 0 {
+		weighted := float64(mild)*1.0 + float64(notable)*0.5 + float64(critical)*0.0
+		s.IssueSeverityScore = weighted / float64(totalIssues)
+	} else {
+		s.IssueSeverityScore = 1.0
+	}
+
+	// AftertasteCompleteness: ratio of filled aftertaste items.
+	totalAftertaste := len(DefaultAftertasteQuestions())
+	if totalAftertaste > 0 {
+		s.AftertasteCompleteness = float64(len(review.Aftertaste)) / float64(totalAftertaste)
+	}
+
+	// CrossCuttingRichness: scaled by cross-cutting count.
+	crossCuttingCount := len(review.CrossCutting)
+	s.CrossCuttingRichness = math.Min(float64(crossCuttingCount)/3.0, 1.0)
+
+	// ConfidencePenalty: each fallback costs 4 pts, each low-confidence obs costs 2 pts.
+	s.ConfidencePenalty = float64(len(s.Fallbacks))*4 + float64(lowConfidence)*2
+	if s.ConfidencePenalty > 35 {
+		s.ConfidencePenalty = 35
+	}
+}
+
+// readerSignalsToScore converts a ReaderSignalSummary to a continuous 0-100
+// score using weighted sub-dimensions. Replaces the old three-tier
+// (low=100/medium=65/high=30) mapping.
+func readerSignalsToScore(s ReaderSignalSummary) float64 {
+	baseScore := s.PerspectiveCompleteness*20 +
+		s.IssueSeverityScore*40 +
+		s.AftertasteCompleteness*20 +
+		s.CrossCuttingRichness*20
+	result := baseScore - s.ConfidencePenalty
+	if result < 0 {
+		result = 0
+	}
+	if result > 100 {
+		result = 100
+	}
+	return result
 }
 
 func normalizeObservation(obs ReaderObservation) ReaderObservation {

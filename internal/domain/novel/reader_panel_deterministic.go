@@ -73,14 +73,51 @@ func (p DeterministicReaderPanel) EvaluateChapter(chapter ChapterDef, prose stri
 }
 
 func (p DeterministicReaderPanel) evaluateFromStyleReport(report StyleConsistencyReport, addIssue func(string)) {
+	// --- voice ---
 	if report.DialogueRatio > 0.6 {
 		addIssue("voice: 对话偏多")
 	}
+	if report.VoiceStability < 0.5 {
+		addIssue("voice: 叙述声音不稳定")
+	}
+	if report.NarrativeDistanceDrift > 0.5 {
+		addIssue("voice: 叙事距离漂移过大")
+	}
+
+	// --- silence / body ---
 	if report.SomaticDensity < 0.05 && styleReportMentionsSilence(report) {
 		addIssue("silence: 沉默缺乏身体锚点")
 	}
+
+	// --- fatigue ---
 	if report.LanguageFatigue >= 0.35 || report.RepetitionRisk > 0.3 {
 		addIssue("fatigue: 语言疲劳")
+	}
+
+	// --- rhythm ---
+	if report.SentencePressure > 0.4 {
+		addIssue("rhythm: 句子压力过高，节奏急促")
+	} else if report.SentencePressure < 0.08 {
+		addIssue("rhythm: 句子过于单调平铺")
+	}
+	if report.RhythmControl < 0.5 {
+		addIssue("rhythm: 节奏控制薄弱")
+	}
+
+	// --- pacing ---
+	if report.ParagraphBreath < 0.3 {
+		addIssue("pacing: 段落呼吸不足，信息密度过高")
+	}
+
+	// --- depth ---
+	if report.PsychologicalDensity < 0.05 {
+		addIssue("depth: 心理密度不足，人物内心描写薄弱")
+	}
+	if report.SensoryDensity < 0.05 {
+		addIssue("depth: 感官密度不足")
+	}
+	if report.ActionDensity < 0.02 {
+		addIssue("pacing: 动作密度过低，场景趋于静态")
 	}
 }
 
@@ -93,6 +130,32 @@ func (p DeterministicReaderPanel) evaluateFromProse(prose string, addIssue func(
 	}
 	if hasShortParagraphRepetition(prose) {
 		addIssue("fatigue: 语言疲劳")
+	}
+
+	// --- rhythm from prose ---
+	avgSentenceLen := avgSentenceRuneCount(prose)
+	if avgSentenceLen > 120 {
+		addIssue("rhythm: 平均句子偏长")
+	} else if avgSentenceLen < 15 && len([]rune(prose)) > 2000 {
+		addIssue("rhythm: 句子碎片化严重")
+	}
+
+	// --- pacing from prose ---
+	paragraphs := splitReaderParagraphs(prose)
+	totalRunes := utf8.RuneCountInString(prose)
+	if len(paragraphs) > 0 && totalRunes > 0 {
+		avgParaLen := float64(totalRunes) / float64(len(paragraphs))
+		if avgParaLen > 500 {
+			addIssue("pacing: 段落密度过低，可能存在信息堆砌")
+		}
+	}
+
+	// --- depth from prose ---
+	if totalRunes > 1000 && !hasSensoryMarker(prose) {
+		addIssue("depth: 缺乏感官描写")
+	}
+	if totalRunes > 2000 && hasExclamationOveruse(prose) {
+		addIssue("voice: 感叹号过多，可能削弱克制余味")
 	}
 }
 
@@ -246,4 +309,75 @@ func phraseHasOnlyStopRunes(phrase string) bool {
 		}
 	}
 	return true
+}
+
+// avgSentenceRuneCount estimates the average sentence length in runes.
+func avgSentenceRuneCount(text string) float64 {
+	sentences := strings.FieldsFunc(text, func(r rune) bool {
+		return strings.ContainsRune("。！？……\n", r)
+	})
+	if len(sentences) == 0 {
+		return 0
+	}
+	total := 0
+	for _, s := range sentences {
+		total += utf8.RuneCountInString(strings.TrimSpace(s))
+	}
+	return float64(total) / float64(len(sentences))
+}
+
+var sensoryMarkersForReader = []string{
+	"药味", "中药", "苦", "甜", "冷", "热", "风", "雨", "雪",
+	"光", "暗", "香", "味道", "声音", "发冷", "发热",
+}
+
+// hasSensoryMarker checks whether the prose contains any sensory-rich words.
+func hasSensoryMarker(text string) bool {
+	return containsAnyMarker(text, sensoryMarkersForReader)
+}
+
+// hasExclamationOveruse checks whether exclamation marks appear too frequently.
+func hasExclamationOveruse(text string) bool {
+	runeCount := utf8.RuneCountInString(text)
+	if runeCount == 0 {
+		return false
+	}
+	exclCount := strings.Count(text, "！") + strings.Count(text, "!")
+	return float64(exclCount)/float64(runeCount) > 0.008
+}
+
+// buildDeterministicReviewFromPanel constructs a ReaderPanelReview by iterating
+// every chapter through a deter ministic panel. Unlike the bare prose fallback in
+// reader_panel_llm.go, this path receives StyleReports when available, producing
+// richer findings.
+func buildDeterministicReviewFromPanel(panel DeterministicReaderPanel, chapters []ChapterDef, chapterTexts []string) *ReaderPanelReview {
+	review := &ReaderPanelReview{
+		NovelID:       "bing-yang-yang-de-zhong-yao-wei",
+		Deterministic: true,
+		Version:       ReaderPanelVersion,
+		Fallbacks:     []string{"deterministic_reader_panel"},
+	}
+	perspectives := DefaultPerspectives()
+	review.Perspectives = make([]PerspectiveReview, len(perspectives))
+	for i, pp := range perspectives {
+		review.Perspectives[i] = PerspectiveReview{Perspective: pp}
+	}
+	for i, chapter := range chapters {
+		prose := ""
+		if i < len(chapterTexts) {
+			prose = chapterTexts[i]
+		}
+		summary := panel.EvaluateChapter(chapter, prose)
+		for _, finding := range summary.Findings {
+			obs := ReaderObservation{
+				Type:       finding.Type,
+				Chapter:    finding.Chapter,
+				Text:       finding.Text,
+				Severity:   finding.Severity,
+				Confidence: finding.Confidence,
+			}
+			review.Perspectives[0].Observations = append(review.Perspectives[0].Observations, obs)
+		}
+	}
+	return review
 }
