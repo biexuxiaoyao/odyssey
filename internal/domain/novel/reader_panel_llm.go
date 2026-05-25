@@ -79,8 +79,25 @@ const systemPromptCrossCutting = `你是一位专业的中国文学读者，正�
 输出格式：直接输出JSON数组，不要包含在外层对象中，不要有前导文字。
 示例：[{"title":"...","description":"...","perspectives":["slow_burn_emotion"],"chapters":["ch01"]}]`
 
+type ReaderPanelMode string
+
+const (
+	ReaderPanelModeLLMOnly               ReaderPanelMode = "llm_only"
+	ReaderPanelModeDeterministicFallback ReaderPanelMode = "deterministic_fallback"
+	ReaderPanelModeDeterministicOnly     ReaderPanelMode = "deterministic_only"
+)
+
 // RunReaderPanelLLM uses a real LLM to generate reader panel observations.
-func RunReaderPanelLLM(ctx context.Context, llm APILLMWithSystemPrompt, chapters []ChapterDef, chapterTexts []string) (*ReaderPanelReview, error) {
+// mode is optional; the default is llm_only to preserve existing behavior.
+func RunReaderPanelLLM(ctx context.Context, llm APILLMWithSystemPrompt, chapters []ChapterDef, chapterTexts []string, mode ...ReaderPanelMode) (*ReaderPanelReview, error) {
+	selectedMode := ReaderPanelModeLLMOnly
+	if len(mode) > 0 && mode[0] != "" {
+		selectedMode = mode[0]
+	}
+	if selectedMode == ReaderPanelModeDeterministicOnly {
+		return buildDeterministicReaderPanelReview(chapters, chapterTexts, nil), nil
+	}
+
 	review := &ReaderPanelReview{
 		NovelID:       "bing-yang-yang-de-zhong-yao-wei",
 		Deterministic: false,
@@ -98,7 +115,11 @@ func RunReaderPanelLLM(ctx context.Context, llm APILLMWithSystemPrompt, chapters
 		minObservations := 1
 		obs, err := generateJSONArrayWithRetry[ReaderObservation](ctx, llm, sysPrompts[i], userPrompt, retryPrompt, minObservations)
 		if err != nil {
-			return nil, fmt.Errorf("perspective %s: %w", pp.ID, err)
+			wrapped := fmt.Errorf("perspective %s: %w", pp.ID, err)
+			if selectedMode == ReaderPanelModeDeterministicFallback {
+				return runReaderPanelLLMFailureFallback(chapters, chapterTexts, wrapped)
+			}
+			return nil, wrapped
 		}
 		if minObservations > 0 && len(obs) == 0 {
 			review.Fallbacks = append(review.Fallbacks, fmt.Sprintf("%s:empty_observations_after_retry", pp.ID))
@@ -114,7 +135,11 @@ func RunReaderPanelLLM(ctx context.Context, llm APILLMWithSystemPrompt, chapters
 	retryAftertastePrompt := buildAftertasteRetryPrompt(chapCtx)
 	aftertaste, err := generateJSONArrayWithRetry[AftertasteResponse](ctx, llm, systemPromptAftertaste, aftertastePrompt, retryAftertastePrompt, len(DefaultAftertasteQuestions()))
 	if err != nil {
-		return nil, fmt.Errorf("aftertaste: %w", err)
+		wrapped := fmt.Errorf("aftertaste: %w", err)
+		if selectedMode == ReaderPanelModeDeterministicFallback {
+			return runReaderPanelLLMFailureFallback(chapters, chapterTexts, wrapped)
+		}
+		return nil, wrapped
 	}
 	review.Aftertaste = aftertaste
 	if review.Aftertaste == nil {
@@ -126,14 +151,69 @@ func RunReaderPanelLLM(ctx context.Context, llm APILLMWithSystemPrompt, chapters
 	retryCrossPrompt := crossPrompt + "\n\n如果上一轮输出为空，请严格返回 2-3 个跨视角模式的 JSON 数组，不要省略字段。"
 	crossCutting, err := generateJSONArrayWithRetry[CrossCuttingPattern](ctx, llm, systemPromptCrossCutting, crossPrompt, retryCrossPrompt, 1)
 	if err != nil {
-		return nil, fmt.Errorf("cross-cutting: %w", err)
+		wrapped := fmt.Errorf("cross-cutting: %w", err)
+		if selectedMode == ReaderPanelModeDeterministicFallback {
+			return runReaderPanelLLMFailureFallback(chapters, chapterTexts, wrapped)
+		}
+		return nil, wrapped
 	}
 	review.CrossCutting = crossCutting
 	if review.CrossCutting == nil {
 		review.CrossCutting = []CrossCuttingPattern{}
 	}
 
+	if selectedMode == ReaderPanelModeDeterministicFallback && readerPanelReviewNeedsFallback(review) {
+		fallback := buildDeterministicReaderPanelReview(chapters, chapterTexts, []string{"llm_reader_panel_low_confidence_or_empty"})
+		return fallback, nil
+	}
+
 	return review, nil
+}
+
+func runReaderPanelLLMFailureFallback(chapters []ChapterDef, chapterTexts []string, err error) (*ReaderPanelReview, error) {
+	fallbacks := []string{"llm_reader_panel_failed"}
+	if err != nil {
+		fallbacks = append(fallbacks, err.Error())
+	}
+	return buildDeterministicReaderPanelReview(chapters, chapterTexts, fallbacks), nil
+}
+
+func readerPanelReviewNeedsFallback(review *ReaderPanelReview) bool {
+	if review == nil {
+		return true
+	}
+	if len(review.Perspectives) == 0 {
+		return true
+	}
+	summary := NormalizeReaderPanelReview(review)
+	return summary.ReaderConfidence == "low" || (len(summary.Findings) == 0 && len(summary.ReaderStrengths) == 0)
+}
+
+func buildDeterministicReaderPanelReview(chapters []ChapterDef, chapterTexts []string, extraFallbacks []string) *ReaderPanelReview {
+	review := &ReaderPanelReview{
+		NovelID:       "bing-yang-yang-de-zhong-yao-wei",
+		Deterministic: true,
+		Version:       ReaderPanelVersion,
+		Fallbacks:     append([]string{"deterministic_reader_panel"}, extraFallbacks...),
+	}
+	panel := DeterministicReaderPanel{Confidence: deterministicReaderConfidence}
+	perspectives := DefaultPerspectives()
+	review.Perspectives = make([]PerspectiveReview, len(perspectives))
+	for i, pp := range perspectives {
+		review.Perspectives[i] = PerspectiveReview{Perspective: pp}
+	}
+	for i, chapter := range chapters {
+		prose := ""
+		if i < len(chapterTexts) {
+			prose = chapterTexts[i]
+		}
+		summary := panel.EvaluateChapter(chapter, prose)
+		for _, finding := range summary.Findings {
+			obs := ReaderObservation{Type: finding.Type, Chapter: finding.Chapter, Text: finding.Text, Severity: finding.Severity, Confidence: finding.Confidence}
+			review.Perspectives[0].Observations = append(review.Perspectives[0].Observations, obs)
+		}
+	}
+	return review
 }
 
 // APILLMWithSystemPrompt is the interface for LLMs that support custom system prompts.
