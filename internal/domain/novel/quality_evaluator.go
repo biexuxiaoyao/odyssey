@@ -384,15 +384,28 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	if qualityReport.StyleConsistency != nil {
 		languageScore = qualityReport.StyleConsistency.OverallScore
 	}
-	// Generate deterministic reader panel signals (P3, OD-4/OD-5).
-	// Falls back to NormalizeReaderPanelReview(nil) if the deterministic
-	// panel panics (defensive — purely deterministic code should not panic).
+	// Generate reader panel signals (P3, OD-4/OD-5).
+	// Primary path: LLM reader panel with deterministic fallback.
+	// Secondary fallback: deterministic reader panel.
+	// Tertiary fallback: NormalizeReaderPanelReview(nil) on panic.
 	readerSignals := func() (s ReaderSignalSummary) {
 		defer func() {
 			if r := recover(); r != nil {
 				s = NormalizeReaderPanelReview(nil)
 			}
 		}()
+
+		// Primary: LLM reader panel (if the LLM backend supports system prompts).
+		// RunReaderPanelLLM with ReaderPanelModeDeterministicFallback handles
+		// LLM failure internally by falling back to buildDeterministicReaderPanelReview.
+		if llm, ok := p.llm.(APILLMWithSystemPrompt); ok {
+			review, err := RunReaderPanelLLM(ctx, llm, p.qualityChapterDefs(), p.chapters, ReaderPanelModeDeterministicFallback)
+			if err == nil && review != nil {
+				return NormalizeReaderPanelReview(review)
+			}
+		}
+
+		// Fallback: deterministic reader panel.
 		review := buildDeterministicReaderPanelReview(p.qualityChapterDefs(), p.chapters, nil)
 		return NormalizeReaderPanelReview(review)
 	}()
