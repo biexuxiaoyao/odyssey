@@ -83,7 +83,7 @@ var AllChapters = []ChapterDef{
 			{Name: "保温杯", FirstApp: true, Note: "两人各有一个，超市最便宜的"},
 		},
 		PlotThreads: []ChapterThread{
-			{Title: "药味联结", Status: "introduced"},
+			{Title: "药味联结", Status: "progressed"},
 			{Title: "宋晚的不追问", Status: "introduced"},
 		},
 		Foreshadowing: []ChapterShadow{
@@ -116,7 +116,7 @@ var AllChapters = []ChapterDef{
 			{Name: "保温杯", FirstApp: false, Note: "两人的保温杯碰在一起，药味在梧桐树下汇合"},
 		},
 		PlotThreads: []ChapterThread{
-			{Title: "药味联结", Status: "active"},
+			{Title: "药味联结", Status: "progressed"},
 		},
 		Foreshadowing: []ChapterShadow{
 			{Description: "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上", PlantedChapter: 2, PayoffChapter: 21, Status: "planted"},
@@ -765,6 +765,9 @@ var AllChapters = []ChapterDef{
 		PlotThreads: []ChapterThread{
 			{Title: "婚礼的雨", Status: "progressed"},
 		},
+		Foreshadowing: []ChapterShadow{
+			{Description: "歪骨伞在第21章江辞最后一晚重新出现——撑开又合上", PlantedChapter: 2, PayoffChapter: 21, Status: "resolved"},
+		},
 		JayChouSong: "夜曲", JayChouUsage: "花的断断续续的声音——'为你弹奏肖邦的夜曲 / 纪念我死去的爱情'——录音机吃带子，他花了四十分钟绕回去",
 		BeatType: "second_retreat", MonoNoAware: "歪骨伞撑开又合上，放在墙角——一个她以后也不会看见的地方",
 	},
@@ -808,6 +811,9 @@ var AllChapters = []ChapterDef{
 		PlotThreads: []ChapterThread{
 			{Title: "米兰味道", Status: "introduced"},
 		},
+	Foreshadowing: []ChapterShadow{
+		{Description: "保温杯在第22章米兰广场作为路人随机物品重现", PlantedChapter: 1, PayoffChapter: 22, Status: "resolved"},
+	},
 		BeatType: "look_back", MonoNoAware: "米兰广场上她转了三圈，喊了一声没人应答的名字——味道来自路人拧开的保温杯",
 	},
 
