@@ -1,6 +1,8 @@
 package noveldomain
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,6 +14,7 @@ const styleConsistencyReviewVersion = "style_consistency_review_v0"
 type StyleConsistencyReview struct {
 	Version             string                   `json:"version"`
 	Deterministic       bool                     `json:"deterministic"`
+	HasAnalysis         bool                     `json:"has_analysis"`
 	OverallScore        float64                  `json:"overall_score"`
 	StyleRisk           string                   `json:"style_risk"`
 	ChapterReports      []StyleConsistencyReport `json:"chapter_reports"`
@@ -23,25 +26,37 @@ type StyleConsistencyReview struct {
 	Summary             string                   `json:"summary"`
 }
 
+// LanguageAnalysisOverlay holds LLM-as-judge analysis signals.
+// When nil, only the deterministic statistical baseline is in effect.
+type LanguageAnalysisOverlay struct {
+	IntentionalPressure float64 `json:"intentional_pressure,omitempty"`
+	RhythmIntent        float64 `json:"rhythm_intent,omitempty"`
+	VoiceCoherence      float64 `json:"voice_coherence,omitempty"`
+	ParagraphPacing     float64 `json:"paragraph_pacing,omitempty"`
+	LanguageFreshness   float64 `json:"language_freshness,omitempty"`
+	AnalysisNotes       string  `json:"analysis_notes,omitempty"`
+}
+
 type StyleConsistencyReport struct {
-	Chapter                int      `json:"chapter"`
-	Title                  string   `json:"title"`
-	SensoryDensity         float64  `json:"sensory_density"`
-	SomaticDensity         float64  `json:"somatic_density"`
-	DialogueRatio          float64  `json:"dialogue_ratio"`
-	PsychologicalDensity   float64  `json:"psychological_density"`
-	ActionDensity          float64  `json:"action_density"`
-	SummaryToneScore       float64  `json:"summary_tone_score"`
-	RepetitionRisk         float64  `json:"repetition_risk"`
-	NarrativeDistanceDrift float64  `json:"narrative_distance_drift"`
-	SentencePressure       float64  `json:"sentence_pressure"`
-	RhythmControl          float64  `json:"rhythm_control"`
-	ParagraphBreath        float64  `json:"paragraph_breath"`
-	VoiceStability         float64  `json:"voice_stability"`
-	LanguageFatigue        float64  `json:"language_fatigue"`
-	StyleScore             float64  `json:"style_score"`
-	StyleRisk              string   `json:"style_risk"`
-	Notes                  []string `json:"notes"`
+	Chapter                int                      `json:"chapter"`
+	Title                  string                   `json:"title"`
+	SensoryDensity         float64                  `json:"sensory_density"`
+	SomaticDensity         float64                  `json:"somatic_density"`
+	DialogueRatio          float64                  `json:"dialogue_ratio"`
+	PsychologicalDensity   float64                  `json:"psychological_density"`
+	ActionDensity          float64                  `json:"action_density"`
+	SummaryToneScore       float64                  `json:"summary_tone_score"`
+	RepetitionRisk         float64                  `json:"repetition_risk"`
+	NarrativeDistanceDrift float64                  `json:"narrative_distance_drift"`
+	SentencePressure       float64                  `json:"sentence_pressure"`
+	RhythmControl          float64                  `json:"rhythm_control"`
+	ParagraphBreath        float64                  `json:"paragraph_breath"`
+	VoiceStability         float64                  `json:"voice_stability"`
+	LanguageFatigue        float64                  `json:"language_fatigue"`
+	Analysis               *LanguageAnalysisOverlay `json:"analysis,omitempty"`
+	StyleScore             float64                  `json:"style_score"`
+	StyleRisk              string                   `json:"style_risk"`
+	Notes                  []string                 `json:"notes"`
 }
 
 var sensoryMarkers = []string{"药味", "中药", "苦", "甜", "冷", "热", "风", "雨", "雪", "光", "暗", "香", "味道", "声音", "安静", "发冷", "发热", "掌心", "眼眶", "喉咙", "心口", "胃"}
@@ -50,7 +65,7 @@ var summaryToneMarkers = []string{"本章", "这一章", "开始", "随后", "�
 var narrativeDistanceMarkers = []string{"她意识到", "他意识到", "她知道", "他知道", "她明白", "他明白", "内心", "心理", "情绪", "感到", "觉得", "认为"}
 var sentenceEndMarkers = []string{"。", "！", "？", "……", "；"}
 
-func (p *Plugin) EvaluateStyleConsistencyReview() *StyleConsistencyReview {
+func (p *Plugin) EvaluateStyleConsistencyReview(ctx context.Context) *StyleConsistencyReview {
 	defs := p.qualityChapterDefs()
 	reports := make([]StyleConsistencyReport, 0, len(p.chapters))
 	for i, text := range p.chapters {
@@ -61,9 +76,21 @@ func (p *Plugin) EvaluateStyleConsistencyReview() *StyleConsistencyReview {
 		}
 		reports = append(reports, evaluateStyleConsistencyChapter(chapterNum, title, text))
 	}
+
+	// Generate analysis overlays (nil when no LLM — deterministic-only mode).
+	overlays := p.generateLanguageAnalysisOverlay(ctx, reports)
+	hasAnalysis := false
+	for i, overlay := range overlays {
+		if overlay != nil {
+			reports[i].Analysis = overlay
+			hasAnalysis = true
+		}
+	}
+
 	review := &StyleConsistencyReview{
 		Version:        styleConsistencyReviewVersion,
 		Deterministic:  true,
+		HasAnalysis:    hasAnalysis,
 		ChapterReports: reports,
 	}
 	review.SensoryDensityCurve = buildStyleScoreCurve(reports, "sensory")
@@ -123,7 +150,7 @@ func styleChapterScore(report StyleConsistencyReport) float64 {
 	summaryPenalty := report.SummaryToneScore * 20
 	repetitionPenalty := report.RepetitionRisk * 10
 	driftPenalty := report.NarrativeDistanceDrift * 5
-	languageScore := (report.SentencePressure + report.RhythmControl + report.ParagraphBreath + report.VoiceStability + (1 - report.LanguageFatigue)) / 5 * 10
+	languageScore := computeLanguageScore(report)
 	return round2(clamp01((sensoryScore+somaticScore+balanceScore+dialogueScore+languageScore-summaryPenalty-repetitionPenalty-driftPenalty+30)/100) * 100)
 }
 
@@ -379,13 +406,25 @@ func languageFatigue(text string) float64 {
 	return round4(clamp01(repetitionRisk(text)*0.6 + float64(countWeightedHits(text, []string{"然后", "于是", "开始", "最后", "知道", "觉得"}))/scaledRuneBase(utf8.RuneCountInString(text), 6)*0.4))
 }
 
+// computeLanguageScore returns the combined language score.
+// When analysis overlay is present, it contributes 40% of the language score;
+// the statistical baseline always contributes at least 60%.
+func computeLanguageScore(report StyleConsistencyReport) float64 {
+	statScore := (report.SentencePressure + report.RhythmControl + report.ParagraphBreath + report.VoiceStability + (1 - report.LanguageFatigue)) / 5 * 10
+	if report.Analysis == nil {
+		return statScore
+	}
+	analysisScore := (report.Analysis.IntentionalPressure + report.Analysis.RhythmIntent + report.Analysis.VoiceCoherence + report.Analysis.ParagraphPacing + report.Analysis.LanguageFreshness) / 5 * 10
+	return statScore*0.6 + analysisScore*0.4
+}
+
 func languageLayerOverallScore(reports []StyleConsistencyReport) float64 {
 	if len(reports) == 0 {
 		return 100
 	}
 	var total float64
 	for _, r := range reports {
-		total += (r.SentencePressure + r.RhythmControl + r.ParagraphBreath + r.VoiceStability + (1 - r.LanguageFatigue)) / 5 * 100
+		total += computeLanguageScore(r)
 	}
 	return round2(total / float64(len(reports)))
 }
@@ -395,4 +434,69 @@ func styleAbsInt(v int) int {
 		return -v
 	}
 	return v
+}
+
+// generateLanguageAnalysisOverlay attempts to produce LLM-as-judge analysis overlays
+// for each chapter. When no LLM is available, it returns nil overlays (deterministic-only mode).
+func (p *Plugin) generateLanguageAnalysisOverlay(ctx context.Context, reports []StyleConsistencyReport) []*LanguageAnalysisOverlay {
+	// Try to get LLM with system prompt support
+	llm, ok := p.llm.(APILLMWithSystemPrompt)
+	if !ok {
+		// No LLM — return nil overlays for all chapters (deterministic-only)
+		overlays := make([]*LanguageAnalysisOverlay, len(reports))
+		return overlays
+	}
+
+	overlays := make([]*LanguageAnalysisOverlay, len(reports))
+	for i, report := range reports {
+		overlay, err := generateSingleChapterOverlay(ctx, llm, report)
+		if err != nil {
+			// LLM call failed — leave as nil (deterministic fallback per chapter)
+			overlays[i] = nil
+			continue
+		}
+		overlays[i] = overlay
+	}
+	return overlays
+}
+
+// generateSingleChapterOverlay calls LLM-as-judge to produce an analysis overlay
+// for a single chapter's language signals. Returns nil on any error (fallback to deterministic).
+func generateSingleChapterOverlay(ctx context.Context, llm APILLMWithSystemPrompt, report StyleConsistencyReport) (*LanguageAnalysisOverlay, error) {
+	systemPrompt := `You are a literary style judge evaluating Chinese prose.
+Given a chapter's statistical language signals, provide qualitative analysis scores (0.0-1.0) for:
+- intentional_pressure: whether sentence length variation feels intentional vs random
+- rhythm_intent: whether rhythm changes serve narrative purpose
+- voice_coherence: whether narrative voice stays coherent across the chapter
+- paragraph_pacing: whether paragraph breaks support pacing intent
+- language_freshness: whether language avoids fatigue patterns
+
+Output ONLY valid JSON with these 5 float fields. No explanation.`
+
+	userPrompt := fmt.Sprintf(`Chapter %d statistical signals:
+sentence_pressure: %.4f (ratio of 12-55 char sentences)
+rhythm_control: %.4f (ratio of sentences with length change >= 6 chars)
+paragraph_breath: %.4f (ratio of paragraphs with 1-6 sentences)
+voice_stability: %.4f (1 - meta-language and psych/action imbalance)
+language_fatigue: %.4f (repetition and filler word density)
+
+Return a JSON object with: intentional_pressure, rhythm_intent, voice_coherence, paragraph_pacing, language_freshness`,
+		report.Chapter, report.SentencePressure, report.RhythmControl, report.ParagraphBreath, report.VoiceStability, report.LanguageFatigue)
+
+	response, err := llm.GenerateWithSystemPrompt(ctx, systemPrompt, userPrompt)
+	if err != nil {
+		return nil, err
+	}
+
+	var overlay LanguageAnalysisOverlay
+	if err := json.Unmarshal([]byte(response), &overlay); err != nil {
+		return nil, fmt.Errorf("unmarshal overlay: %w", err)
+	}
+	// Clamp values to [0, 1]
+	overlay.IntentionalPressure = clamp01(overlay.IntentionalPressure)
+	overlay.RhythmIntent = clamp01(overlay.RhythmIntent)
+	overlay.VoiceCoherence = clamp01(overlay.VoiceCoherence)
+	overlay.ParagraphPacing = clamp01(overlay.ParagraphPacing)
+	overlay.LanguageFreshness = clamp01(overlay.LanguageFreshness)
+	return &overlay, nil
 }

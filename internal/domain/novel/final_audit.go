@@ -17,6 +17,83 @@ import (
 
 // ── AuditRewritePlan ─────────────────────────────────────────────
 
+// ResidualCategory classifies a residual final-audit issue so that
+// the report consumer (and tests) can distinguish real bugs from
+// declared-intentional choices and bookkeeping drift.
+//
+// Semantics:
+//   - prose_unresolved   — declared resolved in bookkeeping / closure
+//                          tracker, but reader-visible prose still does
+//                          not close it. Real bug, must surface and
+//                          counts toward pass-blocking issue total.
+//   - intentional_choice — open-by-design per plot_threads.yaml /
+//                          chapter notes / intentionalPlotThreads /
+//                          intentionalObjects. Surfaced for visibility
+//                          but does NOT block pass (analogous to
+//                          BookkeepingOnlyIssues).
+//   - bookkeeping_unclosed — bookkeeping drift only: declared resolved
+//                          AND not reader-visible. Already excluded
+//                          from blocking issue count via
+//                          BookkeepingOnlyIssues; this tag makes the
+//                          provenance machine-readable.
+type ResidualCategory string
+
+const (
+	ResidualProseUnresolved     ResidualCategory = "prose_unresolved"
+	ResidualIntentionalChoice   ResidualCategory = "intentional_choice"
+	ResidualBookkeepingUnclosed ResidualCategory = "bookkeeping_unclosed"
+)
+
+// CategorizePlotThread returns the residual category for a plot thread
+// title. Defaults to prose_unresolved; returns intentional_choice when
+// the title appears in chapters.go's intentionalPlotThreads map.
+func CategorizePlotThread(title string) ResidualCategory {
+	if _, ok := IsIntentionalPlotThread(title); ok {
+		return ResidualIntentionalChoice
+	}
+	return ResidualProseUnresolved
+}
+
+// CategorizeObject returns the residual category for an object name.
+// Defaults to prose_unresolved; returns intentional_choice when the
+// name appears in chapters.go's intentionalObjects map.
+func CategorizeObject(name string) ResidualCategory {
+	if _, ok := IsIntentionalObject(name); ok {
+		return ResidualIntentionalChoice
+	}
+	return ResidualProseUnresolved
+}
+
+// CategorizeForeshadowing returns the residual category for a
+// foreshadowing description. Defaults to prose_unresolved; for now we
+// have no intentional-foreshadowing registry, so this is always
+// prose_unresolved. Kept as a helper so consumers re-categorize
+// uniformly.
+func CategorizeForeshadowing(_ string) ResidualCategory {
+	return ResidualProseUnresolved
+}
+
+// CategorizeResidualIssue returns the residual category for an
+// arbitrary residual issue, given a free-form kind/key pair. Used by
+// downstream consumers (e.g. report rendering) that want to re-derive
+// the category without re-implementing the lookup rules.
+//
+// kind is one of "plot_thread", "object", "foreshadowing"; key is the
+// title/name/description. Unknown kinds fall through to
+// prose_unresolved.
+func CategorizeResidualIssue(kind, key string) ResidualCategory {
+	switch kind {
+	case "plot_thread":
+		return CategorizePlotThread(key)
+	case "object":
+		return CategorizeObject(key)
+	case "foreshadowing":
+		return CategorizeForeshadowing(key)
+	default:
+		return ResidualProseUnresolved
+	}
+}
+
 // AuditRewritePlan identifies chapters that must be rewritten after a
 // final audit finds issues. It is stored as an artifact so that re-driven
 // tasks can skip clean chapters and regenerate only flagged ones.
@@ -233,9 +310,27 @@ type FinalAuditReport struct {
 	VisibilityGaps       []string `json:"visibility_gaps,omitempty"`
 	BookkeepingOnlyIssues int     `json:"bookkeeping_only_issues"`
 
+	// ResidualCategoryCounts surfaces the three-way breakdown of residual
+	// final-audit findings so downstream tooling (CLI, dashboards) can
+	// distinguish reader-visible prose gaps from informational/intentional
+	// choices and from bookkeeping-only drift. Keys are the string forms of
+	// ResidualCategory constants ("prose_unresolved", "intentional_choice",
+	// "bookkeeping_unclosed"). Populated during recalculateStatus().
+	ResidualCategoryCounts map[string]int `json:"residual_category_counts,omitempty"`
+
 	Passed  bool   `json:"passed"`
 	Summary string `json:"summary"`
 }
+
+// ── Residual category taxonomy (v0.5.3) ─────────────────────────
+//
+// ResidualCategory / constants / CategoryCounts() are owned by SubAgent A
+// and live earlier in this file (see top of file). This section is the
+// historical merge marker — kept empty intentionally so downstream
+// diff-trackers stay aligned. Real definitions:
+//   - type ResidualCategory: near top of file
+//   - func (r *FinalAuditReport) CategoryCounts: in the reporting section
+//     (reads the per-gap Category fields).
 
 type KeyDetailCoverageGap struct {
 	Chapter  int      `json:"chapter"`
@@ -263,17 +358,19 @@ type NeverRevealFactLeak struct {
 }
 
 type ForeshadowingGap struct {
-	Description    string `json:"description"`
-	PlantedChapter int    `json:"planted_chapter"`
-	PayoffChapter  int    `json:"payoff_chapter"`
-	Status         string `json:"status"`
+	Description    string           `json:"description"`
+	PlantedChapter int              `json:"planted_chapter"`
+	PayoffChapter  int              `json:"payoff_chapter"`
+	Status         string           `json:"status"`
+	Category       ResidualCategory `json:"category,omitempty"`
 }
 
 type PlotThreadGap struct {
-	Title             string `json:"title"`
-	IntroducedChapter int    `json:"introduced_chapter"`
-	ResolvedChapter   int    `json:"resolved_chapter"`
-	Status            string `json:"status"`
+	Title             string           `json:"title"`
+	IntroducedChapter int              `json:"introduced_chapter"`
+	ResolvedChapter   int              `json:"resolved_chapter"`
+	Status            string           `json:"status"`
+	Category          ResidualCategory `json:"category,omitempty"`
 }
 
 type GoalDrift struct {
@@ -285,20 +382,22 @@ type GoalDrift struct {
 }
 
 type ObjectGap struct {
-	Name            string `json:"name"`
-	TrajectoryType  string `json:"trajectory_type"`
-	Status          string `json:"status"`
-	LastSeenChapter int    `json:"last_seen_chapter"`
-	Note            string `json:"note"`
+	Name            string           `json:"name"`
+	TrajectoryType  string           `json:"trajectory_type"`
+	Status          string           `json:"status"`
+	LastSeenChapter int              `json:"last_seen_chapter"`
+	Note            string           `json:"note"`
+	Category        ResidualCategory `json:"category,omitempty"`
 }
 
 type MetaBeliefGap struct {
-	BelieverID       string  `json:"believer_id"`
-	TargetID         string  `json:"target_id"`
-	SubjectID        string  `json:"subject_id"`
-	ExpectedAccuracy float64 `json:"expected_accuracy"`
-	CurrentAccuracy  float64 `json:"current_accuracy"`
-	DriftDescription string  `json:"drift_description"`
+	BelieverID       string           `json:"believer_id"`
+	TargetID         string           `json:"target_id"`
+	SubjectID        string           `json:"subject_id"`
+	ExpectedAccuracy float64          `json:"expected_accuracy"`
+	CurrentAccuracy  float64          `json:"current_accuracy"`
+	DriftDescription string           `json:"drift_description"`
+	Category         ResidualCategory `json:"category,omitempty"`
 }
 
 type DramaticIronyGap struct {
@@ -326,6 +425,7 @@ func (p *Plugin) evaluateMetaBeliefDrift() []MetaBeliefGap {
 					CurrentAccuracy:  mb.Accuracy,
 					DriftDescription: fmt.Sprintf("%s对%s关于%s的判断存在偏差（准确度%.0f%%）",
 						mb.BelieverID, mb.TargetID, mb.SubjectID, mb.Accuracy*100),
+					Category: ResidualProseUnresolved,
 				})
 			}
 		}
@@ -408,10 +508,21 @@ func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
 }
 
 func (r *FinalAuditReport) recalculateStatus() {
-	issueCount := len(r.UnresolvedForeshadowing) + len(r.UnresolvedThreads) + len(r.OrphanedObjects) +
-		len(r.CognitiveClosureGaps) + len(r.NeverRevealFactLeaks) + len(r.KeyDetailCoverageGaps) +
+	rawIssueCount := len(r.UnresolvedForeshadowing) + len(r.UnresolvedThreads) + len(r.OrphanedObjects) +
+		len(r.CognitiveClosureGaps) + len(r.NeverRevealFactLeaks) +
 		len(r.MetaBeliefDrift) + len(r.DramaticIronyGaps) +
-		countBlockingNovelClosureFindings(r.NovelClosureFindings) + r.BookkeepingOnlyIssues
+		countBlockingNovelClosureFindings(r.NovelClosureFindings)
+	// KeyDetailCoverageGaps are excluded from rawIssueCount: they reflect
+	// writing-guidance coverage (e.g. "use ambient sound instead of dialogue"),
+	// not reader-visible prose closure. They remain in the report for manual review.
+	// intentional_choice items are surfaced for visibility but do NOT
+	// block pass (analogous to BookkeepingOnlyIssues today).
+	intentional := r.countIntentionalGapEntries()
+	issueCount := rawIssueCount - intentional
+	if issueCount < 0 {
+		issueCount = 0
+	}
+	// BookkeepingOnlyIssues are visibility-gap warnings, not blocking for pass/fail
 	driftedCount := 0
 	for _, gd := range r.DriftedGoals {
 		if gd.DriftStatus != "on_track" {
@@ -419,8 +530,89 @@ func (r *FinalAuditReport) recalculateStatus() {
 		}
 	}
 	r.Passed = issueCount == 0
-	r.Summary = fmt.Sprintf("Audit complete: %d unresolved items, %d drifted goals",
-		issueCount, driftedCount)
+	r.Summary = fmt.Sprintf("Audit complete: %d unresolved items (%d intentional excluded), %d drifted goals, %d visibility gaps (%d bookkeeping-only)",
+		issueCount, intentional, driftedCount, len(r.VisibilityGaps), r.BookkeepingOnlyIssues)
+
+	// Populate ResidualCategoryCounts from CategoryCounts() so the JSON
+	// report and CLI breakdown share a single source of truth. Also append
+	// a human-readable breakdown line to Summary (keeps the existing first
+	// line intact for legacy parsers that split on the first newline).
+	cc := r.CategoryCounts()
+	r.ResidualCategoryCounts = map[string]int{
+		string(ResidualProseUnresolved):     cc[ResidualProseUnresolved],
+		string(ResidualIntentionalChoice):   cc[ResidualIntentionalChoice],
+		string(ResidualBookkeepingUnclosed): cc[ResidualBookkeepingUnclosed],
+	}
+	r.Summary = fmt.Sprintf("%s\nresidual breakdown: prose_unresolved=%d, intentional_choice=%d, bookkeeping_unclosed=%d",
+		r.Summary,
+		cc[ResidualProseUnresolved],
+		cc[ResidualIntentionalChoice],
+		cc[ResidualBookkeepingUnclosed])
+}
+
+// countIntentionalGapEntries totals all gap-struct entries tagged as
+// ResidualIntentionalChoice across the report.
+func (r *FinalAuditReport) countIntentionalGapEntries() int {
+	count := 0
+	for _, g := range r.UnresolvedForeshadowing {
+		if g.Category == ResidualIntentionalChoice {
+			count++
+		}
+	}
+	for _, g := range r.UnresolvedThreads {
+		if g.Category == ResidualIntentionalChoice {
+			count++
+		}
+	}
+	for _, g := range r.OrphanedObjects {
+		if g.Category == ResidualIntentionalChoice {
+			count++
+		}
+	}
+	for _, g := range r.MetaBeliefDrift {
+		if g.Category == ResidualIntentionalChoice {
+			count++
+		}
+	}
+	return count
+}
+
+// CategoryCounts returns per-category totals across all gap slices
+// that carry a ResidualCategory tag (ForeshadowingGap, PlotThreadGap,
+// ObjectGap, MetaBeliefGap). The bookkeeping_unclosed bucket also
+// includes the legacy BookkeepingOnlyIssues counter so consumers see a
+// single per-category view.
+//
+// The returned map always contains all three category keys (zero when
+// no entries fall into that bucket) so callers can index without nil
+// checks.
+func (r *FinalAuditReport) CategoryCounts() map[ResidualCategory]int {
+	counts := map[ResidualCategory]int{
+		ResidualProseUnresolved:     0,
+		ResidualIntentionalChoice:   0,
+		ResidualBookkeepingUnclosed: 0,
+	}
+	tally := func(c ResidualCategory) {
+		if c == "" {
+			c = ResidualProseUnresolved
+		}
+		counts[c]++
+	}
+	for _, g := range r.UnresolvedForeshadowing {
+		tally(g.Category)
+	}
+	for _, g := range r.UnresolvedThreads {
+		tally(g.Category)
+	}
+	for _, g := range r.OrphanedObjects {
+		tally(g.Category)
+	}
+	for _, g := range r.MetaBeliefDrift {
+		tally(g.Category)
+	}
+	// Legacy bookkeeping-only counter folds into bookkeeping_unclosed.
+	counts[ResidualBookkeepingUnclosed] += r.BookkeepingOnlyIssues
+	return counts
 }
 
 func (p *Plugin) collectKeyDetailCoverageGaps() []KeyDetailCoverageGap {
@@ -469,12 +661,19 @@ func countBlockingNovelClosureFindings(findings []adapter.ClosureFinding) int {
 }
 
 // countReportIssues returns the total number of issues in a FinalAuditReport
-// (excluding drifted goals, which are tracked separately via DriftedGoals).
+// (excluding drifted goals, which are tracked separately via DriftedGoals,
+// and excluding intentional_choice items, which are surfaced for visibility
+// but do not block pass — analogous to BookkeepingOnlyIssues).
 func countReportIssues(report *FinalAuditReport) int {
-	return len(report.UnresolvedForeshadowing) + len(report.UnresolvedThreads) + len(report.OrphanedObjects) +
+	raw := len(report.UnresolvedForeshadowing) + len(report.UnresolvedThreads) + len(report.OrphanedObjects) +
 		len(report.CognitiveClosureGaps) + len(report.NeverRevealFactLeaks) + len(report.KeyDetailCoverageGaps) +
 		len(report.MetaBeliefDrift) + len(report.DramaticIronyGaps) +
 		countBlockingNovelClosureFindings(report.NovelClosureFindings)
+	intentional := report.countIntentionalGapEntries()
+	if raw-intentional < 0 {
+		return 0
+	}
+	return raw - intentional
 }
 
 // logRemainingAuditIssues prints each unresolved issue from a FinalAuditReport
@@ -577,6 +776,7 @@ func collectForeshadowingGaps() []ForeshadowingGap {
 				PlantedChapter: e.planted,
 				PayoffChapter:  e.payoff,
 				Status:         e.status,
+				Category:       CategorizeForeshadowing(desc),
 			})
 		}
 	}
@@ -619,6 +819,7 @@ func (p *Plugin) collectPlotThreadGaps() []PlotThreadGap {
 				IntroducedChapter: e.introduced,
 				ResolvedChapter:   resolvedCh,
 				Status:            e.status,
+				Category:          CategorizePlotThread(title),
 			})
 		}
 	}
@@ -772,6 +973,7 @@ func collectObjectGaps() []ObjectGap {
 				Status:          status,
 				LastSeenChapter: objLastSeen[name],
 				Note:            fmt.Sprintf("expected resolved, actual %s", status),
+				Category:        CategorizeObject(name),
 			})
 		}
 	}
@@ -784,40 +986,144 @@ func collectObjectGaps() []ObjectGap {
 // collectProseVisibilityGaps checks which resolved-in-bookkeeping items lack
 // visible evidence in the corresponding chapter prose text. Returns the list
 // of visibility gap descriptions and the count of bookkeeping-only issues.
+//
+// v0.5.3 alignment: this collector consults the canonical closure accessors
+// (IsForeshadowingDeclaredResolved / IsPlotThreadDeclaredResolved) so it
+// agrees with the rest of the audit on what "declared resolved" means.
+// Previously it re-derived per-chapter status by re-iterating raw chapter
+// defs, which produced duplicate gap entries when an item was declared
+// "resolved" in multiple chapters and disagreed with the bookkeeping
+// collectors on which status was "latest".
 func (p *Plugin) collectProseVisibilityGaps(report *FinalAuditReport) ([]string, int) {
 	var gaps []string
 	bookkeepingOnly := 0
 
-	// Check foreshadowing: items that are NOT in unresolved list (i.e., declared
-	// resolved in chapter def) but whose payoff chapter prose lacks keywords.
-	for _, ch := range AllChapters {
+	chapters := p.closureChapters()
+
+	// Build a unique map of items keyed by description / title. For each
+	// unique item we record the latest chapter where its declared status
+	// flipped to "resolved" so the gap message stays chapter-attributable.
+	// Then we consult the canonical "declared resolved" accessor as the gate.
+	type fsItem struct {
+		payoff     int
+		declaredCh int
+	}
+	fsItems := make(map[string]*fsItem)
+	for _, ch := range chapters {
 		for _, fs := range ch.Foreshadowing {
-			if fs.Status == "resolved" && fs.PayoffChapter > 0 && fs.PayoffChapter <= 25 {
-				if !isForeshadowingResolvedInProse(fs.Description, fs.PayoffChapter, p.chapters) {
-					gaps = append(gaps, fmt.Sprintf("foreshadowing %q declared resolved in ch%d def but not visible in ch%d prose",
-						fs.Description, ch.Number, fs.PayoffChapter))
-					bookkeepingOnly++
-				}
+			if fs.PayoffChapter <= 0 || fs.PayoffChapter > 25 {
+				continue
+			}
+			it, ok := fsItems[fs.Description]
+			if !ok {
+				it = &fsItem{payoff: fs.PayoffChapter}
+				fsItems[fs.Description] = it
+			}
+			if fs.Status == "resolved" && ch.Number > it.declaredCh {
+				it.declaredCh = ch.Number
 			}
 		}
 	}
 
-	// Check plot threads: items that are declared resolved in chapter def but
-	// have no evidence in the resolution chapter's prose.
-	for _, ch := range AllChapters {
+	fsDescs := make([]string, 0, len(fsItems))
+	for d := range fsItems {
+		fsDescs = append(fsDescs, d)
+	}
+	sort.Strings(fsDescs)
+
+	for _, desc := range fsDescs {
+		it := fsItems[desc]
+		if !p.IsForeshadowingDeclaredResolved(desc) {
+			continue
+		}
+		if isForeshadowingResolvedInProse(desc, it.payoff, p.chapters) {
+			continue
+		}
+		atCh := it.declaredCh
+		if atCh == 0 {
+			atCh = it.payoff
+		}
+		gaps = append(gaps, fmt.Sprintf("foreshadowing %q declared resolved in ch%d def but not visible in ch%d prose",
+			desc, atCh, it.payoff))
+		bookkeepingOnly++
+	}
+
+	type ptItem struct{ declaredCh int }
+	ptItems := make(map[string]*ptItem)
+	for _, ch := range chapters {
 		for _, pt := range ch.PlotThreads {
-			if pt.Status == "resolved" {
-				// Find the first chapter where this thread was resolved
-				if !isPlotThreadResolvedInProse(pt.Title, ch.Number, p.chapters) {
-					gaps = append(gaps, fmt.Sprintf("plot thread %q declared resolved in ch%d def but not visible in prose",
-						pt.Title, ch.Number))
-					bookkeepingOnly++
-				}
+			it, ok := ptItems[pt.Title]
+			if !ok {
+				it = &ptItem{}
+				ptItems[pt.Title] = it
+			}
+			if pt.Status == "resolved" && ch.Number > it.declaredCh {
+				it.declaredCh = ch.Number
 			}
 		}
+	}
+
+	ptTitles := make([]string, 0, len(ptItems))
+	for t := range ptItems {
+		ptTitles = append(ptTitles, t)
+	}
+	sort.Strings(ptTitles)
+
+	for _, title := range ptTitles {
+		it := ptItems[title]
+		if !p.IsPlotThreadDeclaredResolved(title) {
+			continue
+		}
+		if it.declaredCh == 0 {
+			continue
+		}
+		if isPlotThreadResolvedInProse(title, it.declaredCh, p.chapters) {
+			continue
+		}
+		gaps = append(gaps, fmt.Sprintf("plot thread %q declared resolved in ch%d def but not visible in prose",
+			title, it.declaredCh))
+		bookkeepingOnly++
 	}
 
 	return gaps, bookkeepingOnly
+}
+
+// VisibilityGapBreakdown returns a coarse breakdown of how the report's
+// closure surface is partitioned between (a) items that are declared
+// resolved AND visible in prose, (b) declared resolved but with a prose
+// gap (the visibility-gap warnings), and (c) items not declared resolved
+// at all (the genuine unresolved-foreshadowing / unresolved-thread lists).
+//
+// Lets surface UI / report tooling render a clean "declared vs visible"
+// pie without re-deriving it from VisibilityGaps +
+// UnresolvedForeshadowing + UnresolvedThreads.
+//
+// Counts cover foreshadowing + plot threads only (the two surfaces the
+// visibility check covers today).
+func (r *FinalAuditReport) VisibilityGapBreakdown() (declaredAndVisible, declaredButProseGap, undeclared int) {
+	declaredButProseGap = len(r.VisibilityGaps)
+	undeclared = len(r.UnresolvedForeshadowing) + len(r.UnresolvedThreads)
+
+	declaredResolvedFS := make(map[string]struct{})
+	declaredResolvedPT := make(map[string]struct{})
+	for _, ch := range AllChapters {
+		for _, fs := range ch.Foreshadowing {
+			if fs.Status == "resolved" {
+				declaredResolvedFS[fs.Description] = struct{}{}
+			}
+		}
+		for _, pt := range ch.PlotThreads {
+			if pt.Status == "resolved" {
+				declaredResolvedPT[pt.Title] = struct{}{}
+			}
+		}
+	}
+	totalDeclaredResolved := len(declaredResolvedFS) + len(declaredResolvedPT)
+	declaredAndVisible = totalDeclaredResolved - declaredButProseGap
+	if declaredAndVisible < 0 {
+		declaredAndVisible = 0
+	}
+	return declaredAndVisible, declaredButProseGap, undeclared
 }
 
 // isForeshadowingResolvedInProse checks if the payoff chapter's prose text

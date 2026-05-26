@@ -62,6 +62,9 @@ type NovelQualityReport struct {
 	AestheticSummary         *AestheticSummary                 `json:"aesthetic_summary,omitempty"`
 	AestheticRevisionTasks   []IntentRevisionTask              `json:"aesthetic_revision_tasks,omitempty"`
 	ReaderSignals            *ReaderSignalSummary              `json:"reader_signals,omitempty"`
+	ReaderHitMap             *ReaderHitMap                     `json:"reader_hit_map,omitempty"`
+	EmbodimentDiagnosis      *EmbodimentDiagnosisReport        `json:"embodiment_diagnosis,omitempty"`
+	InevitabilityMap         *InevitabilityMapReport           `json:"inevitability_map,omitempty"`
 	Chapters                 []ChapterQualityReport            `json:"chapters"`
 	Recommendations          []QualityRecommendation           `json:"recommendations"`
 	Summary                  string                            `json:"summary"`
@@ -73,6 +76,10 @@ type LanguageChapterSignals struct {
 	ParagraphBreath  float64 `json:"paragraph_breath"`
 	VoiceStability   float64 `json:"voice_stability"`
 	LanguageFatigue  float64 `json:"language_fatigue"`
+	// Analysis overlay (nil when no LLM available — deterministic-only mode)
+	Analysis *LanguageAnalysisOverlay `json:"analysis,omitempty"`
+	// Source indicates how the language score was computed: "statistical" or "statistical+analysis"
+	Source string `json:"source"`
 }
 
 type NovelQualitySummary struct {
@@ -234,9 +241,10 @@ type ChapterCoveragePoint struct {
 }
 
 type ChapterClosurePoint struct {
-	Chapter       int     `json:"chapter"`
-	ClosureScore  float64 `json:"closure_score"`
-	StalledThread int     `json:"stalled_thread_count"`
+	Chapter           int     `json:"chapter"`
+	ClosureScore      float64 `json:"closure_score"`
+	ProseClosureScore float64 `json:"prose_closure_score"`
+	StalledThread     int     `json:"stalled_thread_count"`
 }
 
 type QualityMetricLayers struct {
@@ -315,8 +323,11 @@ func (p *Plugin) EvaluateChapterQuality(ctx context.Context, chapterNum int, tex
 		report.ClosureScore = 1
 	}
 
-	// Compute prose closure score from prose closure cues (v0.5.1-P1-2)
-	if len(closure.ProseClosureCues) > 0 {
+	// Use prose closure score from closure report (v0.5.1-P1-2)
+	// Falls back to closure cues or 1 for edge cases.
+	if closure.ProseClosureScore > 0 {
+		report.ProseClosureScore = closure.ProseClosureScore
+	} else if len(closure.ProseClosureCues) > 0 {
 		var cueSum float64
 		for _, conf := range closure.ProseClosureCues {
 			cueSum += conf
@@ -351,7 +362,7 @@ func (p *Plugin) EvaluateLoadedNovelQuality(ctx context.Context) NovelQualityRep
 func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditReport) NovelQualityReport {
 	chapters := make([]ChapterQualityReport, 0, len(p.chapters))
 	var totalWords, targetWords int
-	var scoreSum, validatorPassSum, validatorScoreSum, keyCoverageSum, closureSum float64
+	var scoreSum, validatorPassSum, validatorScoreSum, keyCoverageSum, closureSum, proseClosureSum float64
 	for i, text := range p.chapters {
 		chapterNum := i + 1
 		closure := p.generateChapterClosure(ctx, chapterNum, true)
@@ -364,6 +375,7 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 		validatorScoreSum += chapterReport.WeightedValidatorScore
 		keyCoverageSum += chapterReport.KeyDetailCoverage
 		closureSum += chapterReport.ClosureScore
+		proseClosureSum += chapterReport.ProseClosureScore
 	}
 
 	qualityReport := NovelQualityReport{
@@ -387,10 +399,11 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 		qualityReport.WeightedValidatorScore = round2(validatorScoreSum / float64(len(chapters)))
 		qualityReport.KeyDetailCoverage = round4(keyCoverageSum / float64(len(chapters)))
 		qualityReport.ClosureScoreAvg = round4(closureSum / float64(len(chapters)))
+		qualityReport.ProseClosureScoreAvg = round4(proseClosureSum / float64(len(chapters)))
 	}
 	qualityReport.AffectiveQuality = p.EvaluateAudienceAffectiveQuality(chapters)
 	qualityReport.RelationshipArc = p.EvaluateRelationshipArcReview()
-	qualityReport.StyleConsistency = p.EvaluateStyleConsistencyReview()
+	qualityReport.StyleConsistency = p.EvaluateStyleConsistencyReview(ctx)
 	qualityReport.LanguageLayerBreakdown = buildLanguageLayerBreakdown(qualityReport.StyleConsistency)
 	qualityReport.MotifContinuity = p.EvaluateMotifContinuityReview()
 	qualityReport.StructuralReview = p.EvaluateStructuralReview(chapters)
@@ -437,6 +450,12 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 		return NormalizeReaderPanelReview(review)
 	}()
 	qualityReport.ReaderSignals = &readerSignals
+	// Build reader hit map from existing signals (v0.7 读者命中).
+	qualityReport.ReaderHitMap = BuildReaderHitMap(qualityReport, p.qualityChapterDefs(), p.chapters, qualityReport.StyleConsistency)
+	// Build embodiment diagnosis from style signals (v0.8 语言体感).
+	qualityReport.EmbodimentDiagnosis = BuildEmbodimentDiagnosis(p.qualityChapterDefs(), p.chapters, qualityReport.StyleConsistency)
+	// Build inevitability map from chapter definitions (v0.9 不可避免性).
+	qualityReport.InevitabilityMap = BuildInevitabilityMap(p.qualityChapterDefs(), qualityReport.ReaderHitMap)
 	readerScore := readerSignalsToScore(readerSignals)
 	aestheticScore := 0.0
 	if qualityReport.AestheticSummary != nil {
@@ -487,7 +506,7 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.Charts = buildQualityCharts(qualityReport)
 	qualityReport.MetricLayers = buildQualityMetricLayers(qualityReport)
 	qualityReport.InputHash = p.qualityInputHash(report, chapters)
-	qualityReport.Summary = fmt.Sprintf("Novel quality: %.1f/100 across %d chapters, validator pass %.0f%%, affective %.1f, release %s, final audit issues %d",
+	qualityReport.Summary = fmt.Sprintf("Novel quality: %.1f/100 across %d chapters, validator pass %.0f%%, affective %.1f, stage %s, final audit issues %d",
 		qualityReport.OverallScore, qualityReport.ChapterCount, qualityReport.ValidatorPassRate*100, qualityReport.AffectiveQuality.OverallScore, qualityReport.ReleaseReadiness.Stage, qualityReport.FinalAuditIssueCounts.total())
 	return qualityReport
 }
@@ -498,13 +517,19 @@ func buildLanguageLayerBreakdown(review *StyleConsistencyReview) map[string]Lang
 		return breakdown
 	}
 	for _, chapter := range review.ChapterReports {
-		breakdown[fmt.Sprintf("ch%d", chapter.Chapter)] = LanguageChapterSignals{
+		signals := LanguageChapterSignals{
 			SentencePressure: chapter.SentencePressure,
 			RhythmControl:    chapter.RhythmControl,
 			ParagraphBreath:  chapter.ParagraphBreath,
 			VoiceStability:   chapter.VoiceStability,
 			LanguageFatigue:  chapter.LanguageFatigue,
+			Analysis:         chapter.Analysis,
+			Source:           "statistical",
 		}
+		if chapter.Analysis != nil {
+			signals.Source = "statistical+analysis"
+		}
+		breakdown[fmt.Sprintf("ch%d", chapter.Chapter)] = signals
 	}
 	return breakdown
 }
@@ -770,7 +795,8 @@ func buildQualityCharts(report NovelQualityReport) QualityCharts {
 		charts.ClosureTimeline = append(charts.ClosureTimeline, ChapterClosurePoint{
 			Chapter:       chapter.Chapter,
 			ClosureScore:  chapter.ClosureScore,
-			StalledThread: chapter.StalledThreadCount,
+			ProseClosureScore: chapter.ProseClosureScore,
+			StalledThread:     chapter.StalledThreadCount,
 		})
 		for _, metric := range chapter.ValidatorResults {
 			charts.ValidatorHeatmap = append(charts.ValidatorHeatmap, ValidatorHeatmapCell{
@@ -852,8 +878,10 @@ func evaluateSoftQualityGateWithP3(report NovelQualityReport, p3 P3GateConfig) (
 	if report.FinalAuditIssueCounts.WorldEngineCritical > 0 {
 		blocking = append(blocking, fmt.Sprintf("world engine critical issue count is %d", report.FinalAuditIssueCounts.WorldEngineCritical))
 	}
-	if !report.FinalAuditPassed || report.FinalAuditIssueCounts.total() > 0 {
-		warnings = append(warnings, fmt.Sprintf("final audit has %d open issue(s)", report.FinalAuditIssueCounts.total()))
+	if !report.FinalAuditPassed {
+		warnings = append(warnings, fmt.Sprintf("final audit not passed: %d unresolved issue(s) prevent full pass", report.FinalAuditIssueCounts.total()))
+	} else if report.FinalAuditIssueCounts.total() > 0 {
+		warnings = append(warnings, fmt.Sprintf("final audit passed but has %d open issue(s) (bookkeeping/warning only, non-blocking)", report.FinalAuditIssueCounts.total()))
 	}
 	if report.AffectiveQuality != nil {
 		if report.AffectiveQuality.ReaderRetentionRisk == "high" {
@@ -928,11 +956,17 @@ func buildQualityRecommendations(report NovelQualityReport) []QualityRecommendat
 			Message:  fmt.Sprintf("Repair unresolved chapter closure signals; current average closure is %.1f%%.", report.ClosureScoreAvg*100),
 		})
 	}
-	if !report.FinalAuditPassed || report.FinalAuditIssueCounts.total() > 0 {
+	if !report.FinalAuditPassed {
 		recommendations = append(recommendations, QualityRecommendation{
 			Priority: "high",
 			Category: "final_audit",
-			Message:  fmt.Sprintf("Resolve final audit findings before release; current issue count is %d.", report.FinalAuditIssueCounts.total()),
+			Message:  fmt.Sprintf("Resolve final audit findings before release; current blocking issue count is %d.", report.FinalAuditIssueCounts.total()),
+		})
+	} else if report.FinalAuditIssueCounts.total() > 0 {
+		recommendations = append(recommendations, QualityRecommendation{
+			Priority: "medium",
+			Category: "final_audit",
+			Message:  fmt.Sprintf("Final audit passed but %d non-blocking issue(s) remain (bookkeeping/warning only).", report.FinalAuditIssueCounts.total()),
 		})
 	}
 	if report.ValidatorPassRate < 0.8 {
@@ -1195,8 +1229,14 @@ func blockingNovelClosureFindings(findings []adapter.ClosureFinding) []adapter.C
 func (c FinalAuditIssueCounts) total() int {
 	return c.UnresolvedForeshadowing + c.UnresolvedThreads + c.OrphanedObjects + c.CognitiveClosureGaps +
 		c.NeverRevealFactLeaks + c.KeyDetailCoverageGaps + c.MetaBeliefDrift + c.DramaticIronyGaps +
-		c.BlockingClosureFindings + c.WorldEngineCritical + c.WorldEngineWarning +
-		c.VisibilityGaps + c.BookkeepingOnlyIssues
+		c.BlockingClosureFindings + c.WorldEngineCritical
+	// BookkeepingOnlyIssues and WorldEngineWarning are excluded:
+	// - BookkeepingOnlyIssues are already excluded from Passed (visibility-gap
+	//   warnings, not blocking). Including them in total() created a mismatch
+	//   between the displayed count and the pass/fail decision.
+	// - WorldEngineWarning covers GranularityFindings (missing_event / missing_trace
+	//   / insufficient_cause) which are technical diagnostics, not reader-visible
+	//   prose closure issues.
 }
 
 func extractWorldEngineQualityMetrics(report *FinalAuditReport) *WorldEngineQualityMetrics {

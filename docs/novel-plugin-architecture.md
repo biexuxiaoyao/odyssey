@@ -55,6 +55,8 @@ flowchart TD
 
 该链路的关键不是“每一步都更聪明”，而是每一步都留下证据。章节生成不再是一次性文本输出，而是一个可恢复、可比较、可继续修订的工程循环。
 
+补充设计见 [chapter-intent-plan.md](/Users/xuyao/Projects/active/ai/odyssey/docs/chapter-intent-plan.md:1)。它定义了 `WorldStateSnapshot` 与 `ChapterRenderPackage` 之间的中间对象，用来回答“这一章为什么偏偏是这一段”。
+
 ## 4. 运行时与插件模型
 
 Odyssey core 保持 domain-neutral。运行时负责：
@@ -139,6 +141,7 @@ Odyssey 的价值很大一部分来自 artifact 化。novel plugin 关键产物�
 - `quality/aesthetic_reviews.json`：章节/整书 P5 review。
 - `quality/aesthetic_revision_tasks.json`：完整 P5 修订任务。
 - `quality/aesthetic_evidence_refs.json`：P5 使用的证据引用。
+- `quality/method_validation.json`：v1.0 方法验证报告（三阶能力分类、可复用风险评估、第二验证目标推荐）。
 
 `odyssey-novel-quality` CLI 提供面向工程修订的视图：
 
@@ -147,25 +150,35 @@ Odyssey 的价值很大一部分来自 artifact 化。novel plugin 关键产物�
 - `-format baseline-diff`：比较修订前后基线。
 - `-format aesthetic`：查看 P5 summary、risks 和 top tasks。
 - `-format reader-panel` / `reader-panel-llm`：P3 slow lane 读者评审，manual/nightly only，不进入 hard gate。
+- `-format method-validation`：v1.0 方法验证报告（三阶能力分类、reuse risks、second validation targets）。
 
 ## 9. 当前状态
 
-截至 2026-05-24，P5-MVP 已闭环：
+截至 2026-05-27，Odyssey novel plugin 已完成 v1.0 方法验证：
 
-- `TextIntentContract`、typed `SourceRef`、`StructuredEvidence`、`IntentFinding`、`IntentRevisionTask` 已实现。
-- silence/object/motif/delta evaluator 已接入 novel quality runtime。
-- P5 artifact 已持久化到 quality artifact 链路。
-- `NovelQualityReport` 只保留轻量 `aesthetic_summary` 与 Top 10 task，避免主报告膨胀。
-- CLI `-format aesthetic` 已输出 `summary`、`risks` 与 `top_tasks`。
-- golden fixtures 与相关测试已覆盖 P5-MVP 行为。
+- `v0.7` Reader Hit Map：ExpectedWeight vs TragedyEmbodiment → ReaderHitGap 三部图分析。三类 hit 类型（pain_point / delayed_hit / immersion_break），body/abstract 标记列表，按 hit-gap 降序的弱章排序。 → **✅ 已完成**
+- `v0.8` Embodiment Diagnosis：5 维分解（somatic / action / sensory / embodied_psych / explanation），pain signal density 量化 prose 的"体感密度"，passive/anthropomorphic/explanation 合计告警。 → **✅ 已完成**
+- `v0.9` Inevitability Map：4 维 FatalismScore（emotionalWeight / causalCentrality / retroactiveWeight / chainContinuity），三类 ChainLink（causal / emotional / misread），链断点检测（orphan_thread / isolated_emotion / underpaid_setup）。 → **✅ 已完成**
+- `v1.0` Method Validation：三阶能力分类（6 domain-general + 5 novel-specific + 10 zhongyaowei-specific），7 项 reuse risk，3 个 second validation target，6 项 core question 回答。 → **✅ 已完成**
 
-最新已知基线显示，这部小说仍是可诊断结构稿，而不是发布稿：
+v0.5.4 收尾状态：
 
-- `overall_score=70.2/100`
-- `readiness_score=54.4/100`
-- `revision_task_count=114`
-- 弱章集中在 `ch03`、`ch05`、`ch04`、`ch06`、`ch01`
-- 下一阶段主线是筛选 P5 Top tasks，执行局部修订，再用 `baseline-diff` 验证收敛。
+- `TextIntentContract`、typed `SourceRef`、`StructuredEvidence`、`IntentFinding`、`IntentRevisionTask` 已稳定接入 novel quality runtime。
+- P5 artifact 已持久化到 quality artifact 链路，`NovelQualityReport` 保持轻量 `aesthetic_summary` 与 Top 10 task。
+- `v0.5.2` 已完成 revision loop 失败隔离与回退、ReaderSignals 连续分、prose-visible closure / visibility gap、P5 机制失效失败类型。
+- `v0.5.3` 已完成 `language layer analysis overlay` 与 `residual final audit cleanup`，并形成三类 residual 分类：`prose_unresolved`、`intentional_choice`、`bookkeeping_unclosed`。
+- `v0.5.4` 已完成 issue count 压缩与交付口径收束。`intentionalObjects` 已补真实标注：”铁盒子”（永不揭示）+”照片（走廊背影）”（暗线），`intentionalPlotThreads` 保持空（所有当前 thread 已在叙事中真实闭合）。分类框架已有真实数据可验证。
+- `v0.5.4` Phase 3 reader-visible residual 压缩已完成：`final_audit_open_issues=0`，`prose_unresolved=0`，`FinalAuditReport.Passed=true`。E2E 测试 `TestResidualCategorization_E2E_ZeroReaderVisibleResiduals` 覆盖 baseline 保护：prose 完整时所有 category 归零、intentional_choice 不被误伤、known bugs 不被标记为 intentional。
+- 相关 targeted suite 与 `go test ./... -count=1` 已通过。
+
+最新已知基线：
+
+- `overall_score=81.0/100`
+- `readiness_score=74.4/100`
+- `revision_task_count=1`（P5 echo_structure soft debt）
+- `final_audit_open_issues=0`（Passed=true，prose_unresolved=0，intentional_choice=0，bookkeeping_unclosed=0）
+- 弱章集中在 `ch19`、`ch16`、`ch14`、`ch11`、`ch08`
+- v0.5.4 Phase 3 已验收，下一阶段待定。
 
 ## 10. 通用性：从小说美感到文本意图兑现
 
@@ -204,19 +217,21 @@ contract + structured evidence
 
 ## 11. 下一阶段工程路线
 
-短期主线：
+短期主线（v1.0 方法验证已完成，跨题材验证为下一方向）：
 
-1. P5-R1：从 114 条 `IntentRevisionTask` 中筛选 Top 20，优先处理 object / silence / motif / correct-but-flat。
-2. P5-R2：修订后重新运行 `-format aesthetic` 与 `baseline-diff`，记录 P5 风险是否收敛。
-3. P3-03：用 LLM reader 输出校准 deterministic 审美阈值，但保持 manual/nightly。
-4. WE-P3：把 World Engine 健康信号、P5 finding 和 Odyssey re-drive 连接成 intervention proposal。
+1. `v0.5.4`：[x] 已完成验收。`total()` 排除 `BookkeepingOnlyIssues` + `WorldEngineWarning`，`rawIssueCount` 排除 `KeyDetailCoverageGaps`；交付口径统一为 “stage” 语义 + blocking/non-blocking 区分。
+2. `v1.0`：[x] 方法验证已完成。三阶能力分类（6 domain-general / 5 novel-specific / 10 zhongyaowei-specific），推荐第二验证目标：跨题材中文小说（xianxia / suspense）。
+3. 后续方向：用第二题材验证方法边界，区分哪些能力是《中药味》特供，哪些是真正通用的叙事工程能力。
+4. P3 slow lane：继续把 reader panel 作为校准材料，而不是新的 hard gate。
+5. WE-P3：保留 World Engine 健康信号与 Odyssey 干预提案的连接方向。
 
 中期目标：
 
+- 跨题材验证：在 xianxia / suspense 等题材上复用 domain-general 能力，识别 novel-specific 的适配需求。
 - 把 P5 修订任务纳入更稳定的 revision queue。
 - 增强 task selection：高置信、高风险、可局部修复优先。
 - 将 reader panel 结果作为校准材料，不作为 hard gate。
-- 形成“世界健康信号 / P5 意图兑现 finding → 干预模板 → re-drive → baseline diff”的完整闭环。
+- 形成”世界健康信号 / P5 意图兑现 finding → 干预模板 → re-drive → baseline diff”的完整闭环。
 
 ## 12. 验证命令
 
@@ -224,14 +239,14 @@ contract + structured evidence
 
 ```bash
 cd /Users/xuyao/Projects/active/ai/odyssey
-GOCACHE=$PWD/.cache/go-build PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" go build ./...
+GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/gomod PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" go build ./...
 make test
 ```
 
 小说质量与 P5 输出：
 
 ```bash
-GOCACHE=$PWD/.cache/go-build PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" \
+GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/gomod PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" \
 go run ./cmd/odyssey-novel-quality \
   -chapters .odyssey-data/zhongyaowei/chapters \
   -format aesthetic
@@ -240,7 +255,7 @@ go run ./cmd/odyssey-novel-quality \
 修订后基线对比：
 
 ```bash
-GOCACHE=$PWD/.cache/go-build PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" \
+GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/gomod PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" \
 go run ./cmd/odyssey-novel-quality \
   -chapters .odyssey-data/zhongyaowei/chapters \
   -format baseline-diff \
@@ -251,4 +266,3 @@ go run ./cmd/odyssey-novel-quality \
 ## 13. 结论
 
 Odyssey novel plugin 的核心贡献，是把长篇生成从“提示词驱动的文本生产”改造成“世界状态驱动的可审计创作运行时”。World Engine 负责事实自洽，Odyssey 负责生成与修订流程，P5 负责文本意图兑现诊断。三者合在一起，使小说生产不只是在生成更多文字，而是在不断回答：世界是否可信、章节是否完成、文本是否兑现它承诺的经验，以及下一轮修订应该在哪里动刀。
-

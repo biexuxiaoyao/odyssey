@@ -110,17 +110,27 @@ func NormalizeReaderPanelReview(review *ReaderPanelReview) ReaderSignalSummary {
 		}
 	}
 	s.ReaderDebt += critical*3 + notable*2 + mild + lowConfidence
-	s.ReaderRisk = "low"
-	if critical > 0 || s.ReaderDebt >= 7 {
-		s.ReaderRisk = "high"
-	} else if notable > 0 || s.ReaderDebt >= 3 || len(s.Fallbacks) > 0 {
+
+	// Categorize findings by detection type for expanded fallback coverage (v0.5.1-P0-2).
+	categorizeFindingsIntoFallbacks(&s)
+
+	// Compute continuous scoring fields (v0.5.1-P0-2) and derive three-tier
+	// labels from the continuous score as the canonical output.
+	// ReaderRisk and ReaderConfidence are kept for backward compatibility
+	// but are now derived from continuous thresholds rather than crude
+	// counter-based three-tier mapping.
+	computeContinuousReaderFields(&s, review, seenPerspective, critical, notable, mild, lowConfidence)
+	readerScore := readerSignalsToScore(s)
+	switch {
+	case readerScore >= 70:
+		s.ReaderRisk = "low"
+		s.ReaderConfidence = "high"
+	case readerScore >= 40:
 		s.ReaderRisk = "medium"
-	}
-	s.ReaderConfidence = "high"
-	if len(s.Fallbacks) >= 2 || len(review.Perspectives) == 0 {
-		s.ReaderConfidence = "low"
-	} else if len(s.Fallbacks) == 1 || lowConfidence > 0 {
 		s.ReaderConfidence = "medium"
+	default:
+		s.ReaderRisk = "high"
+		s.ReaderConfidence = "low"
 	}
 	if len(s.Findings) > 12 {
 		s.Findings = s.Findings[:12]
@@ -128,9 +138,6 @@ func NormalizeReaderPanelReview(review *ReaderPanelReview) ReaderSignalSummary {
 	if len(s.ReaderStrengths) > 8 {
 		s.ReaderStrengths = s.ReaderStrengths[:8]
 	}
-
-	// Compute continuous scoring fields (v0.5.1-P0-2).
-	computeContinuousReaderFields(&s, review, seenPerspective, critical, notable, mild, lowConfidence)
 
 	return s
 }
@@ -187,6 +194,26 @@ func readerSignalsToScore(s ReaderSignalSummary) float64 {
 		result = 100
 	}
 	return result
+}
+
+// categorizeFindingsIntoFallbacks scans findings for deterministic detection-type
+// prefixes and adds corresponding fallback entries so that downstream scoring can
+// account for the breadth of detected issue categories.
+func categorizeFindingsIntoFallbacks(s *ReaderSignalSummary) {
+	prefixes := []string{
+		"silence:", "voice:", "fatigue:", "rhythm:",
+		"pacing:", "depth:", "object:", "motif:",
+	}
+	seen := make(map[string]bool)
+	for _, f := range s.Findings {
+		for _, p := range prefixes {
+			cat := p[:len(p)-1] // strip trailing ":"
+			if strings.HasPrefix(f.Text, p) && !seen[cat] {
+				seen[cat] = true
+				s.Fallbacks = append(s.Fallbacks, "deterministic:"+cat)
+			}
+		}
+	}
 }
 
 func normalizeObservation(obs ReaderObservation) ReaderObservation {

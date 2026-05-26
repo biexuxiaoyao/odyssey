@@ -157,6 +157,16 @@ func (p DeterministicReaderPanel) evaluateFromProse(prose string, addIssue func(
 	if totalRunes > 2000 && hasExclamationOveruse(prose) {
 		addIssue("voice: 感叹号过多，可能削弱克制余味")
 	}
+
+	// --- object (v0.5.1-P0-2): check for core novel objects in long prose ---
+	if totalRunes > 2000 && !containsAnyMarker(prose, coreObjectMarkersForReader) {
+		addIssue("object: 长段落中未提及核心物件（保温杯/伞/日记本/药方/砂锅）")
+	}
+
+	// --- motif (v0.5.1-P0-2): check for core thematic motifs ---
+	if totalRunes > 2000 && !containsAnyMarker(prose, coreMotifMarkersForReader) {
+		addIssue("motif: 长段落中缺乏核心母题（中药味/苦/沉默/距离）")
+	}
 }
 
 func formatReaderChapterID(chapter ChapterDef) string {
@@ -344,6 +354,18 @@ func hasExclamationOveruse(text string) bool {
 	}
 	exclCount := strings.Count(text, "！") + strings.Count(text, "!")
 	return float64(exclCount)/float64(runeCount) > 0.008
+}
+
+// coreObjectMarkersForReader lists the novel's canonical objects. Used by
+// evaluateFromProse to check object presence in chapter prose.
+var coreObjectMarkersForReader = []string{
+	"保温杯", "伞", "日记本", "药方", "砂锅", "磁带", "保温",
+}
+
+// coreMotifMarkersForReader lists the novel's core thematic motifs. Used by
+// evaluateFromProse to check motif presence in chapter prose.
+var coreMotifMarkersForReader = []string{
+	"中药味", "药味", "苦", "沉默", "距离", "安静",
 }
 
 // buildDeterministicReviewFromPanel constructs a ReaderPanelReview by iterating

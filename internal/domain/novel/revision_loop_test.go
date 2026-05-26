@@ -404,6 +404,152 @@ func TestApplyRevisionPackages(t *testing.T) {
 	})
 }
 
+func TestApplyRevisionPackagesEdgeCases(t *testing.T) {
+	t.Run("empty chapter text results in failed package", func(t *testing.T) {
+		dir := t.TempDir()
+
+		chapterPath := filepath.Join(dir, "ch01.txt")
+		if err := os.WriteFile(chapterPath, []byte{}, 0644); err != nil {
+			t.Fatalf("write empty chapter: %v", err)
+		}
+
+		p4Dir := filepath.Join(dir, "p4_revision")
+		os.MkdirAll(p4Dir, 0755)
+
+		pkg := RevisionLoopTaskPackage{
+			Version:            "revision_loop_task_v0",
+			Deterministic:      true,
+			PackageID:          "empty-ch",
+			TargetChapter:      "ch01",
+			Instruction:        "添加内容",
+			AcceptanceCriteria: []string{"非空"},
+		}
+		pkgData, _ := json.MarshalIndent(pkg, "", "  ")
+		pkgPath := filepath.Join(p4Dir, "empty-ch.json")
+		if err := os.WriteFile(pkgPath, pkgData, 0644); err != nil {
+			t.Fatalf("write package: %v", err)
+		}
+
+		artifact := &RevisionLoopArtifact{}
+		err := applyRevisionPackages(context.Background(), []string{pkgPath}, dir, ModeDryRun, artifact)
+		if err != nil {
+			t.Fatalf("expected nil for empty chapter (per-package isolation), got: %v", err)
+		}
+		if len(artifact.FailedPackages) != 1 {
+			t.Fatalf("expected 1 failed package for empty chapter, got %d: %v", len(artifact.FailedPackages), artifact.FailedPackages)
+		}
+		if artifact.FailedPackages[0] != pkgPath {
+			t.Fatalf("expected failed package path %s, got %s", pkgPath, artifact.FailedPackages[0])
+		}
+	})
+
+	t.Run("non-empty chapter text does not cause failure", func(t *testing.T) {
+		dir := t.TempDir()
+
+		chapterPath := filepath.Join(dir, "ch01.txt")
+		content := []byte("非空的章节内容。")
+		if err := os.WriteFile(chapterPath, content, 0644); err != nil {
+			t.Fatalf("write chapter: %v", err)
+		}
+
+		p4Dir := filepath.Join(dir, "p4_revision")
+		os.MkdirAll(p4Dir, 0755)
+
+		pkg := RevisionLoopTaskPackage{
+			Version:       "revision_loop_task_v0",
+			Deterministic: true,
+			PackageID:     "nonempty-ch",
+			TargetChapter: "ch01",
+			Instruction:   "改进内容",
+		}
+		pkgData, _ := json.MarshalIndent(pkg, "", "  ")
+		pkgPath := filepath.Join(p4Dir, "nonempty-ch.json")
+		if err := os.WriteFile(pkgPath, pkgData, 0644); err != nil {
+			t.Fatalf("write package: %v", err)
+		}
+
+		artifact := &RevisionLoopArtifact{}
+		err := applyRevisionPackages(context.Background(), []string{pkgPath}, dir, ModeDryRun, artifact)
+		if err != nil {
+			t.Fatalf("expected nil, got: %v", err)
+		}
+		if len(artifact.FailedPackages) != 0 {
+			t.Fatalf("expected 0 failed packages, got %d: %v", len(artifact.FailedPackages), artifact.FailedPackages)
+		}
+	})
+
+	t.Run("FailedPackages accumulates across multiple applyRevisionPackages calls", func(t *testing.T) {
+		dir := t.TempDir()
+
+		artifact := &RevisionLoopArtifact{}
+
+		firstBad := filepath.Join(dir, "first-bad.json")
+		if err := os.WriteFile(firstBad, []byte("{invalid}"), 0644); err != nil {
+			t.Fatalf("write first bad: %v", err)
+		}
+		if err := applyRevisionPackages(context.Background(), []string{firstBad}, dir, ModeDryRun, artifact); err != nil {
+			t.Fatalf("first call: %v", err)
+		}
+		if len(artifact.FailedPackages) != 1 {
+			t.Fatalf("expected 1 failure after first call, got %d", len(artifact.FailedPackages))
+		}
+
+		secondBad := filepath.Join(dir, "second-bad.json")
+		if err := os.WriteFile(secondBad, []byte("{also invalid}"), 0644); err != nil {
+			t.Fatalf("write second bad: %v", err)
+		}
+		if err := applyRevisionPackages(context.Background(), []string{secondBad}, dir, ModeDryRun, artifact); err != nil {
+			t.Fatalf("second call: %v", err)
+		}
+		if len(artifact.FailedPackages) != 2 {
+			t.Fatalf("expected 2 accumulated failures, got %d: %v", len(artifact.FailedPackages), artifact.FailedPackages)
+		}
+	})
+
+	t.Run("context cancellation stops processing and preserves partial progress", func(t *testing.T) {
+		dir := t.TempDir()
+
+		for i := 1; i <= 2; i++ {
+			line := fmt.Sprintf("第%d章内容", i)
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("ch%02d.txt", i)), []byte(line), 0644); err != nil {
+				t.Fatalf("write ch%02d: %v", i, err)
+			}
+		}
+
+		p4Dir := filepath.Join(dir, "p4_revision")
+		os.MkdirAll(p4Dir, 0755)
+
+		pkgPaths := make([]string, 2)
+		for i := 0; i < 2; i++ {
+			pkg := RevisionLoopTaskPackage{
+				Version:       "revision_loop_task_v0",
+				Deterministic: true,
+				PackageID:     fmt.Sprintf("pkg-%d", i+1),
+				TargetChapter: fmt.Sprintf("ch%02d", i+1),
+				Instruction:   "测试指令",
+			}
+			pkgData, _ := json.MarshalIndent(pkg, "", "  ")
+			pkgPath := filepath.Join(p4Dir, fmt.Sprintf("pkg%d.json", i+1))
+			if err := os.WriteFile(pkgPath, pkgData, 0644); err != nil {
+				t.Fatalf("write pkg%d: %v", i+1, err)
+			}
+			pkgPaths[i] = pkgPath
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		artifact := &RevisionLoopArtifact{}
+		err := applyRevisionPackages(ctx, pkgPaths, dir, ModeDryRun, artifact)
+		if err == nil {
+			t.Fatal("expected error for cancelled context")
+		}
+		if !strings.Contains(err.Error(), "context canceled") {
+			t.Fatalf("expected context cancellation error, got: %v", err)
+		}
+	})
+}
+
 func TestBuildRevisionPrompt(t *testing.T) {
 	pkg := RevisionLoopTaskPackage{
 		Instruction:        "增强角色的感官描写，特别是视觉和嗅觉细节。",

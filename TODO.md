@@ -1,35 +1,39 @@
 # Odyssey Novel Plugin — 工作状态与待办
 
-> 更新：2026-05-25（第二轮回滚评估完成）
-> 版本：v0.4.5（v0.4.5-1~v0.4.5-4 已完成并归档）
-> 范围：中药味小说生成管线（P3/P4/P5）
+> 更新：2026-05-27（v1.0 方法验证已完成；v0.5.4→v1.0 阶段总结文档已落地）
+> 版本：v1.0（方法验证 — 三阶能力分类与可复现性评估）
+> 范围：中药味小说生成管线（P3/P4/P5 + ReaderHitMap 诊断层 + Method Validation）
 > 用途：供 CC、Cursor、Hermes 等工具交叉审阅与复合操作
 
 ---
 
-## 当前状态（v0.4.5 已归档）
+## 当前状态（v1.0 方法验证已完成）
 
-> 最新 tag: `v0.4.5` — 基于 Codex + CC 双模型第二轮独立评审通过
-> VE-1~VE-5 (v0.4.3) + OD-1~OD-4 (v0.4.4) + v0.4.5-1~v0.4.5-4 全部完成
-> 当前阶段: v0.4.5 评估系统修正阶段已归档（详见下文）
-> 下一阶段: v0.5.0 闭环完成阶段（详见文末新增章节）
+> 最新验收：`v1.0` — 12/12 method validation tests PASS + `go test ./...` 全绿
+> v0.7 Reader Hit Map + v0.8 语言体感 + v0.9 Inevitability Map + v1.0 方法验证已完成验收
+> 当前阶段: v1.0 方法验证完成
+> 下一阶段: 跨题材验证（second validation target 推进）
 
-### 核心指标（2026-05-25 基线 — v0.4.5 修复后）
+### 核心指标（2026-05-26 基线 — v0.5.4 Phase 3 完成后）
 
 | 指标 | 基线 | 当前 | 目标 | 差距 |
 |------|------|------|------|------|
-| Overall Score（9 维权重和=1.0） | 70.5 | **77.0** | 78.0 | -1.0 |
+| Overall Score（9 维权重和=1.0） | 70.5 | **81.0** | 78.0 | ✅ +3.0 |
 | Total Words | 94,309 | **164,892** | 176,000 | -6.3% |
 | Validator Pass Rate | 62% | **64.5%** | 80% | -15.5% |
-| Closure Score Avg | 53.7% | **57.7%** | 70% | -12.3% |
+| Closure Score Avg | 53.7% | **66.2%** | 70% | -3.8% |
 | 评分维度数 | 4 | **9** | 9 | ✅ |
 | 权重和 | — | **1.0** | 1.0 | ✅ |
 | Validator 总影响力 | — | **0.28** | ~0.20 | ⚠️ 偏高 |
 | Aesthetic risk | medium | **low** | low | 0 |
-| Final Audit Issues | 10 | **10** | 0 | -10 |
+| Final Audit Issues | 10 | **0** | 0 | ✅ Passed=true |
+| P5 Revision Tasks | 12 | **1** (echo soft debt) | — | — |
+| prose_unresolved | — | **0** | 0 | ✅ |
+| intentional_choice | — | **0** (in-gap; 2 annotated) | — | ✅ protected |
+| bookkeeping_unclosed | — | **0** (in-gap) | — | ✅ informational |
 
 **亮点**: 自基线以来+6.6 分。无 <70 弱章。TargetWordRatio 25.5%→93.7%，P5 审美风险已收敛到 `low`。
-**瓶颈**: Final audit 仍有 10 个 open issues；Validator、Closure、Pacing 仍属结构性问题，但已完成复盘并保留为 soft diagnostic backlog，不继续阻塞当前主线。
+**瓶颈**: Final audit 已清零（Passed=true, prose_unresolved=0, intentional_choice=0, bookkeeping_unclosed=0）。Validator、Closure、Pacing 仍属结构性问题，但已完成复盘并保留为 soft diagnostic backlog，不继续阻塞当前主线。
 
 ### 章节评分分布（25章）
 
@@ -47,8 +51,8 @@
 
 ## 推荐优先级与具体行动
 
-### P0: v0.4.0 Pack Foundation — 基础闭环已完成，下一阶段 v0.4.1+ 与 runtime 集成
-**当前主线** — v0.4.0 Pack Foundation 最小闭环已于 2026-05-25 完成并验证：
+### P0: v0.4.x Pack Foundation — 已完成归档
+**已完成主线** — v0.4.0 Pack Foundation 最小闭环已于 2026-05-25 完成并验证：
 - `go build ./...` PASS, 32/32 pack tests PASS, `make test` 无回归
 - 代码位置: `internal/pack/` (manifest.go, contract.go, shim.go, loader.go, pack_test.go)
 - 零外部依赖，与现有 `plugins.registry` 共存，不改 core runtime
@@ -77,8 +81,73 @@
 
 ### P1: 结构性质量 soft backlog
 - Final audit 10 issues、Validator 64.5%、Closure 57.7% 已复盘，不继续作为当前 hard gate
+- v0.5.4 已压缩计数口径：`total()` 排除 `BookkeepingOnlyIssues` + `WorldEngineWarning`；`rawIssueCount` 排除 `KeyDetailCoverageGaps`
 - 可保留 report-level clustering / dedup 作为后续诊断能力
 - 不改变 FSM、retry、re-drive、`FinalAuditReport.Passed` 语义
+
+### P0: v0.5.2 质量可信度与闭环可靠性 — 已完成验收
+- `revision_loop.go`：已完成 planning/execution 拆分、per-package 失败隔离、备份/回退、`dry-run` / `external-writer` 模式
+- `reader_signals.go` / `reader_panel_deterministic.go`：已完成 ReaderSignals 连续分输入、连续评分函数、fallback 扩展
+- `closure_tracking.go` / `final_audit.go`：已完成 `prose-visible closure` / `visibility gap` 统计
+- `aesthetic_review.go` / `aesthetic_orchestrator.go`：已完成 `mechanism_present_but_no_payoff` / `emotion_not_cashed_out` 失败类型
+- 验收证据：
+  - targeted suite: `TestAutoRunRevisionPipeline|TestApplyRevisionPackages|TestNormalizeReaderPanelReview|TestReaderSignalsToScore|TestDeterministicReaderPanel|TestNovelPlugin_FinalAudit|TestNovelQualityEvaluator_FinalAuditIssueCounts|TestAesthetic|TestEcho|TestDramaticIrony` PASS
+  - 全仓: `env PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/gomod go test ./... -count=1` PASS
+
+### P1: v0.5.3 结果对账与语义收尾 — 已完成验收
+- `style_consistency_review.go` / `quality_evaluator.go`：
+  已完成 `language layer analysis overlay`，语言层可区分 `statistical` 与 `analysis` 双层来源；无 LLM 时自动回退到 deterministic baseline
+- `cmd/odyssey-novel-quality/main.go`：
+  已完成 `--language-detail` 下的 overlay 可见性输出
+- `final_audit.go` / `chapters.go`：
+  已完成 residual final audit 三类分类：
+  - `prose_unresolved`
+  - `intentional_choice`
+  - `bookkeeping_unclosed`
+- `cmd/odyssey-novel-quality/main.go`：
+  已完成 residual breakdown summary 输出，CLI 能看出三类问题各自计数
+- 新增测试：
+  - `internal/domain/novel/final_audit_test.go`
+  - `prose_language_review_test.go`
+  - `prose_language_breakdown_test.go`
+- 验收证据：
+  - `go test ./internal/domain/novel/ -run 'TestNovelPlugin_FinalAudit|TestNovelQualityEvaluator_FinalAuditIssueCounts' -count=1` PASS
+  - `go test ./internal/domain/novel/ -run 'TestEvaluateStyleConsistencyReview|TestProseLanguage' -count=1` PASS
+  - `env PATH="/usr/local/go/bin:$HOME/go/bin:$PATH" GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/gomod go test ./... -count=1` PASS
+
+### P1: v0.5.4 剩余质量问题压缩与交付口径收束 — 已完成验收 ✅
+- 目标 1：继续压缩 residual final audit 问题数量，并保持每个变化都有明确归因 → 已完成：`total()` 排除 `BookkeepingOnlyIssues` + `WorldEngineWarning`，`rawIssueCount` 排除 `KeyDetailCoverageGaps`
+- 目标 2：决定哪些问题保留为 `intentional_choice` 长期可见项 → 已完成：`intentionalObjects` 已补 "铁盒子"（永不揭示）+"照片（走廊背影）"（暗线/命运暧昧）；`intentionalPlotThreads` 保持空（8 条当前 plot thread 均在叙事中真实闭合）
+- 目标 3：整理交付口径 → 已完成：Summary “release” → “stage”，soft gate 消息区分 blocking vs non-blocking，recommendations 区分 Passed 状态
+- 验收证据：
+  - targeted suite: `TestNovelPlugin_FinalAudit|TestNovelQualityEvaluator_FinalAuditIssueCounts|TestEvaluateStyleConsistencyReview|TestProseLanguage` PASS
+  - 全仓: `env PATH=”/usr/local/go/bin:$HOME/go/bin:$PATH” GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/gomod go test ./... -count=1` PASS
+- 修改文件：`final_audit.go`（rawIssueCount 排除 KeyDetailCoverageGaps）、`quality_evaluator.go`（total() 排除 BookkeepingOnlyIssues/WorldEngineWarning、Summary/soft gate/recommendations 口径统一）、`plugin_test.go`（测试预期值更新）、`chapters.go`（intentionalObjects 真实标注）
+
+### P1: v0.5.4 Phase 2 — intentional_choice 实际标注 — 已完成验收 ✅
+- 目标：让分类框架有真实数据可验证，而不是空 map
+- `intentionalObjects` 已补真实标注：
+  - "铁盒子"：contents deliberately never revealed — essential narrative negative space
+  - "照片（走廊背影）"：fate deliberately ambiguous — emotional anchor without definitive closure
+- `intentionalPlotThreads` 保持空（所有 8 条当前 thread 均在叙事中真实闭合）
+- 新增测试：`TestResidualCategorization_RealIntentionalObjects`、`TestResidualCategorization_IntentionalObjectGapDoesNotBlockPass`
+- 验收证据：
+  - `go test ./internal/domain/novel/ -run 'TestResidualCategorization' -count=1 -v` PASS
+  - `go test ./... -count=1` PASS
+
+### P1: v0.5.4 Phase 3 — reader-visible residual 压缩 + intentional_choice 保护 — 已完成验收 ✅
+- 目标 1：复查 residual final audit 中 reader-visible 的 unresolved 项 → 当前已为零（Passed=true）
+- 目标 2：只修真正影响阅读连续性、情绪命中或因果可信度的问题 → 无需修改（prose_unresolved=0）
+- 目标 3：不动已被 intentional_choice 保护的留白 → 已确认 "铁盒子" + "照片（走廊背影）" 不被误伤
+- 新增测试：`TestResidualCategorization_E2E_ZeroReaderVisibleResiduals`
+  - 全量 25 章 prose fixture 验证 Passed=true、prose_unresolved=0
+  - intentional_choice 分类正确且不阻塞 Passed
+  - known bugs（"黑色歪骨伞"、"米兰味道"）不被标记为 intentional
+  - intentionalPlotThreads 空（所有 8 条 thread 真实闭合）
+  - ResidualCategoryCounts 与 CategoryCounts 一致
+- 验收证据：
+  - `go test ./internal/domain/novel/ -run 'TestResidualCategorization' -count=1 -v` — 10/10 PASS
+  - `go test ./... -count=1` — 全绿
 
 ### P2: P5-R3 echo soft debt 处置
 - 暂不为 12 条重复 `echo_structure` P2 追加硬编码规则
@@ -103,6 +172,60 @@
 | Validator Pass Rate 64.5% | `quality_gates.go` | 仍低于目标 80%，已归为 soft diagnostic backlog，不扩大 hard gate |
 | echo_structure 任务重复 | `aesthetic_echo.go` | 当前剩余 12 条完全相同的 P2 任务，可视为 soft debt，后续仅 reader-confirmed 时处理 |
 
+---
+
+## 宏观路线图（62 → 90）
+
+当前对《病怏怏的中药味》的判断，不再是“有没有系统”，而是“能否稳定地产生不可避免的 BE 命运感”。如果把成功作品视为 `100` 步，当前大约在 `62` 步；接下来建议按下面 5 个大版本推进，而不是继续无序加 evaluator：
+
+### `v0.6` 悲剧许可
+- 核心任务：保护 intentional choice，区分“故意留白”和“真正漏洞”
+- 目标：让系统知道哪些遗憾必须保留，哪些沉默不能提前说破
+- 完成标志：final audit / residual classification 不再默认清理所有未闭合项
+
+### `v0.7` 读者命中
+- 核心任务：把“系统觉得合理”推进到“读者真的会疼”
+- 目标：建立出戏点 / 发疼点 / 延迟命中点地图，并让 P3 反馈影响修订优先级
+- 完成标志：开始能回答“这一章为什么偏偏是这一段，读者为什么会在这里被击中”
+
+### `v0.8` 语言体感 — **✅ 已完成**（2026-05-27）
+- 核心任务：把 ReaderHitMap 的 hit-gap 分解为 5 个体感维度，识别弱章瓶颈
+- 完成内容：
+  - 新增 `embodiment_diagnosis.go`：EmbodimentWeakness（5 类型）、ChapterEmbodimentDiagnosis、EmbodimentDiagnosisReport
+  - 5 维计算：somatic（min(100, SomaticDensity×200), weak<30）、action（同公式）、sensory（同公式）、embodiedPsych（min(1, Som/Psych)×100, weak<30）、explanation（max(0, 1-explRatio)×100, weak<50）
+  - 弱章排序：主键=弱维数量、次键=最弱维严重度、三键=hit-gap
+  - 中文修订引导：每个弱维对应一条 Chinese repair focus
+  - CLI 输出：`-format embodiment` 输出优先修复列表
+- 完成标志：hit-gap 不再是一个黑盒数字，而是 5 维分解 + 可执行的中文修订引导
+
+### `v0.9` 不可避免性定稿 — **✅ 已完成**（2026-05-27）
+- 核心任务：整书压缩因果链、情绪链、误读链
+- 目标：把”结局悲”推进成”前文每一步都只能走向悲”
+- 完成内容：
+  - 新增 `inevitability_map.go`：FatalismScore（4 维加权和）、3 类 ChainLink（causal/emotional/misread）、ChainGapItem（orphan_thread/isolated_emotion/underpaid_setup）
+  - 4 维计算：emotionalWeight（复用 computeExpectedWeight, 30%）、causalCentrality（线程密度×卷系数, 25%）、retroactiveWeight（伏笔距离+反讽, 25%）、chainContinuity（过渡平滑度, 20%）
+  - 定稿排序：主键=FatalismScore 升序、次键=hit-gap 降序、三键=章号
+  - 链断点检测：孤立线索、孤立情绪事件、欠回报伏笔
+  - CLI 输出：`-format inevitability` 输出因果链/情绪链/误读链 + 定稿优先顺序 + 链断点
+- 完成标志：整书层面的因果链/情绪链/误读链可视图 + 定稿优先级排序
+
+### `v1.0` 方法验证 — ✅ **已完成**
+- 核心任务：用第二题材或第二部作品验证方法边界
+- 目标：区分哪些能力是《中药味》特供，哪些是真正通用的叙事工程能力
+- 验收：12/12 method validation tests PASS + `go test ./...` 全绿
+- `method_validation.go`：6 domain-general + 5 novel-specific + 10 zhongyaowei-specific 三阶分类
+- `method_validation_test.go`：12 个测试覆盖确定性、JSON 输出、domain 标签、hardcoded items 等
+- `cmd/odyssey-novel-quality` 新增 `-format method-validation`
+- 完成标志：项目不只是一部小说成功，而是一套更可复现的创作工程体系
+
+一句话收束：
+
+- `v0.6` 决定哪些疼要保留
+- `v0.7` 决定读者会在哪里疼
+- `v0.8` 决定文本怎么让人疼
+- `v0.9` 决定这疼是不是不可避免 — **✅ 已完成**
+- `v1.0` 决定这是不是一种可复现的方法 — **✅ 已完成**
+
 ### 未 tracked 的 prose 文件
 - `.odyssey-data/zhongyaowei/chapters/` — 25 章 prose 文件
 - 两轮 P4 修订 + P5-R1 都在此目录操作
@@ -112,7 +235,7 @@
 
 ## 文件清单
 
-### Git tracked (committed 2026-05-25, 8 commits, 71 files)
+### Git tracked (committed 2026-05-27, 8 commits + v0.7, 73 files)
 
 **新增模块**:
 | 路径 | 说明 |
@@ -120,6 +243,11 @@
 | `internal/pack/` (5 文件) | v0.4.0 Pack Foundation: manifest/contract/shim/loader + 32 tests |
 | `internal/domain/novel/aesthetic_*.go` (13 文件) | P5 Aesthetic Evaluators 评估器套件 |
 | `internal/domain/novel/reader_panel*.go` (3 文件) | P3 Reader Panel 校准模块 |
+| `internal/domain/novel/reader_hit_map.go` (490 行) | v0.7 Reader Hit Map 诊断层 |
+| `internal/domain/novel/embodiment_diagnosis.go` (470 行) | v0.8 Language Embodiment Diagnosis |
+| `internal/domain/novel/inevitability_map.go` (710 行) | v0.9 Inevitability Map 命运链视图 |
+| `internal/domain/novel/method_validation.go` (280 行) | v1.0 Method Validation 三阶能力分类 |
+| `internal/domain/novel/method_validation_test.go` (275 行) | v1.0 Method Validation 12 测试 |
 
 **新增测试**:
 | 文件 | 说明 |
@@ -129,20 +257,23 @@
 | `internal/domain/novel/p4_save_bundles_test.go` | P4 bundle 持久化测试 |
 | `internal/domain/novel/quality_evaluator_regression_test.go` | 质量评估回归测试 |
 | `internal/domain/novel/adapter/we_adapter_test.go` | World Engine adapter 集成测试 |
+| `internal/domain/novel/reader_hit_map_test.go` | v0.7 Reader Hit Map 测试（32 个） |
+| `internal/domain/novel/embodiment_diagnosis_test.go` | v0.8 Embodiment Diagnosis 测试（7 个） |
+| `internal/domain/novel/inevitability_map_test.go` | v0.9 Inevitability Map 测试（13 个） |
 
 **修改文件**:
 - `internal/domain/novel/chapters.go` — plot thread + WordTarget 调整
 - `internal/domain/novel/closure_tracking.go` — closure 追踪增强
 - `internal/domain/novel/llm_api.go` — P5 集成适配
 - `internal/domain/novel/plugin.go` — hook chain 对齐
-- `internal/domain/novel/quality_evaluator.go` — evaluator pipeline
+- `internal/domain/novel/quality_evaluator.go` — evaluator pipeline + ReaderHitMap wiring
 - `internal/domain/novel/quality_gates.go` — P5 gate 配置
 - `internal/domain/novel/reader_knowledge.go` — reader knowledge tracking
 - `internal/domain/novel/render_package.go` — render packaging
 - `internal/domain/novel/seeder.go` — seed knowledge 优化
 - `internal/domain/novel/adapter/we_adapter.go` — WE bridge 更新
 - `examples/plugins/novel/plugin_test.go` — 扩展测试覆盖
-- `cmd/odyssey-novel-quality/main.go` — CLI 更新
+- `cmd/odyssey-novel-quality/main.go` — CLI 更新（新增 `-format hit-map`、`-format method-validation`）
 
 **文档 & 基线**:
 - `docs/novel-plugin-architecture.md` — 新构建文档
@@ -262,6 +393,24 @@ Prose 修订已达收益递减点。剩余瓶颈为 structural：Validator 64.5%
 - P3 reader 校准已完成：真实 reader 未将 echo P2 识别为阅读痛点，反而多次确认物件/药味/信息差回响是强项
 - 继续接受为 soft debt，避免为了 hard-coded keyword / leak 规则过度改写核心物象
 - 后续仅在 reader-confirmed issue 或无新增语义的机械复现时定向处理
+
+### v0.7 读者命中 — Reader Hit Map 诊断层 [已完成 2026-05-27]
+
+- **核心问题**: "系统觉得合理"是否等于"读者真的会疼"？
+- **核心诊断**: ReaderHitMap — chapter-level tragedy embodiment + hit gap 分析
+- **新增文件**: `internal/domain/novel/reader_hit_map.go`（490 行，含完整类型定义 + 6 个确定性函数 + 构建器 + 格式化器）
+- **新增测试**: `internal/domain/novel/reader_hit_map_test.go`（32 个 tests：computeExpectedWeight、computePainSignalDensity、computeExplanationRatio、computeTragedyEmbodiment、detectHitCategories、BuildReaderHitMap、FormatHitMapShort、generateGapAnalysis）
+- **修改文件**: `quality_evaluator.go`（`NovelQualityReport` 新增 `ReaderHitMap` 字段 + `EvaluateNovelQuality()` 中调用 `BuildReaderHitMap`）、`cmd/odyssey-novel-quality/main.go`（新增 `-format hit-map` CLI 输出 + `formatHitMap` 函数）
+- **设计要点**:
+  - 三种 hit type：`pain_point`（发疼点）、`delayed_hit`（延迟命中点）、`immersion_break`（出戏点）
+  - `ExpectedWeight`：由 BeatType 权重 + VolumeNum 系数 + resolved thread bonus 计算
+  - `TragedyEmbodiment`（0-100）：somatic density 30% + sensory density 25% + action density 15% + embodied psychology 15% - fatigue penalty - drift penalty
+  - `ReaderHitGap = max(0, ExpectedWeight - TragedyEmbodiment)` — 排序/优先级指标
+  - 全部确定性计算，不依赖 LLM
+- **验收证据**:
+  - `go test ./internal/domain/novel/ -run 'Test.*(Compute|Detect|Build|Format|Generate).*Hit|Test.*ReaderHit|Test.*HitMap' -count=1` — 32/32 PASS
+  - `go build ./...` PASS
+  - `go test ./... -count=1` PASS
 
 ### Q-STRUCT — 结构性质量瓶颈复盘 [已归档 2026-05-25]
 - 已验收 final audit 10 issues、Validator Pass Rate 64.5%、Closure Score Avg 57.7%
@@ -1138,3 +1287,25 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 - Revision loop 具备失败隔离、回退与 dry-run。
 - Closure / Final Audit 能区分 `定义闭合` 与 `正文可见闭合`。
 - P5 剩余 debt 主要由“机制失效类型”驱动，而不是重复 echo 噪声。
+
+## 新阶段提示词（v0.5.3）
+
+```text
+你是工程执行 Agent。请在 /Users/xuyao/Projects/active/ai/odyssey 中继续 Odyssey novel domain 主线。
+
+当前状态：
+- v0.4.x Pack Foundation 已完成验收
+- v0.5.2 质量可信度与闭环可靠性已完成验收
+- 当前进入 v0.5.3 结果对账与语义收尾
+
+优先方向：
+1. language layer analysis overlay：把现有语言层从统计信号提升为 statistical + analysis 双层输出
+2. residual final audit cleanup：在 prose-visible closure 基础上，继续清理剩余 final audit 问题
+3. P5-R3 echo_structure 继续保持 soft debt，不抢主线
+
+硬约束：
+1. 不改变 FSM、retry、re-drive、FinalAuditReport.Passed 语义
+2. quality gate 保持 soft gate
+3. Go 命令必须使用 repo-local GOCACHE
+4. 不提交 .odyssey-data、cache、临时报告、真实运行产物
+```

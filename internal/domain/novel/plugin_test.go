@@ -3002,10 +3002,37 @@ func TestNovelQualityEvaluator_FinalAuditIssueCounts(t *testing.T) {
 		counts.WorldEngineWarning != 1 {
 		t.Fatalf("unexpected final audit issue counts: %+v", counts)
 	}
-	if counts.total() != 10 {
-		t.Fatalf("expected total 10, got %d", counts.total())
+	if counts.total() != 9 {
+		t.Fatalf("expected total 9 (excluding WorldEngineWarning and BookkeepingOnlyIssues), got %d", counts.total())
 	}
 }
+func TestNovelPlugin_VisibilityGapStats(t *testing.T) {
+	report := &FinalAuditReport{
+		VisibilityGaps:       []string{"foreshadowing gap 1", "thread gap 1"},
+		BookkeepingOnlyIssues: 2,
+	}
+	report.recalculateStatus()
+	// Bookkeeping-only issues should NOT block the final audit
+	if !report.Passed {
+		t.Errorf("expected passed=true when only bookkeeping-only issues exist, got passed=false")
+	}
+	if !strings.Contains(report.Summary, "visibility gaps") {
+		t.Errorf("expected summary to mention visibility gaps, got: %s", report.Summary)
+	}
+
+	// countFinalAuditIssues should still report them
+	counts := countFinalAuditIssues(report)
+	if counts.VisibilityGaps != 2 {
+		t.Errorf("expected VisibilityGaps=2, got %d", counts.VisibilityGaps)
+	}
+	if counts.BookkeepingOnlyIssues != 2 {
+		t.Errorf("expected BookkeepingOnlyIssues=2, got %d", counts.BookkeepingOnlyIssues)
+	}
+	if counts.total() != 0 {
+		t.Errorf("expected total()=0 (BookkeepingOnlyIssues excluded from blocking total), got %d", counts.total())
+	}
+}
+
 
 func TestNovelQualityEvaluator_ChartsAndMetricLayers(t *testing.T) {
 	ctx := context.Background()

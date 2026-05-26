@@ -1025,26 +1025,30 @@ func TestEchoReviewEvaluator_ProtectionDetection(t *testing.T) {
 
 	result := eval.Evaluate(input)
 
-	foundScentLeak := false
-	foundUmbrellaLeak := false
-	for _, f := range result.Findings {
-		if f.Type == FindingEchoStructure {
-			if strings.Contains(f.Message, "没有味道") {
-				foundScentLeak = true
-			}
-			if strings.Contains(f.Message, "墙角") {
-				foundUmbrellaLeak = true
-			}
-		}
+	protCount := countProtectionFailures(result)
+	if protCount == 0 {
+		t.Error("expected at least one protection failure")
 	}
 
-	if !foundScentLeak {
-		t.Log("scent_echo leak not detected in findings")
+	// Check that the single aggregated finding mentions protection leaks
+	foundProtectionCategory := false
+	for _, f := range result.Findings {
+		if f.Type == FindingEchoStructure && strings.Contains(f.Message, "中间章节保护泄露") {
+			foundProtectionCategory = true
+			break
+		}
 	}
-	if !foundUmbrellaLeak {
-		t.Log("umbrella_echo leak not detected in findings")
+	if !foundProtectionCategory {
+		t.Error("expected protection leak category in aggregated echo finding")
 	}
-	t.Logf("Total findings: %d", len(result.Findings))
+
+	// Verify that at most ONE aggregated finding is produced
+	if len(result.Findings) > 1 {
+		t.Errorf("expected exactly 1 aggregated echo finding, got %d", len(result.Findings))
+	}
+
+	t.Logf("Total findings: %d, protection failures: %d", len(result.Findings), protCount)
+	t.Logf("Finding message: %s", result.Findings[0].Message)
 }
 
 func countProtectionFailures(r EchoReviewResult) int {
@@ -1055,4 +1059,249 @@ func countProtectionFailures(r EchoReviewResult) int {
 		}
 	}
 	return count
+}
+
+// ──────────────────── Echo Dedup Test ────────────────────
+
+func TestEchoReviewEvaluator_Dedup(t *testing.T) {
+	eval := NewEchoReviewEvaluator(nil)
+
+	// Use a minimal input where every echo pair fails on the same issues
+	// (all have missing emotion seed + all early coverage is 0%).
+	// Before dedup this would produce 13 findings; after aggregation it must
+	// produce exactly 1.
+	input := EchoReviewInput{
+		ChapterTexts: map[int]string{
+			1:  "nothing useful here for any echo pair",
+			25: "also nothing useful",
+		},
+	}
+
+	result := eval.Evaluate(input)
+
+	if len(result.Findings) == 0 {
+		t.Fatal("expected at least one aggregated echo finding")
+	}
+	if len(result.Findings) > 1 {
+		t.Errorf("expected exactly 1 aggregated echo finding, got %d", len(result.Findings))
+	}
+
+	if result.Findings[0].Type != FindingEchoStructure {
+		t.Errorf("expected FindingEchoStructure type, got %s", result.Findings[0].Type)
+	}
+	if !strings.Contains(result.Findings[0].Message, "回响结构质量") {
+		t.Errorf("aggregated message should contain summary prefix, got: %s", result.Findings[0].Message)
+	}
+	t.Logf("Aggregated echo finding: %s", result.Findings[0].Message)
+}
+
+// ──────────────────── Mechanism Failure Detection Tests ────────────────────
+
+// TestAestheticDetectMechanismFailures_All verifies that when aesthetic mechanisms are
+// present but prose-grounded emotional payoff is low, both FindingMechanismNoPayoff
+// and FindingEmotionNotCashedOut are appended.
+func TestAestheticDetectMechanismFailures_All(t *testing.T) {
+	contract := DefaultNovelContract()
+	orchestrator := NewAestheticReviewOrchestrator(contract)
+
+	evidence := []StructuredEvidence{
+		{
+			ChapterID: "ch01",
+			MotifMentions: []MotifMention{
+				motifMention("medicine_smell", 3),
+			},
+			ProseGroundedScore: 35.0, // low emotional payoff
+		},
+	}
+
+	findings := []IntentFinding{
+		{
+			Type:              FindingEchoStructure,
+			ChapterID:         "book",
+			Severity:          SeverityMedium,
+			AutoRepairAllowed: true,
+			Message:           "echo issues exist",
+		},
+	}
+
+	proseScore := averageProseGroundedScore(evidence) // 35.0
+	result := detectMechanismFailures(orchestrator, findings, evidence, proseScore)
+
+	// Should have original findings + mechanism_failure findings
+	if len(result) <= len(findings) {
+		t.Errorf("expected mechanism findings added, got %d findings (original: %d)",
+			len(result), len(findings))
+	}
+
+	hasMechanismNoPayoff := false
+	hasEmotionNotCashedOut := false
+	for _, f := range result {
+		switch f.Type {
+		case FindingMechanismNoPayoff:
+			hasMechanismNoPayoff = true
+			if f.Confidence < 0.65 || f.Confidence > 0.9 {
+				t.Errorf("mechanism_no_payoff confidence %.2f out of range [0.65, 0.9]", f.Confidence)
+			}
+		case FindingEmotionNotCashedOut:
+			hasEmotionNotCashedOut = true
+		}
+	}
+
+	if !hasMechanismNoPayoff {
+		t.Error("expected FindingMechanismNoPayoff when mechanisms exist with low prose score")
+	}
+	if !hasEmotionNotCashedOut {
+		t.Error("expected FindingEmotionNotCashedOut when motif level >= 3 and prose score < 40")
+	}
+}
+
+// TestDetectMechanismFailures_HighProseScore verifies that no mechanism failures
+// are produced when the prose-grounded score is high (mechanisms are working).
+func TestAestheticDetectMechanismFailures_HighProseScore(t *testing.T) {
+	contract := DefaultNovelContract()
+	orchestrator := NewAestheticReviewOrchestrator(contract)
+
+	evidence := []StructuredEvidence{
+		{
+			ChapterID:         "ch01",
+			ProseGroundedScore: 85.0, // high emotional payoff
+		},
+	}
+
+	findings := []IntentFinding{
+		{
+			Type:              FindingEchoStructure,
+			ChapterID:         "book",
+			Severity:          SeverityMedium,
+			AutoRepairAllowed: true,
+			Message:           "echo issues exist",
+		},
+	}
+
+	result := detectMechanismFailures(orchestrator, findings, evidence, 85.0)
+
+	var hasMechanismNoPayoff bool
+	for _, f := range result {
+		if f.Type == FindingMechanismNoPayoff {
+			hasMechanismNoPayoff = true
+			break
+		}
+	}
+	if hasMechanismNoPayoff {
+		t.Error("expected no FindingMechanismNoPayoff when prose score is high")
+	}
+}
+
+// TestDetectMechanismFailures_NoMechanism verifies that no mechanism failures
+// are produced when no aesthetic mechanisms have findings at all.
+func TestAestheticDetectMechanismFailures_NoMechanism(t *testing.T) {
+	contract := DefaultNovelContract()
+	orchestrator := NewAestheticReviewOrchestrator(contract)
+
+	evidence := []StructuredEvidence{
+		{
+			ChapterID:         "ch01",
+			ProseGroundedScore: 20.0,
+		},
+	}
+
+	// No findings of any mechanism type
+	findings := []IntentFinding{}
+	proseScore := averageProseGroundedScore(evidence)
+
+	result := detectMechanismFailures(orchestrator, findings, evidence, proseScore)
+
+	// Only the original (empty) findings — no mechanism failure added
+	if len(result) != 0 {
+		t.Errorf("expected 0 findings when no mechanisms exist, got %d", len(result))
+	}
+}
+
+// ──────────────────── Dramatic Irony Tests ────────────────────
+
+func TestDramaticIronyEvaluator_MinMet(t *testing.T) {
+	eval := NewDramaticIronyEvaluator(nil)
+
+	input := DramaticIronyInput{
+		AllEvidence: []StructuredEvidence{
+			{
+				ChapterID: "ch01",
+				KnowledgeStateRefs: []KnowledgeStateRef{
+					{Character: "宋晚", Knowledge: "看到江辞"},
+				},
+			},
+			{
+				ChapterID: "ch04",
+				KnowledgeStateRefs: []KnowledgeStateRef{
+					{Character: "宋晚", Knowledge: "砂锅的缺口"},
+				},
+			},
+			{
+				ChapterID: "ch06",
+				KnowledgeStateRefs: []KnowledgeStateRef{
+					{Character: "江辞", Knowledge: "关注宋晚"},
+				},
+			},
+			{
+				ChapterID: "ch08",
+				KnowledgeStateRefs: []KnowledgeStateRef{
+					{Character: "宋晚", Knowledge: "柱子场景"},
+				},
+			},
+			{
+				ChapterID: "ch12",
+				KnowledgeStateRefs: []KnowledgeStateRef{
+					{Character: "宋晚", Knowledge: "毕业分离"},
+				},
+			},
+		},
+	}
+
+	result := eval.Evaluate(input)
+
+	if !result.TargetMet {
+		t.Errorf("expected target met (>=%d irony moments), got %d", result.TargetMin, result.MomentCount)
+	}
+	if len(result.Strengths) == 0 {
+		t.Error("expected at least one strength when irony target is met")
+	}
+	if result.Finding != nil {
+		t.Errorf("expected no finding when target is met, got: %s", result.Finding.Message)
+	}
+	if result.MomentCount < result.TargetMin {
+		t.Errorf("expected at least %d moments, got %d", result.TargetMin, result.MomentCount)
+	}
+}
+
+func TestDramaticIronyEvaluator_BelowTarget(t *testing.T) {
+	eval := NewDramaticIronyEvaluator(nil)
+
+	input := DramaticIronyInput{
+		AllEvidence: []StructuredEvidence{
+			{
+				ChapterID: "ch01",
+				KnowledgeStateRefs: []KnowledgeStateRef{
+					{Character: "宋晚", Knowledge: "什么都不知道"},
+				},
+			},
+		},
+	}
+
+	result := eval.Evaluate(input)
+
+	if result.TargetMet {
+		t.Error("expected target NOT met with only 1 chapter")
+	}
+	if result.Finding == nil {
+		t.Fatal("expected a finding when irony target is not met")
+	}
+	if result.Finding.Type != FindingDramaticIrony {
+		t.Errorf("expected finding type dramatic_irony, got %s", result.Finding.Type)
+	}
+	if result.Finding.AutoRepairAllowed {
+		t.Error("expected auto_repair_allowed = false for dramatic irony")
+	}
+	if result.MomentCount >= result.TargetMin {
+		t.Errorf("expected moment count < %d, got %d", result.TargetMin, result.MomentCount)
+	}
 }

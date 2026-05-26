@@ -2,6 +2,7 @@ package noveldomain
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -47,9 +48,9 @@ type EchoReviewResult struct {
 	Strengths []IntentStrength `json:"strengths,omitempty"`
 }
 
-// echoFindingDedupKey derives a deduplication key from an echo finding message
-// by extracting the primary failure category, so that findings with the same root
-// cause (e.g. "缺少情感种子标记" across many pairs) are collapsed together.
+// echoFindingDedupKey derives a deduplication key from an echo issue message
+// by extracting the primary failure category, used to tally how many pairs are
+// affected by each issue type for the single aggregated echo finding.
 func echoFindingDedupKey(rawMsg string) string {
 	// Prefer specific issue categories over generic one
 	issueCategories := []struct {
@@ -72,9 +73,33 @@ func echoFindingDedupKey(rawMsg string) string {
 	return "echo_other"
 }
 
-// Evaluate runs all echo pair evaluations at book level.
+// echoIssueCategoryLabel returns a Chinese label for an echo dedup key.
+func echoIssueCategoryLabel(key string) string {
+	labels := map[string]string{
+		"early_keyword_coverage":        "首章关键词覆盖率不足",
+		"early_leak":                    "首章泄露晚期关键词",
+		"missing_emotion_seed":          "缺少情感种子标记",
+		"late_keyword_coverage":         "末章关键词覆盖率不足",
+		"emotion_contrast_insufficient": "情感对比标记不足",
+		"missing_transmutation":         "缺少嬗变标记",
+		"protection_leak":               "中间章节保护泄露",
+		"text_unavailable":              "文本不可用",
+		"echo_other":                    "其他回响问题",
+	}
+	if label, ok := labels[key]; ok {
+		return label
+	}
+	return key
+}
+
+// Evaluate runs all echo pair evaluations at book level and produces a single
+// aggregated finding that summarizes echo quality across all pairs, replacing
+// the previous per-category dedup that could produce up to 8 separate findings.
 func (e *EchoReviewEvaluator) Evaluate(input EchoReviewInput) EchoReviewResult {
 	result := EchoReviewResult{}
+	totalPairs := len(e.pairs)
+	failedPairCount := 0
+	categoryCounts := make(map[string]int) // dedup key -> count of pairs with that issue type
 
 	for _, pair := range e.pairs {
 		pr := e.evaluatePair(pair, input)
@@ -92,45 +117,55 @@ func (e *EchoReviewEvaluator) Evaluate(input EchoReviewInput) EchoReviewResult {
 		}
 
 		if len(pr.Issues) > 0 {
-			severity := SeverityMedium
-			msgParts := []string{}
+			failedPairCount++
+			seenCats := make(map[string]bool)
 			for _, issue := range pr.Issues {
-				msgParts = append(msgParts, issue)
-			}
-			severity = SeverityHigh
-			if pr.EarlyOK || pr.LateOK {
-				severity = SeverityMedium
-			}
-			rawMsg := fmt.Sprintf("[%s] %s", pair.LabelCN, strings.Join(msgParts, "; "))
-			dedupKey := echoFindingDedupKey(rawMsg)
-
-			// Merge into existing finding with same dedup key
-			merged := false
-			for i := range result.Findings {
-				if result.Findings[i].DedupKey == dedupKey {
-					result.Findings[i].Message += " | " + rawMsg
-					result.Findings[i].DuplicateCount++
-					// Upgrade severity if any of the merged findings is high
-					if severity == SeverityHigh && result.Findings[i].Severity != SeverityHigh {
-						result.Findings[i].Severity = SeverityHigh
-					}
-					merged = true
-					break
+				catKey := echoFindingDedupKey(issue)
+				if !seenCats[catKey] {
+					categoryCounts[catKey]++
+					seenCats[catKey] = true
 				}
 			}
-			if !merged {
-				result.Findings = append(result.Findings, IntentFinding{
-					Type:              FindingEchoStructure,
-					ChapterID:         "book",
-					Severity:          severity,
-					Confidence:        0.7,
-					AutoRepairAllowed: true,
-					Message:           rawMsg,
-					DedupKey:          dedupKey,
-					DuplicateCount:    0,
-				})
-			}
 		}
+	}
+
+	// Single aggregated finding for all echo issues
+	if failedPairCount > 0 {
+		// Build category summary sorted by count (descending)
+		type catCount struct {
+			cat   string
+			count int
+		}
+		cats := make([]catCount, 0, len(categoryCounts))
+		for key, count := range categoryCounts {
+			cats = append(cats, catCount{key, count})
+		}
+		sort.Slice(cats, func(i, j int) bool {
+			return cats[i].count > cats[j].count
+		})
+
+		catParts := make([]string, 0, len(cats))
+		for _, cc := range cats {
+			chLabel := echoIssueCategoryLabel(cc.cat)
+			catParts = append(catParts, fmt.Sprintf("%s×%d", chLabel, cc.count))
+		}
+
+		severity := SeverityMedium
+		if float64(failedPairCount)/float64(totalPairs) > 0.5 {
+			severity = SeverityHigh
+		}
+
+		result.Findings = append(result.Findings, IntentFinding{
+			Type:              FindingEchoStructure,
+			ChapterID:         "book",
+			Severity:          severity,
+			Confidence:        0.7,
+			AutoRepairAllowed: true,
+			Message: fmt.Sprintf("回响结构质量: %d/%d 对回响存在质量问题。问题分布——%s。",
+				failedPairCount, totalPairs, strings.Join(catParts, "、")),
+			DedupKey:       "echo_aggregated",
+			DuplicateCount: 0,
+		})
 	}
 
 	return result

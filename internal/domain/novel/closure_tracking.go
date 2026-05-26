@@ -17,7 +17,8 @@ type ChapterClosureReport struct {
 	Volume              string   `json:"volume"`
 	PlotThreadsAdvanced []string `json:"plot_threads_advanced"`
 	PlotThreadsStalled  []string `json:"plot_threads_stalled"`
-	ClosureScore        float64  `json:"closure_score"`
+	ClosureScore        float64  `json:"closure_score"`           // bookkeeping-based
+	ProseClosureScore   float64  `json:"prose_closure_score"`     // reader-visible prose cue avg (v0.5.1-P1-2)
 	QualityGatePassed   bool     `json:"quality_gate_passed"`
 	Warnings            []string `json:"warnings,omitempty"` // P3: health check warnings
 
@@ -188,6 +189,17 @@ func (p *Plugin) generateChapterClosure(ctx context.Context, chapterNum int, qua
 		}
 	}
 
+	// ── Compute ProseClosureScore from prose cues (v0.5.1-P1-2) ──
+	if len(report.ProseClosureCues) > 0 {
+		var cueSum float64
+		for _, conf := range report.ProseClosureCues {
+			cueSum += conf
+		}
+		report.ProseClosureScore = round4(cueSum / float64(len(report.ProseClosureCues)))
+	} else {
+		report.ProseClosureScore = report.ClosureScore
+	}
+
 	// ── 判断 ClosureSource ──
 	hasBookkeeping := advancedCount > 0
 	hasProseVisible := report.ReaderVisibleProgressed
@@ -203,6 +215,75 @@ func (p *Plugin) generateChapterClosure(ctx context.Context, chapterNum int, qua
 	}
 
 	return report
+}
+
+// ── Canonical closure accessors (v0.5.3 alignment) ─────────────────
+//
+// These accessors are THE source of truth for "is X declared resolved?" —
+// the question asked by both the final audit's prose-visibility check and
+// its bookkeeping collectors. Previously each collector / visibility check
+// re-read raw state with subtle differences in how "latest status" was
+// derived; routing every check through these methods removes that drift.
+//
+// Source of truth: the chapter definitions (p.chaptersDef when set, else
+// AllChapters fallback). For an item declared in multiple chapters, the
+// latest chapter's status wins.
+
+// closureChapters returns the chapter definition slice that backs the
+// closure source of truth.
+func (p *Plugin) closureChapters() []ChapterDef {
+	if len(p.chaptersDef) > 0 {
+		return p.chaptersDef
+	}
+	return AllChapters
+}
+
+// IsForeshadowingDeclaredResolved reports whether the foreshadowing item
+// identified by description has its latest declared status == "resolved".
+func (p *Plugin) IsForeshadowingDeclaredResolved(description string) bool {
+	latestStatus := ""
+	latestChapter := -1
+	for _, ch := range p.closureChapters() {
+		for _, fs := range ch.Foreshadowing {
+			if fs.Description == description && ch.Number > latestChapter {
+				latestStatus = fs.Status
+				latestChapter = ch.Number
+			}
+		}
+	}
+	return latestStatus == "resolved"
+}
+
+// IsPlotThreadDeclaredResolved reports whether the plot thread identified
+// by title has its latest declared status == "resolved".
+func (p *Plugin) IsPlotThreadDeclaredResolved(title string) bool {
+	latestStatus := ""
+	latestChapter := -1
+	for _, ch := range p.closureChapters() {
+		for _, pt := range ch.PlotThreads {
+			if pt.Title == title && ch.Number > latestChapter {
+				latestStatus = pt.Status
+				latestChapter = ch.Number
+			}
+		}
+	}
+	return latestStatus == "resolved"
+}
+
+// IsObjectDeclaredResolved reports whether the object identified by name
+// is declared resolved in the seeder (knowledge layer). Objects do not
+// carry a per-chapter status field — the seeder Status is canonical.
+func (p *Plugin) IsObjectDeclaredResolved(name string) bool {
+	for _, w := range seedObjects() {
+		var o Object
+		if err := json.Unmarshal(w.Payload, &o); err != nil {
+			continue
+		}
+		if o.Name == name {
+			return o.Status == "resolved"
+		}
+	}
+	return false
 }
 
 // splitPlotThreadKeywords splits a plot thread title into individual search keywords.

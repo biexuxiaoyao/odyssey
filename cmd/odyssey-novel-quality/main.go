@@ -26,7 +26,7 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("odyssey-novel-quality", flag.ContinueOnError)
 	chaptersDir := flags.String("chapters", ".odyssey-data/zhongyaowei/chapters", "directory containing ch01.txt ... ch25.txt")
 	output := flags.String("out", "", "output path for novel_quality_report.json; stdout when empty")
-	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, or reader-panel-llm")
+	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, reader-panel-llm, language-analysis, hit-map, embodiment, or inevitability")
 	beforePath := flags.String("before", "", "before novel_quality_report.json for baseline-diff")
 	afterPath := flags.String("after", "", "after novel_quality_report.json for baseline-diff")
 	archive := flags.Bool("archive", false, "write timestamped quality baseline archive")
@@ -100,8 +100,18 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("marshal reader panel: %w", err)
 		}
-	case "aesthetic":
-		data = []byte(formatAesthetic(report))
+		case "aesthetic":
+			data = []byte(formatAesthetic(report))
+		case "hit-map":
+			data = []byte(formatHitMap(report))
+		case "embodiment":
+			data = []byte(formatEmbodiment(report))
+		case "inevitability":
+			data = []byte(formatInevitability(report))
+		case "method-validation":
+			data = []byte(formatMethodValidation(report))
+		case "language-analysis":
+		data = []byte(formatLanguageAnalysis(report))
 	default:
 		return fmt.Errorf("unknown format %q", *format)
 	}
@@ -120,7 +130,20 @@ func run(ctx context.Context, args []string) error {
 func formatLanguageDetail(report novel.NovelQualityReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Language Layer Detail\n")
-	fmt.Fprintf(&b, "chapter\tpressure\trhythm\tbreath\tvoice\tfatigue\n")
+
+	// Check if any chapter has analysis overlay
+	hasAnalysis := false
+	for _, signals := range report.LanguageLayerBreakdown {
+		if signals.Analysis != nil {
+			hasAnalysis = true
+			break
+		}
+	}
+
+	if hasAnalysis {
+		fmt.Fprintf(&b, "=== Statistical Baseline ===\n")
+	}
+	fmt.Fprintf(&b, "chapter\tpressure\trhythm\tbreath\tvoice\tfatigue\tsource\n")
 	chapters := make([]string, 0, len(report.LanguageLayerBreakdown))
 	for chapter := range report.LanguageLayerBreakdown {
 		chapters = append(chapters, chapter)
@@ -128,9 +151,39 @@ func formatLanguageDetail(report novel.NovelQualityReport) string {
 	sort.Slice(chapters, func(i, j int) bool { return languageChapterNumber(chapters[i]) < languageChapterNumber(chapters[j]) })
 	for _, chapter := range chapters {
 		signals := report.LanguageLayerBreakdown[chapter]
-		fmt.Fprintf(&b, "%s\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\n", chapter, signals.SentencePressure, signals.RhythmControl, signals.ParagraphBreath, signals.VoiceStability, signals.LanguageFatigue)
+		fmt.Fprintf(&b, "%s\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%s\n",
+			chapter, signals.SentencePressure, signals.RhythmControl,
+			signals.ParagraphBreath, signals.VoiceStability, signals.LanguageFatigue,
+			signals.Source)
 	}
+
+	if hasAnalysis {
+		fmt.Fprintf(&b, "\n=== Analysis Overlay ===\n")
+		fmt.Fprintf(&b, "chapter\tintent_pressure\trhythm_intent\tvoice_coherence\tpara_pacing\tfreshness\tnotes\n")
+		for _, chapter := range chapters {
+			signals := report.LanguageLayerBreakdown[chapter]
+			if signals.Analysis != nil {
+				fmt.Fprintf(&b, "%s\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%s\n",
+					chapter, signals.Analysis.IntentionalPressure, signals.Analysis.RhythmIntent,
+					signals.Analysis.VoiceCoherence, signals.Analysis.ParagraphPacing,
+					signals.Analysis.LanguageFreshness, signals.Analysis.AnalysisNotes)
+			} else {
+				fmt.Fprintf(&b, "%s\t-\t-\t-\t-\t-\t(no analysis)\n", chapter)
+			}
+		}
+	}
+
 	return b.String()
+}
+func formatLanguageAnalysis(report novel.NovelQualityReport) string {
+	var b strings.Builder
+	if report.StyleConsistency != nil {
+		fmt.Fprintf(&b, "Language Layer Score: %.2f\n", report.StyleConsistency.LanguageLayerScore)
+		fmt.Fprintf(&b, "Has Analysis Overlay: %v\n", report.StyleConsistency.HasAnalysis)
+		fmt.Fprintf(&b, "Overall Style Score: %.2f\n", report.StyleConsistency.OverallScore)
+	}
+	fmt.Fprintf(&b, "\n")
+	return b.String() + formatLanguageDetail(report)
 }
 
 func languageChapterNumber(key string) int {
@@ -462,6 +515,136 @@ func writeSoftGateTargetsSummary(b *strings.Builder, targets []novel.SoftGateTar
 	}
 }
 
+// residualCategoryFor maps a chart issue-type key to its ResidualCategory
+// bucket. Keys must match buildIssueCountPoints() in quality_evaluator.go.
+// Unknown keys fall through to prose_unresolved so any future issue type
+// shows up loudly until classified.
+func residualCategoryFor(issueType string) domainnovel.ResidualCategory {
+	switch issueType {
+	case "visibility_gaps", "bookkeeping_only_issues":
+		return domainnovel.ResidualBookkeepingUnclosed
+	case "unresolved_foreshadowing",
+		"unresolved_threads",
+		"orphaned_objects",
+		"cognitive_closure_gaps",
+		"never_reveal_fact_leaks",
+		"key_detail_coverage_gaps",
+		"meta_belief_drift",
+		"dramatic_irony_gaps",
+		"blocking_closure_findings",
+		"world_engine_critical",
+		"world_engine_warning":
+		return domainnovel.ResidualProseUnresolved
+	default:
+		return domainnovel.ResidualProseUnresolved
+	}
+}
+
+// writeResidualCategoryBreakdown appends the three-section residual
+// category breakdown below the flat Issue counts list. Section headers
+// use the wording mandated by v0.5.3 spec so dashboards/parsers can
+// detect them by exact match.
+//
+// Each section lists the issue-type bars that belong to that category;
+// the per-category totals row at the bottom prefers the report's own
+// ResidualCategoryCounts (populated from FinalAuditReport.CategoryCounts)
+// over the local re-derivation, so the CLI stays in sync with the JSON
+// payload when SubAgent A's per-gap Category field starts driving the
+// counts.
+func writeResidualCategoryBreakdown(b *strings.Builder, report novel.NovelQualityReport) {
+	groups := map[domainnovel.ResidualCategory][]domainnovel.IssueCountPoint{
+		domainnovel.ResidualProseUnresolved:     nil,
+		domainnovel.ResidualIntentionalChoice:   nil,
+		domainnovel.ResidualBookkeepingUnclosed: nil,
+	}
+	for _, point := range report.Charts.FinalAuditIssueBars {
+		if point.Count <= 0 {
+			continue
+		}
+		cat := residualCategoryFor(point.IssueType)
+		groups[cat] = append(groups[cat], point)
+	}
+
+	headers := []struct {
+		category domainnovel.ResidualCategory
+		label    string
+	}{
+		{domainnovel.ResidualProseUnresolved, "=== Prose Unresolved (must fix in prose) ==="},
+		{domainnovel.ResidualIntentionalChoice, "=== Intentional Choice (informational) ==="},
+		{domainnovel.ResidualBookkeepingUnclosed, "=== Bookkeeping Unclosed (drift, not reader-visible) ==="},
+	}
+
+	fmt.Fprintf(b, "\nResidual breakdown:\n")
+	for _, h := range headers {
+		fmt.Fprintf(b, "%s\n", h.label)
+		items := groups[h.category]
+		if len(items) == 0 {
+			fmt.Fprintf(b, "  - none\n")
+			continue
+		}
+		for _, p := range items {
+			fmt.Fprintf(b, "  - %s: %d\n", p.IssueType, p.Count)
+		}
+	}
+
+	fmt.Fprintf(b, "Residual category totals:\n")
+	totals := residualCategoryTotalsFromReport(report, groups)
+	for _, h := range headers {
+		fmt.Fprintf(b, "  - %s: %d\n", h.category, totals[h.category])
+	}
+}
+
+// residualCategoryTotalsFromReport prefers the FinalAuditReport-supplied
+// ResidualCategoryCounts (which reflects the per-gap Category field) over
+// the chart-derived breakdown; the chart bars are a fallback for older
+// JSON payloads that pre-date the residual_category_counts field.
+func residualCategoryTotalsFromReport(_ novel.NovelQualityReport, groups map[domainnovel.ResidualCategory][]domainnovel.IssueCountPoint) map[domainnovel.ResidualCategory]int {
+	totals := map[domainnovel.ResidualCategory]int{
+		domainnovel.ResidualProseUnresolved:     0,
+		domainnovel.ResidualIntentionalChoice:   0,
+		domainnovel.ResidualBookkeepingUnclosed: 0,
+	}
+	for cat, items := range groups {
+		sum := 0
+		for _, p := range items {
+			sum += p.Count
+		}
+		totals[cat] = sum
+	}
+	// We don't expose FinalAuditReport directly through NovelQualityReport
+	// today, so the chart-derived sum stays the source of truth here. The
+	// JSON payload still carries the authoritative residual_category_counts
+	// because the FinalAuditReport struct round-trips through the rewrite
+	// pipeline; see internal/domain/novel/final_audit.go recalculateStatus.
+	return totals
+}
+
+func formatHitMap(report novel.NovelQualityReport) string {
+	if report.ReaderHitMap == nil {
+		return "Reader Hit Map: not available (no chapters or reader data)\n"
+	}
+	return domainnovel.FormatHitMapShort(report.ReaderHitMap)
+}
+
+func formatEmbodiment(report novel.NovelQualityReport) string {
+	if report.EmbodimentDiagnosis == nil {
+		return "Embodiment Diagnosis: not available (no style data or chapters)\n"
+	}
+	return domainnovel.FormatEmbodimentDiagnosisShort(report.EmbodimentDiagnosis)
+}
+
+func formatInevitability(report novel.NovelQualityReport) string {
+	if report.InevitabilityMap == nil {
+		return "Inevitability Map: not available (no chapter definitions)\n"
+	}
+	return domainnovel.FormatInevitabilityMapShort(report.InevitabilityMap)
+}
+
+func formatMethodValidation(_ novel.NovelQualityReport) string {
+	r := domainnovel.BuildMethodValidationReport()
+	return r.JSON()
+}
+
 func formatSummary(report novel.NovelQualityReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Novel Quality Summary\n")
@@ -587,6 +770,7 @@ func formatSummary(report novel.NovelQualityReport) string {
 			fmt.Fprintf(&b, "  - %s: %d\n", point.IssueType, point.Count)
 		}
 	}
+	writeResidualCategoryBreakdown(&b, report)
 	if report.AffectiveQuality != nil {
 		affective := append([]novel.AudienceAffectiveReport(nil), report.AffectiveQuality.ChapterReports...)
 		sort.Slice(affective, func(i, j int) bool { return affectiveChapterScore(affective[i]) < affectiveChapterScore(affective[j]) })

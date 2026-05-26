@@ -56,6 +56,11 @@ type RevisionLoopArtifact struct {
 	// that at least one package could not be applied, but the remaining
 	// packages (if any) were processed normally.
 	FailedPackages []string `json:"failed_packages,omitempty"`
+	// PlanCorrections holds ChapterIntentPlan corrections generated from
+	// the same findings that produced prose revision packages. Corrections
+	// target the plan layer (silence budget, forbidden explanations, cashout
+	// requirements) rather than the prose layer.
+	PlanCorrections []ChapterIntentPlanCorrection `json:"plan_corrections,omitempty"`
 }
 
 type RevisionLoopItem struct {
@@ -107,8 +112,14 @@ func BuildRevisionLoopArtifact(report NovelQualityReport) *RevisionLoopArtifact 
 	if len(report.AestheticRevisionTasks) > 0 && report.ReaderSignals != nil && len(report.ReaderSignals.Findings) > 0 {
 		items = append(items, RevisionLoopItem{FindingSource: "MergedFinding", FindingType: "p3_p5_joint", GeneratedTask: "merged-reader-intent-queue", RerunTarget: "targeted_chapters", AfterDiff: baselineDecision(report.BaselineDiff), NextDecision: "rerun_specific_chapters", Provenance: "p3_reader+p5_intent"})
 	}
-	art := &RevisionLoopArtifact{Version: "revision_loop_v0", Deterministic: true, Items: items}
-	art.Summary = fmt.Sprintf("Revision loop: %d machine-consumable queue items", len(items))
+	planCorrections := BuildPlanCorrections(report)
+	art := &RevisionLoopArtifact{
+		Version:         "revision_loop_v0",
+		Deterministic:   true,
+		Items:           items,
+		PlanCorrections: planCorrections,
+	}
+	art.Summary = fmt.Sprintf("Revision loop: %d machine-consumable queue items, %d plan corrections", len(items), len(planCorrections))
 	return art
 }
 
@@ -149,6 +160,24 @@ func (a *RevisionLoopArtifact) ExecuteRevisionLoop(ctx context.Context, report N
 		}
 		paths = append(paths, path)
 	}
+
+	// Write plan correction files alongside revision packages.
+	for _, corr := range a.PlanCorrections {
+		if err := ctx.Err(); err != nil {
+			return paths, err
+		}
+		data, err := json.MarshalIndent(corr, "", "  ")
+		if err != nil {
+			return paths, err
+		}
+		fileName := fmt.Sprintf("plan-correction-%s-%s.json", corr.ChapterID, corr.CorrectionSource)
+		corrPath := filepath.Join(outDir, safeRevisionFileName(fileName))
+		if err := os.WriteFile(corrPath, data, 0644); err != nil {
+			return paths, err
+		}
+		paths = append(paths, corrPath)
+	}
+
 	return paths, nil
 }
 
@@ -517,12 +546,8 @@ func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int
 		decision := revisionLoopDiffDecision(diff)
 		switch decision {
 		case "regressed":
-			// Automatically restore chapter backups so prose
-			// is reverted to its pre-round state.
-			restored := restoreRevisionBackups(proseDir)
-			if restored > 0 {
-				log.Printf("[revision-loop] round %d: regressed — restored %d chapter backup(s)", round+1, restored)
-			}
+			// RerunAndCompare already restored chapter backups
+			// above — no secondary rollback needed.
 			// Do not continue to the next round.
 		case "improved":
 			// Continue — fall through to NextRound check.
@@ -623,6 +648,12 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 			continue
 		}
 
+		// Empty chapter text is a failure — cannot revise nothing.
+		if len(chapterText) == 0 {
+			failed = append(failed, pkgPath)
+			continue
+		}
+
 		switch mode {
 		case ModeDryRun:
 			// Print what would be done without touching files or the LLM.
@@ -638,11 +669,22 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 			fmt.Println(strings.Repeat("-", 60))
 
 		case ModeDirectApply:
-			// — backup before writing —
 			bakPath := chapterPath + ".bak"
-			if bakErr := os.WriteFile(bakPath, chapterText, 0644); bakErr != nil {
-				failed = append(failed, pkgPath)
-				continue
+			// Only create a backup once per chapter per batch. If a backup
+			// already exists (e.g. from an earlier package in the same batch
+			// targeting the same chapter), the original is preserved as the
+			// canonical pre-revision state.
+			if _, bakExists := os.Stat(bakPath); os.IsNotExist(bakExists) {
+				if bakErr := os.WriteFile(bakPath, chapterText, 0644); bakErr != nil {
+					failed = append(failed, pkgPath)
+					continue
+				}
+				// Verify the backup was written correctly.
+				if bakInfo, statErr := os.Stat(bakPath); statErr != nil || bakInfo.Size() == 0 {
+					failed = append(failed, pkgPath)
+					_ = os.Remove(bakPath)
+					continue
+				}
 			}
 
 			// Build the revision prompt and call the LLM.
@@ -659,6 +701,13 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 			// Write the revised text back to the chapter file.
 			if writeErr := os.WriteFile(chapterPath, []byte(revisedText), 0644); writeErr != nil {
 				failed = append(failed, pkgPath)
+				// Immediately restore from backup to prevent data loss from a
+				// partially written chapter file. Only restore if the backup
+				// exists (it may not for a later package in the same batch
+				// that inherited the backup from an earlier package).
+				if _, bakStat := os.Stat(bakPath); bakStat == nil {
+					_ = os.Rename(bakPath, chapterPath)
+				}
 			}
 
 		case ModeExternalWriter:

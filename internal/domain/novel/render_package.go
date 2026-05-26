@@ -109,6 +109,7 @@ type ChapterRenderPackage struct {
 	Chapter             ChapterDef
 	Contract            StoryContract
 	Snapshot            WorldStateSnapshot
+	IntentPlan          ChapterIntentPlan   // P6: chapter-level narrative intent (deterministic, pre-generation)
 	CharacterPairs      []CharacterPair
 	PreviousSummary     string
 	PreviousText        string
@@ -270,6 +271,9 @@ func (p *Plugin) buildChapterRenderPackage(n int, summaries string) ChapterRende
 		}
 	}
 
+	// P6: Build ChapterIntentPlan from contract + snapshot + chapter definition
+	pkg.IntentPlan = BuildChapterIntentPlan(ch, pkg.Contract, pkg.Snapshot, summaries)
+
 	return pkg
 }
 
@@ -383,6 +387,14 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	sections = append(sections, promptSection{
 		name: "StoryContractCore", content: contractBuilder.String(), priority: priorityCritical,
 	})
+
+	// CRITICAL: ChapterIntentPlan — what this chapter must accomplish
+	intentContent := buildIntentPlanSection(pkg)
+	if intentContent != "" {
+		sections = append(sections, promptSection{
+			name: "ChapterIntentPlan", content: intentContent, priority: priorityCritical,
+		})
+	}
 
 	// MEDIUM: ActiveThreads
 	if len(pkg.Contract.ActiveThreads) > 0 {
@@ -1094,6 +1106,69 @@ func buildDreamContextSection(pkg ChapterRenderPackage) string {
 			b.WriteString(fmt.Sprintf("%s [%s] %s\n", icon, beat.BeatType, beat.Message))
 		}
 		b.WriteString("以上为世界引擎修辞建议，作者保留完全的创作决定权。\n")
+	}
+
+	return b.String()
+}
+
+// buildIntentPlanSection renders the ChapterIntentPlan as a concise, actionable
+// prompt section. It is execution constraints, not another prose outline.
+func buildIntentPlanSection(pkg ChapterRenderPackage) string {
+	plan := pkg.IntentPlan
+	if plan.ChapterID == "" {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n=== ChapterIntentPlan：本章叙事意图 ===\n")
+	b.WriteString(fmt.Sprintf("- 章责（ChapterPurpose）：%s\n", plan.ChapterPurpose))
+	b.WriteString(fmt.Sprintf("- 选择理由：%s\n", plan.SceneSelectionReason))
+
+	if plan.PrimaryThread != "" {
+		b.WriteString(fmt.Sprintf("- 主线程：%s", plan.PrimaryThread))
+		if plan.SecondaryThread != "" {
+			b.WriteString(fmt.Sprintf(" / 次线程：%s", plan.SecondaryThread))
+		}
+		b.WriteString("\n")
+	}
+
+	if len(plan.EmotionalCashout) > 0 {
+		b.WriteString("- 本章必须兑现动作：\n")
+		for _, ec := range plan.EmotionalCashout {
+			b.WriteString(fmt.Sprintf("  · %s\n", ec))
+		}
+	}
+
+	if len(plan.ObjectAgenda) > 0 {
+		b.WriteString("- 物件编排：\n")
+		for _, oa := range plan.ObjectAgenda {
+			b.WriteString(fmt.Sprintf("  · %s：%s → %s（%s）\n", oa.Name, oa.CurrentStage, oa.TargetStage, oa.WhyNow))
+		}
+	}
+
+	if len(plan.MotifAgenda) > 0 {
+		b.WriteString("- 母题编排：\n")
+		for _, ma := range plan.MotifAgenda {
+			b.WriteString(fmt.Sprintf("  · %s：%s → %s（%s）\n", ma.Motif, ma.CurrentRole, ma.TargetRole, ma.WhyNow))
+		}
+	}
+
+	if len(plan.ReaderDelta) > 0 {
+		b.WriteString("- 读者新增认知：\n")
+		for _, rd := range plan.ReaderDelta {
+			b.WriteString(fmt.Sprintf("  · %s\n", rd))
+		}
+	}
+
+	if len(plan.ForbiddenExplanations) > 0 {
+		b.WriteString("- 禁止解释项：\n")
+		for _, fe := range plan.ForbiddenExplanations {
+			b.WriteString(fmt.Sprintf("  · %s\n", fe))
+		}
+	}
+
+	if len(plan.RevisionFocus) > 0 {
+		b.WriteString(fmt.Sprintf("- 修订边界：%s\n", strings.Join(plan.RevisionFocus, " / ")))
 	}
 
 	return b.String()
