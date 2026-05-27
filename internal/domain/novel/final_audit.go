@@ -544,14 +544,15 @@ func (r *FinalAuditReport) recalculateStatus() {
 	r.ResidualCategoryCounts = map[string]int{
 		string(ResidualProseUnresolved):     cc[ResidualProseUnresolved],
 		string(ResidualIntentionalChoice):   cc[ResidualIntentionalChoice],
-			string(ResidualBookkeepingUnclosed): cc[ResidualBookkeepingUnclosed],
-			string(ResidualMechanismFailure):    cc[ResidualMechanismFailure],
-		}
+		string(ResidualBookkeepingUnclosed): cc[ResidualBookkeepingUnclosed],
+		string(ResidualMechanismFailure):    cc[ResidualMechanismFailure],
+	}
 		r.Summary = fmt.Sprintf("%s\nresidual breakdown: prose_unresolved=%d, intentional_choice=%d, bookkeeping_unclosed=%d, mechanism_failure=%d",
+		r.Summary,
 		cc[ResidualProseUnresolved],
 		cc[ResidualIntentionalChoice],
-			cc[ResidualBookkeepingUnclosed],
-			cc[ResidualMechanismFailure])
+		cc[ResidualBookkeepingUnclosed],
+		cc[ResidualMechanismFailure])
 }
 
 // countIntentionalGapEntries totals all gap-struct entries tagged as
