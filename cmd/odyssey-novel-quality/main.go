@@ -129,8 +129,10 @@ func run(ctx context.Context, args []string) error {
 	case "diagnostic-config":
 		data = []byte(formatDiagnosticConfig())
 	case "calibration-report":
-		refLexicon := domainnovel.DefaultReferenceLexicon()
-		refThresholds := domainnovel.DefaultReferenceThresholds()
+		refLexicon, refThresholds, err := domainnovel.ResolveReferenceProfile(*referenceProfile)
+		if err != nil {
+			return fmt.Errorf("resolve reference profile: %w", err)
+		}
 		calReport, err := domainnovel.GenerateCalibrationReportFromQualityReport(*chaptersDir, refLexicon, &report, refThresholds)
 		if err != nil {
 			return fmt.Errorf("generate calibration report: %w", err)
