@@ -22,7 +22,7 @@ func (a *WorldEngineAdapter) runWorldEngineCLI(ctx context.Context, result inter
 	args = append(args, "--output-format", "json")
 
 	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
-	cmd.Dir = a.ProjectPath
+	a.configureCommand(cmd)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

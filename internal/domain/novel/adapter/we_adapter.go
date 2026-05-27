@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -21,6 +22,7 @@ type WorldEngineAdapter struct {
 	DBPath      string
 	ProjectPath string
 	Timeout     time.Duration
+	UVCacheDir  string // optional; falls back to ProjectPath/.cache/uv
 }
 
 func NewWorldEngineAdapter(dbPath, projectPath string, timeout time.Duration) *WorldEngineAdapter {
@@ -45,7 +47,10 @@ func (a *WorldEngineAdapter) withTimeout(ctx context.Context) (context.Context, 
 
 func (a *WorldEngineAdapter) configureCommand(cmd *exec.Cmd) {
 	cmd.Dir = a.ProjectPath
-	cacheDir := a.ProjectPath + "/.cache/uv"
+	cacheDir := a.UVCacheDir
+	if cacheDir == "" {
+		cacheDir = filepath.Join(a.ProjectPath, ".cache", "uv")
+	}
 	_ = os.MkdirAll(cacheDir, 0o755)
 	cmd.Env = append(os.Environ(), "UV_CACHE_DIR="+cacheDir)
 }

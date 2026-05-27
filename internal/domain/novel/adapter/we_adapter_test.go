@@ -28,6 +28,13 @@ func testWorldEngineProject(t *testing.T) string {
 	return project
 }
 
+// testUVCacheDir returns a temp directory for uv cache, avoiding writes to
+// the world-engine project tree which may not be writable.
+func testUVCacheDir(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "uv-cache")
+}
+
 // seedTempDB creates a temporary SQLite database with seed events via init_zhongyaowei.py.
 func seedTempDB(t *testing.T, project string) string {
 	t.Helper()
@@ -38,9 +45,7 @@ func seedTempDB(t *testing.T, project string) string {
 		"--db", dbPath,
 	)
 	cmd.Dir = project
-	cacheDir := filepath.Join(project, ".cache", "uv")
-	_ = os.MkdirAll(cacheDir, 0755)
-	cmd.Env = append(os.Environ(), "UV_CACHE_DIR="+cacheDir)
+	cmd.Env = append(os.Environ(), "UV_CACHE_DIR="+testUVCacheDir(t))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("seed temp DB: %v\noutput: %s", err, string(out))
