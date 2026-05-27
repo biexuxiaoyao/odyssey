@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -1617,7 +1616,6 @@ func mergeContext(base map[string]interface{}, add map[string]interface{}) map[s
 // configureWorldEngineCommand sets the working directory and cache env for a World Engine CLI command.
 func (p *Plugin) configureWorldEngineCommand(cmd *exec.Cmd) {
 	cmd.Dir = p.worldEngineProject
-	cacheDir := p.worldEngineProject + "/.cache/uv"
-	_ = os.MkdirAll(cacheDir, 0o755)
-	cmd.Env = append(os.Environ(), "UV_CACHE_DIR="+cacheDir)
+	// Only set UV_CACHE_DIR when explicitly configured; otherwise let uv use its default.
+	// Writing to world-engine/.cache/uv causes sandbox permission errors in tests.
 }

@@ -1570,7 +1570,7 @@ func TestNovelPlugin_Ch01RealLLM(t *testing.T) {
 		"--db", dbPath,
 	)
 	seedCmd.Dir = project
-	seedCmd.Env = append(os.Environ(), "UV_CACHE_DIR="+filepath.Join(project, ".cache", "uv"))
+	seedCmd.Env = append(os.Environ(), "UV_CACHE_DIR="+filepath.Join(t.TempDir(), "uv-cache"))
 	seedOut, err := seedCmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("seed world engine: %v\noutput: %s", err, string(seedOut))
@@ -1954,7 +1954,7 @@ func TestNovelPlugin_Integration_WorldEngineTempDB(t *testing.T) {
 		"--db", dbPath,
 	)
 	seedCmd.Dir = project
-	cacheDir := filepath.Join(project, ".cache", "uv")
+	cacheDir := filepath.Join(t.TempDir(), "uv-cache")
 	_ = os.MkdirAll(cacheDir, 0755)
 	seedCmd.Env = append(os.Environ(), "UV_CACHE_DIR="+cacheDir)
 	seedOut, err := seedCmd.CombinedOutput()
@@ -3209,7 +3209,7 @@ func TestP3BridgeIntegration(t *testing.T) {
 		"--db", dbPath,
 	)
 	seedCmd.Dir = project
-	cacheDir := filepath.Join(project, ".cache", "uv")
+	cacheDir := filepath.Join(t.TempDir(), "uv-cache")
 	_ = os.MkdirAll(cacheDir, 0755)
 	seedCmd.Env = append(os.Environ(), "UV_CACHE_DIR="+cacheDir)
 	seedOut, err := seedCmd.CombinedOutput()

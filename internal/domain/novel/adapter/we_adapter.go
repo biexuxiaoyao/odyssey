@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -47,12 +46,10 @@ func (a *WorldEngineAdapter) withTimeout(ctx context.Context) (context.Context, 
 
 func (a *WorldEngineAdapter) configureCommand(cmd *exec.Cmd) {
 	cmd.Dir = a.ProjectPath
-	cacheDir := a.UVCacheDir
-	if cacheDir == "" {
-		cacheDir = filepath.Join(a.ProjectPath, ".cache", "uv")
+	if a.UVCacheDir != "" {
+		_ = os.MkdirAll(a.UVCacheDir, 0o755)
+		cmd.Env = append(os.Environ(), "UV_CACHE_DIR="+a.UVCacheDir)
 	}
-	_ = os.MkdirAll(cacheDir, 0o755)
-	cmd.Env = append(os.Environ(), "UV_CACHE_DIR="+cacheDir)
 }
 
 func (a *WorldEngineAdapter) dbDir() string {
