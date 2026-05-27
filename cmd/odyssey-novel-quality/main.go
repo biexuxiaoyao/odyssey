@@ -26,7 +26,7 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("odyssey-novel-quality", flag.ContinueOnError)
 	chaptersDir := flags.String("chapters", ".odyssey-data/zhongyaowei/chapters", "directory containing ch01.txt ... ch25.txt")
 	output := flags.String("out", "", "output path for novel_quality_report.json; stdout when empty")
-	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, reader-panel-llm, language-analysis, hit-map, embodiment, inevitability, method-validation, calibration-report, or diagnostic-config")
+	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, reader-panel-llm, language-analysis, hit-map, embodiment, inevitability, method-validation, calibration-report, diagnostic-config, boundary-check")
 	beforePath := flags.String("before", "", "before novel_quality_report.json for baseline-diff")
 	afterPath := flags.String("after", "", "after novel_quality_report.json for baseline-diff")
 	archive := flags.Bool("archive", false, "write timestamped quality baseline archive")
@@ -128,6 +128,8 @@ func run(ctx context.Context, args []string) error {
 		data = []byte(formatLanguageAnalysis(report))
 	case "diagnostic-config":
 		data = []byte(formatDiagnosticConfig())
+	case "boundary-check":
+		data = []byte(domainnovel.FormatBoundaryCheck())
 	case "calibration-report":
 		refLexicon, refThresholds, err := domainnovel.ResolveReferenceProfile(*referenceProfile)
 		if err != nil {

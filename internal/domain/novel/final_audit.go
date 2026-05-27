@@ -1456,56 +1456,24 @@ func (p *Plugin) inlineWEFinalAudit() ([]CognitiveClosureGap, []NeverRevealFactL
 
 // checkCognitiveClosureGaps verifies that all cognitive gaps between characters
 // are properly closed by their expected resolution chapters.
+// Consumes the CognitiveClosureExpectation registry as the single source of truth.
 func (p *Plugin) checkCognitiveClosureGaps() []CognitiveClosureGap {
-	// Define expected cognitive closures from the story outline
-	expectedClosures := []struct {
-		gapID       string
-		description string
-		charA       string
-		charB       string
-		expectedCh  int
-	}{
-		{
-			gapID: "cg_song_letter", description: "宋晚不知道信是写给她的",
-			charA: "宋晚", charB: "江辞", expectedCh: 23,
-		},
-		{
-			gapID: "cg_song_prescription", description: "宋晚不知道药方是为她调的",
-			charA: "宋晚", charB: "江辞", expectedCh: 23,
-		},
-		{
-			gapID: "cg_song_station", description: "宋晚不知道江辞去了车站",
-			charA: "宋晚", charB: "江辞", expectedCh: 24,
-		},
-		{
-			gapID: "cg_song_wedding", description: "宋晚不知道江辞去了婚礼",
-			charA: "宋晚", charB: "江辞", expectedCh: 24,
-		},
-		{
-			gapID: "cg_song_medicine_box", description: "宋晚不知道药盒被当成苏念北送的",
-			charA: "宋晚", charB: "江辞", expectedCh: 24,
-		},
-		{
-			gapID: "cg_jiang_medicine_box", description: "江辞不知道药盒是宋晚送的",
-			charA: "江辞", charB: "宋晚", expectedCh: 24,
-		},
-	}
+	expectedClosures := GetCognitiveClosureExpectations()
 
 	var gaps []CognitiveClosureGap
 	chapterCount := len(p.chapters)
 
 	for _, ec := range expectedClosures {
-		if chapterCount >= ec.expectedCh {
+		if chapterCount >= ec.ExpectedClosureChapter {
 			// Chapter was generated — check if the gap was closed
-			// For inline check, verify the expected chapter text contains closure evidence
-			closed := p.isCognitiveGapClosedInline(ec.gapID, ec.expectedCh)
+			closed := p.isCognitiveGapClosedInline(ec.GapID, ec.ExpectedClosureChapter)
 			if !closed {
 				gaps = append(gaps, CognitiveClosureGap{
-					GapID:                  ec.gapID,
-					Description:            ec.description,
-					CharacterA:             ec.charA,
-					CharacterB:             ec.charB,
-					ExpectedClosureChapter: ec.expectedCh,
+					GapID:                  ec.GapID,
+					Description:            ec.Description,
+					CharacterA:             ec.CharacterA,
+					CharacterB:             ec.CharacterB,
+					ExpectedClosureChapter: ec.ExpectedClosureChapter,
 				})
 			}
 		}
@@ -1516,6 +1484,7 @@ func (p *Plugin) checkCognitiveClosureGaps() []CognitiveClosureGap {
 
 // isCognitiveGapClosedInline checks if a cognitive gap is closed by searching
 // for closure evidence in the corresponding chapter text.
+// Consumes CognitiveClosureKeywords from the registry as the single source of truth.
 func (p *Plugin) isCognitiveGapClosedInline(gapID string, expectedChapter int) bool {
 	idx := expectedChapter - 1
 	if idx < 0 || idx >= len(p.chapters) {
@@ -1523,17 +1492,8 @@ func (p *Plugin) isCognitiveGapClosedInline(gapID string, expectedChapter int) b
 	}
 	text := p.chapters[idx]
 
-	closureKeywords := map[string][]string{
-		"cg_song_letter":        {"信", "信封", "药方", "十六岁", "调的方子"},
-		"cg_song_prescription":  {"药方", "调", "她的体质", "加减"},
-		"cg_song_station":       {"车站", "柱子", "送她", "候车室"},
-		"cg_song_wedding":       {"婚礼", "酒店", "红包", "街对面", "淋雨"},
-		"cg_song_medicine_box":  {"药盒", "没拆", "六年", "署名"},
-		"cg_jiang_medicine_box": {"药盒", "没拆", "六年"},
-	}
-
-	keywords, ok := closureKeywords[gapID]
-	if !ok {
+	keywords := CognitiveClosureKeywords(gapID)
+	if keywords == nil {
 		return true // unknown gap, assume closed
 	}
 
