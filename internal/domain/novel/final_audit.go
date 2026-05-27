@@ -42,6 +42,7 @@ const (
 	ResidualProseUnresolved     ResidualCategory = "prose_unresolved"
 	ResidualIntentionalChoice   ResidualCategory = "intentional_choice"
 	ResidualBookkeepingUnclosed ResidualCategory = "bookkeeping_unclosed"
+	ResidualMechanismFailure    ResidualCategory = "mechanism_failure"
 )
 
 // CategorizePlotThread returns the residual category for a plot thread
@@ -89,6 +90,8 @@ func CategorizeResidualIssue(kind, key string) ResidualCategory {
 		return CategorizeObject(key)
 	case "foreshadowing":
 		return CategorizeForeshadowing(key)
+	case "mechanism_failure":
+		return ResidualMechanismFailure
 	default:
 		return ResidualProseUnresolved
 	}
@@ -541,13 +544,14 @@ func (r *FinalAuditReport) recalculateStatus() {
 	r.ResidualCategoryCounts = map[string]int{
 		string(ResidualProseUnresolved):     cc[ResidualProseUnresolved],
 		string(ResidualIntentionalChoice):   cc[ResidualIntentionalChoice],
-		string(ResidualBookkeepingUnclosed): cc[ResidualBookkeepingUnclosed],
-	}
-	r.Summary = fmt.Sprintf("%s\nresidual breakdown: prose_unresolved=%d, intentional_choice=%d, bookkeeping_unclosed=%d",
-		r.Summary,
+			string(ResidualBookkeepingUnclosed): cc[ResidualBookkeepingUnclosed],
+			string(ResidualMechanismFailure):    cc[ResidualMechanismFailure],
+		}
+		r.Summary = fmt.Sprintf("%s\nresidual breakdown: prose_unresolved=%d, intentional_choice=%d, bookkeeping_unclosed=%d, mechanism_failure=%d",
 		cc[ResidualProseUnresolved],
 		cc[ResidualIntentionalChoice],
-		cc[ResidualBookkeepingUnclosed])
+			cc[ResidualBookkeepingUnclosed],
+			cc[ResidualMechanismFailure])
 }
 
 // countIntentionalGapEntries totals all gap-struct entries tagged as
@@ -591,6 +595,7 @@ func (r *FinalAuditReport) CategoryCounts() map[ResidualCategory]int {
 		ResidualProseUnresolved:     0,
 		ResidualIntentionalChoice:   0,
 		ResidualBookkeepingUnclosed: 0,
+		ResidualMechanismFailure:    0,
 	}
 	tally := func(c ResidualCategory) {
 		if c == "" {
