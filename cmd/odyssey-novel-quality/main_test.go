@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/odyssey-ai/odyssey/examples/plugins/novel"
+	domainnovel "github.com/odyssey-ai/odyssey/internal/domain/novel"
 )
 
 func TestRunWritesQualityReport(t *testing.T) {
@@ -241,5 +242,179 @@ func TestRunWritesQualityReport(t *testing.T) {
 	}
 	if !strings.Contains(string(brief), "Chapter Repair Briefs") || !strings.Contains(string(brief), "Prompt:") || !strings.Contains(string(brief), "验收标准") {
 		t.Fatalf("unexpected brief output:\n%s", string(brief))
+	}
+}
+
+func TestRun_CalibrationReport_FromQualityReport(t *testing.T) {
+	tmpDir := t.TempDir()
+	chaptersDir := filepath.Join(tmpDir, "chapters")
+	artifactsDir := filepath.Join(tmpDir, "artifacts")
+	if err := os.MkdirAll(chaptersDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(chaptersDir, "ch01.txt"), []byte("他握着她的手，胸口隐隐作痛。"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chaptersDir, "ch02.txt"), []byte("命运注定遗憾，但是他知道这一切。"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	qualityReport := domainnovel.NovelQualityReport{
+		Version: "novel_quality_v0",
+		EmbodimentDiagnosis: &domainnovel.EmbodimentDiagnosisReport{
+			Version: "v0.8",
+			Chapters: []domainnovel.ChapterEmbodimentDiagnosis{
+				{
+					Chapter: 1,
+					Title:   "第一章",
+					DimensionScores: map[domainnovel.EmbodimentWeakness]float64{
+						domainnovel.WeakSomatic:       45.0,
+						domainnovel.WeakAction:        50.0,
+						domainnovel.WeakSensory:       55.0,
+						domainnovel.WeakEmbodiedPsych: 40.0,
+						domainnovel.WeakExplanation:   60.0,
+					},
+				},
+				{
+					Chapter: 2,
+					Title:   "第二章",
+					DimensionScores: map[domainnovel.EmbodimentWeakness]float64{
+						domainnovel.WeakSomatic:       30.0,
+						domainnovel.WeakAction:        35.0,
+						domainnovel.WeakSensory:       40.0,
+						domainnovel.WeakEmbodiedPsych: 25.0,
+						domainnovel.WeakExplanation:   70.0,
+					},
+				},
+			},
+		},
+		ReaderHitMap: &domainnovel.ReaderHitMap{
+			Version: "v0.7",
+			Chapters: []domainnovel.ChapterHitProfile{
+				{Chapter: 1, Title: "第一章", ReaderHitGap: 12.5},
+				{Chapter: 2, Title: "第二章", ReaderHitGap: 25.0},
+			},
+		},
+	}
+
+	reportPath := filepath.Join(tmpDir, "novel_quality_report.json")
+	reportData, err := json.MarshalIndent(qualityReport, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reportPath, reportData, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	outputPath := filepath.Join(tmpDir, "calibration_report.json")
+	args := []string{
+		"-chapters", chaptersDir,
+		"-quality-report", reportPath,
+		"-format", "calibration-report",
+		"-calibration-artifact-dir", artifactsDir,
+		"-out", outputPath,
+	}
+
+	if err := run(context.Background(), args); err != nil {
+		t.Fatalf("run failed: %v", err)
+	}
+
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("read output: %v", err)
+	}
+
+	var calReport domainnovel.CalibrationReport
+	if err := json.Unmarshal(outputData, &calReport); err != nil {
+		t.Fatalf("unmarshal calibration report: %v", err)
+	}
+
+	if calReport.ReferenceProfile != "zhongyaowei" {
+		t.Errorf("ReferenceProfile = %q, want zhongyaowei", calReport.ReferenceProfile)
+	}
+	if calReport.Lexicon == nil {
+		t.Error("expected non-nil Lexicon")
+	}
+	if calReport.Thresholds == nil {
+		t.Error("expected non-nil Thresholds")
+	}
+	if calReport.ScoreDistribution == nil {
+		t.Error("expected non-nil ScoreDistribution")
+	}
+}
+
+func TestRun_CalibrationReport_WritesArtifacts(t *testing.T) {
+	tmpDir := t.TempDir()
+	chaptersDir := filepath.Join(tmpDir, "chapters")
+	artifactsDir := filepath.Join(tmpDir, "artifacts")
+	if err := os.MkdirAll(chaptersDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(chaptersDir, "ch01.txt"), []byte("他握着她的手，胸口隐隐作痛。"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	qualityReport := domainnovel.NovelQualityReport{
+		Version: "novel_quality_v0",
+		EmbodimentDiagnosis: &domainnovel.EmbodimentDiagnosisReport{
+			Version: "v0.8",
+			Chapters: []domainnovel.ChapterEmbodimentDiagnosis{
+				{
+					Chapter: 1,
+					Title:   "第一章",
+					DimensionScores: map[domainnovel.EmbodimentWeakness]float64{
+						domainnovel.WeakSomatic:       45.0,
+						domainnovel.WeakAction:        50.0,
+						domainnovel.WeakSensory:       55.0,
+						domainnovel.WeakEmbodiedPsych: 40.0,
+						domainnovel.WeakExplanation:   60.0,
+					},
+				},
+			},
+		},
+		ReaderHitMap: &domainnovel.ReaderHitMap{
+			Version: "v0.7",
+			Chapters: []domainnovel.ChapterHitProfile{
+				{Chapter: 1, Title: "第一章", ReaderHitGap: 12.5},
+			},
+		},
+	}
+
+	reportPath := filepath.Join(tmpDir, "novel_quality_report.json")
+	reportData, err := json.MarshalIndent(qualityReport, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reportPath, reportData, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{
+		"-chapters", chaptersDir,
+		"-quality-report", reportPath,
+		"-format", "calibration-report",
+		"-calibration-artifact-dir", artifactsDir,
+	}
+
+	if err := run(context.Background(), args); err != nil {
+		t.Fatalf("run failed: %v", err)
+	}
+
+	for _, name := range []string{
+		"calibration.marker_lexicon.json",
+		"calibration.thresholds.json",
+		"calibration.report.json",
+	} {
+		path := filepath.Join(artifactsDir, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("artifact %s not written: %v", name, err)
+			continue
+		}
+		if len(data) == 0 {
+			t.Errorf("artifact %s is empty", name)
+		}
 	}
 }

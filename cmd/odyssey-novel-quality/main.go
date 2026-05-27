@@ -26,12 +26,15 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("odyssey-novel-quality", flag.ContinueOnError)
 	chaptersDir := flags.String("chapters", ".odyssey-data/zhongyaowei/chapters", "directory containing ch01.txt ... ch25.txt")
 	output := flags.String("out", "", "output path for novel_quality_report.json; stdout when empty")
-	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, reader-panel-llm, language-analysis, hit-map, embodiment, inevitability, or diagnostic-config")
+	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, reader-panel-llm, language-analysis, hit-map, embodiment, inevitability, method-validation, calibration-report, or diagnostic-config")
 	beforePath := flags.String("before", "", "before novel_quality_report.json for baseline-diff")
 	afterPath := flags.String("after", "", "after novel_quality_report.json for baseline-diff")
 	archive := flags.Bool("archive", false, "write timestamped quality baseline archive")
 	archiveDir := flags.String("archive-dir", "quality_baselines", "directory for timestamped quality baseline archives")
 	languageDetail := flags.Bool("language-detail", false, "append per-chapter language signal table")
+	qualityReport := flags.String("quality-report", "", "existing novel_quality_report.json for calibration-report; when empty, evaluate chapters")
+	calibrationArtifactDir := flags.String("calibration-artifact-dir", "", "directory to additionally write calibration artifacts")
+	referenceProfile := flags.String("reference-profile", "zhongyaowei", "reference calibration profile")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -43,17 +46,28 @@ func run(ctx context.Context, args []string) error {
 		return writeOutput(*output, []byte(formatBaselineDiff(novel.BuildPostRevisionBaselineDiff(before, after))))
 	}
 
-	chapters, err := readChapters(*chaptersDir)
-	if err != nil {
-		return err
+	var report novel.NovelQualityReport
+
+	// For calibration-report, load report from file when -quality-report is provided.
+	if *format == "calibration-report" && *qualityReport != "" {
+		var err error
+		report, err = readQualityReport(*qualityReport)
+		if err != nil {
+			return fmt.Errorf("read quality report: %w", err)
+		}
+	} else {
+		chapters, err := readChapters(*chaptersDir)
+		if err != nil {
+			return err
+		}
+		p := novel.NewPluginWithConfig(novel.Config{
+			Enhanced:     true,
+			ChapterCount: len(chapters),
+			Chapters:     novel.AllChapters,
+		})
+		p.LoadChaptersForQuality(chapters)
+		report = p.EvaluateLoadedNovelQuality(ctx)
 	}
-	p := novel.NewPluginWithConfig(novel.Config{
-		Enhanced:     true,
-		ChapterCount: len(chapters),
-		Chapters:     novel.AllChapters,
-	})
-	p.LoadChaptersForQuality(chapters)
-	report := p.EvaluateLoadedNovelQuality(ctx)
 	if *archive {
 		archivePath, err := writeQualityArchive(*archiveDir, *chaptersDir, report)
 		if err != nil {
@@ -114,6 +128,25 @@ func run(ctx context.Context, args []string) error {
 		data = []byte(formatLanguageAnalysis(report))
 	case "diagnostic-config":
 		data = []byte(formatDiagnosticConfig())
+	case "calibration-report":
+		refLexicon := domainnovel.DefaultReferenceLexicon()
+		refThresholds := domainnovel.DefaultReferenceThresholds()
+		calReport, err := domainnovel.GenerateCalibrationReportFromQualityReport(*chaptersDir, refLexicon, &report, refThresholds)
+		if err != nil {
+			return fmt.Errorf("generate calibration report: %w", err)
+		}
+		calReport.ReferenceProfile = *referenceProfile
+		jsonData, err := json.MarshalIndent(calReport, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal calibration report: %w", err)
+		}
+		data = jsonData
+		// Write artifacts when requested.
+		if *calibrationArtifactDir != "" {
+			if err := writeCalibrationArtifacts(*calibrationArtifactDir, calReport); err != nil {
+				return fmt.Errorf("write calibration artifacts: %w", err)
+			}
+		}
 	default:
 		return fmt.Errorf("unknown format %q", *format)
 	}
@@ -1148,4 +1181,48 @@ func firstNRevisionLoopItems(items []domainnovel.RevisionLoopItem, n int) []doma
 		return items
 	}
 	return items[:n]
+}
+
+// writeCalibrationArtifacts writes the three calibration artifact files:
+//
+//	calibration.marker_lexicon.json
+//	calibration.thresholds.json
+//	calibration.report.json
+func writeCalibrationArtifacts(dir string, report *domainnovel.CalibrationReport) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+
+	// 1. Marker lexicon
+	if report.Lexicon != nil {
+		data, err := json.MarshalIndent(report.Lexicon, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal lexicon: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "calibration.marker_lexicon.json"), data, 0644); err != nil {
+			return fmt.Errorf("write lexicon: %w", err)
+		}
+	}
+
+	// 2. Thresholds
+	if report.Thresholds != nil {
+		data, err := json.MarshalIndent(report.Thresholds, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal thresholds: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "calibration.thresholds.json"), data, 0644); err != nil {
+			return fmt.Errorf("write thresholds: %w", err)
+		}
+	}
+
+	// 3. Full report
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal report: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "calibration.report.json"), data, 0644); err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+
+	return nil
 }

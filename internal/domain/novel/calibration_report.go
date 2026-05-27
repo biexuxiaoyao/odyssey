@@ -16,11 +16,13 @@ type LexiconDiff struct {
 
 // CalibrationReport is the complete output of the calibration process.
 type CalibrationReport struct {
-	TargetDir      string                `json:"target_dir"`
-	Lexicon        *MarkerLexicon        `json:"extracted_lexicon"`
-	LexiconDiff    *LexiconDiff          `json:"lexicon_diff_vs_reference"`
-	Thresholds     *RecommendedThresholds `json:"recommended_thresholds"`
-	ThresholdDelta map[string]float64    `json:"threshold_delta_vs_reference"`
+	TargetDir         string                  `json:"target_dir"`
+	Lexicon           *MarkerLexicon          `json:"extracted_lexicon"`
+	LexiconDiff       *LexiconDiff            `json:"lexicon_diff_vs_reference"`
+	Thresholds        *RecommendedThresholds  `json:"recommended_thresholds"`
+	ThresholdDelta    map[string]float64      `json:"threshold_delta_vs_reference"`
+	ReferenceProfile  string                  `json:"reference_profile,omitempty"`
+	ScoreDistribution *ScoreDistributionInput `json:"score_distribution_input,omitempty"`
 }
 
 // GenerateCalibrationReport runs the full calibration pipeline for a new work:
@@ -81,4 +83,29 @@ func computeThresholdDelta(new, ref *RecommendedThresholds) map[string]float64 {
 	delta["EmbodiedPsychWeakThreshold"] = new.EmbodiedPsychWeakThreshold - ref.EmbodiedPsychWeakThreshold
 	delta["ExplanationWeakThreshold"] = new.ExplanationWeakThreshold - ref.ExplanationWeakThreshold
 	return delta
+}
+
+// GenerateCalibrationReportFromQualityReport is a convenience wrapper that
+// builds a ScoreDistributionInput from a NovelQualityReport, then delegates
+// to GenerateCalibrationReport.
+//
+// The ScoreDistributionInput is also attached to the returned CalibrationReport.
+func GenerateCalibrationReportFromQualityReport(
+	targetDir string,
+	existingLexicon *MarkerLexicon,
+	report *NovelQualityReport,
+	referenceThresholds *RecommendedThresholds,
+) (*CalibrationReport, error) {
+	distInput, err := BuildScoreDistributionFromQualityReport(report)
+	if err != nil {
+		return nil, err
+	}
+
+	calReport, err := GenerateCalibrationReport(targetDir, existingLexicon, distInput.DistributionMap(), referenceThresholds)
+	if err != nil {
+		return nil, err
+	}
+
+	calReport.ScoreDistribution = distInput
+	return calReport, nil
 }
