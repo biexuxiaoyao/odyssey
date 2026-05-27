@@ -516,6 +516,55 @@ func TestChapterValidator_MinWordsRejection(t *testing.T) {
 	}
 }
 
+func TestChapterValidator_MaxWordsRejection(t *testing.T) {
+	t.Parallel()
+
+	mockLLM := NewMockLLM()
+	mockLLM.BypassMinWords = false
+	p := NewPluginWithConfig(Config{
+		WordsPerBatch: 1000,
+		LLM:           mockLLM,
+		Chapters:      []ChapterDef{{Number: 1, WordTarget: 100}},
+	})
+	p.chapterNum = 1
+
+	v := &ChapterValidator{p: p}
+
+	// Helper: generates n Chinese characters (each = 1 "word" per wordSplit)
+	genChinese := func(n int) string {
+		var b strings.Builder
+		for i := 0; i < n; i++ {
+			b.WriteRune('字')
+		}
+		return b.String()
+	}
+
+	t.Run("within bounds passes", func(t *testing.T) {
+		p.chapterText = genChinese(120) // 120 <= 150 (100 * 1.5)
+		out, err := v.Validate(context.Background(), quality.ValidationInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !out.Passed {
+			t.Errorf("120 chars should pass (target=100, max=150): %s", out.Message)
+		}
+	})
+
+	t.Run("exceeds maxWords fails", func(t *testing.T) {
+		p.chapterText = genChinese(200) // 200 > 150 (100 * 1.5)
+		out, err := v.Validate(context.Background(), quality.ValidationInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Passed {
+			t.Error("200 chars should fail (target=100, max=150)")
+		}
+		if !strings.Contains(out.Message, "chapter too long") {
+			t.Errorf("expected 'chapter too long' in message, got: %s", out.Message)
+		}
+	})
+}
+
 func TestNovelPlugin_EnhancedCrashRecovery(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -968,13 +1017,17 @@ func TestNovelPlugin_QualityValidator(t *testing.T) {
 	})
 
 	t.Run("sufficient text passes", func(t *testing.T) {
-		v.p = &Plugin{WordsPerBatch: 100, chapterText: genTestText(50)}
+		// 50 chars < maxWords (150 = 100*1.5), > minWords (60) — but
+		// genTestText uses English "word" tokens (4 runes each), so 50 tokens = ~249 chars.
+		// With maxWords check added, use Chinese chars for accurate counting.
+		text := strings.Repeat("字", 80) // 80 chars, target=100, min=60, max=150
+		v.p = &Plugin{WordsPerBatch: 100, chapterText: text}
 		out, err := v.Validate(context.Background(), quality.ValidationInput{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !out.Passed {
-			t.Errorf("sufficient text should pass: %s", out.Message)
+			t.Errorf("80 chars should pass (target=100, min=60, max=150): %s", out.Message)
 		}
 	})
 
@@ -3493,4 +3546,57 @@ func nearMissIssues(t *testing.T, out quality.ValidationOutput) []string {
 		t.Fatalf("expected issue details, got %v", out.Details)
 	}
 	return issues
+}
+
+func TestBuildSegmentPrompt_AnchorInjection(t *testing.T) {
+	t.Parallel()
+
+	pkg := ChapterRenderPackage{
+		Chapter:  AllChapters[10], // ch11 "高三的走廊", WordTarget=10000
+		Contract: BuildStoryContract(AllChapters[10]),
+	}
+
+	basePrompt := "测试基础prompt"
+
+	t.Run("segment 1 has no anchor", func(t *testing.T) {
+		out := pkg.BuildSegmentPrompt(basePrompt, 1, 3, 3500, "")
+		if strings.Contains(out, "上一段末尾") {
+			t.Error("segment 1 should not contain anchor injection")
+		}
+		if !strings.Contains(out, "分段写作指令") {
+			t.Error("segment 1 should contain segment instructions")
+		}
+	})
+
+	t.Run("segment 2 injects anchor", func(t *testing.T) {
+		prevEnding := "她转身走了——这是最后一次，她在走廊这一头他在那一头，谁都没有走过去。"
+		out := pkg.BuildSegmentPrompt(basePrompt, 2, 3, 3500, prevEnding)
+		if !strings.Contains(out, "上一段末尾") {
+			t.Error("segment 2 should contain anchor injection header")
+		}
+		if !strings.Contains(out, prevEnding) {
+			t.Error("segment 2 should contain previous segment ending text")
+		}
+		if !strings.Contains(out, "不得重复或重写") {
+			t.Error("segment 2 should contain anti-drift instruction")
+		}
+	})
+
+	t.Run("segment 3 injects anchor", func(t *testing.T) {
+		prevEnding := "走廊长度约五十米——初中宝塔路上隔了五米，现在是五十米。"
+		out := pkg.BuildSegmentPrompt(basePrompt, 3, 3, 3000, prevEnding)
+		if !strings.Contains(out, "上一段末尾") {
+			t.Error("segment 3 should contain anchor injection header")
+		}
+		if !strings.Contains(out, prevEnding) {
+			t.Error("segment 3 should contain previous segment ending text")
+		}
+	})
+
+	t.Run("single segment has no anchor", func(t *testing.T) {
+		out := pkg.BuildSegmentPrompt(basePrompt, 1, 1, 5000, "")
+		if strings.Contains(out, "上一段末尾") {
+			t.Error("single segment should not contain anchor injection")
+		}
+	})
 }

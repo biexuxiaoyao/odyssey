@@ -13,13 +13,26 @@ go run ./cmd/odysseyctl --store .odyssey-data tasks           # list tasks
 go run ./cmd/odysseyctl --store .odyssey-data restore <tid> <cid>
 gofmt -w cmd internal examples               # format
 
-# Novel Plugin Tests
+# Novel Plugin Tests (test/validation only — NOT production generation)
 go test -v -run TestNovelPlugin_Mock ./examples/plugins/novel/   # all mock tests (27 tests)
 go test -v -run TestNovelPlugin_Ch01RealLLM ./examples/plugins/novel/  # real LLM (2-5min)
 go test -v -run TestNovelPlugin_QualityGate ./examples/plugins/novel/  # quality gate tests
 
-# Novel Plugin Run (25 chapters, file-LLM mode)
+# Novel Plugin Run (25 chapters, file-LLM mode — test only, NOT production)
 cd examples/plugins/novel && go test -v -run TestNovelPlugin_Full25Chapters -timeout 300s
+
+# Novel Generation — PRODUCTION ENTRY POINT (formal 25-chapter pipeline)
+# This is the ONLY correct way to generate a formal novel.
+# It uses IntegratedRuntime + WireUp + quality gate retry + knowledge layer + artifact store.
+go run ./cmd/odyssey-novel-generate                                    # default: API backend, .odyssey-data/zhongyaowei/
+go run ./cmd/odyssey-novel-generate -llm claude                        # Claude Code backend
+go run ./cmd/odyssey-novel-generate -output-dir .odyssey-data/my-novel # custom output dir
+go run ./cmd/odyssey-novel-generate -title "我的小说" -chapters 10     # custom title/chapter count
+go run ./cmd/odyssey-novel-generate -help                              # show all flags
+
+# Novel real-LLM integration test (outputs to /tmp/odyssey_full25/ — TEST ONLY, NOT PRODUCTION)
+# This bypasses IntegratedRuntime entirely. Do NOT use for formal novel generation.
+go test ./internal/domain/novel -run TestRunFull25RealLLM -timeout 3600s
 
 # World Engine DB (Docker)
 docker start postgres mysql neo4j           # four DB suite (pwd in Keychain: keychain://db-postgresql)

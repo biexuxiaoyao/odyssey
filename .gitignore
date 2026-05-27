@@ -2,11 +2,14 @@
 .env
 .env.*
 .claude/
+.codex-go-cache/
+.idea/
 *.log
 odyssey-novel-sim
 odyssey-server
 odyssey-stress-test
 odyssey-worker
+odyssey-novel-generate
 /odysseyctl
 /odyssey-novel-quality
 bin/

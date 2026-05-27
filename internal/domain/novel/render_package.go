@@ -976,7 +976,9 @@ func WordsPerSegment(wordTarget, segmentCount int) []int {
 
 // BuildSegmentPrompt appends segment-specific instructions to the base prompt.
 // segment is 1-indexed; wordsForSegment is the target word count for this segment.
-func (pkg ChapterRenderPackage) BuildSegmentPrompt(basePrompt string, segment, totalSegments, wordsForSegment int) string {
+// prevSegmentEnding is the last ~200 characters of the previous segment, used as an
+// explicit anchor to reduce segment drift (repetition, scene rewrite, tone shift).
+func (pkg ChapterRenderPackage) BuildSegmentPrompt(basePrompt string, segment, totalSegments, wordsForSegment int, prevSegmentEnding string) string {
 	var b strings.Builder
 	b.WriteString(basePrompt)
 
@@ -986,16 +988,21 @@ func (pkg ChapterRenderPackage) BuildSegmentPrompt(basePrompt string, segment, t
 	b.WriteString(fmt.Sprintf("这是第%d段 / 共%d段，本段目标字数：约%d字。\n",
 		segment, totalSegments, wordsForSegment))
 
+	// Inject previous segment ending as explicit anchor for continuity
+	if segment > 1 && prevSegmentEnding != "" {
+		b.WriteString("\n=== 上一段末尾（必须从此处精确承接，不得重复或重写） ===\n")
+		b.WriteString(fmt.Sprintf("上一段结尾的原文：\n```\n%s\n```\n", prevSegmentEnding))
+		b.WriteString("请从上一段结尾的事件/场景/情绪状态直接继续写，不要重新开头或复述已写内容。\n")
+	}
+
 	switch {
 	case segment == 1 && totalSegments > 1:
 		b.WriteString("请写出本章的开场部分：建立场景、引入角色状态、展开本章的第一个情感节拍。\n")
 		b.WriteString("段末可留下自然的叙事钩子（未完成的事件或悬念），以便下一段承接。\n")
 	case segment == totalSegments && totalSegments > 1:
 		b.WriteString("请写出本章的收尾部分：回收前面展开的情节线，完成本章的情感弧线。\n")
-		b.WriteString("段首应自然承接上一段结束时的状态（角色位置、情绪、时间）。\n")
 	default:
 		b.WriteString("请写出本章的中间部分：推进情节、深化角色互动、发展情感线索。\n")
-		b.WriteString("段首承接上一段结束时的状态，段末为下一段留下自然的过渡。\n")
 	}
 
 	b.WriteString(fmt.Sprintf("\n请仅输出本段正文（约%d字），不要添加章节标题或其他标记。\n", wordsForSegment))

@@ -560,8 +560,9 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 		// 分段生成：逐段调用 LLM 后合并
 		var sb strings.Builder
 		p.segmentTexts = nil // reset for current chapter
+		var prevSegmentEnding string // last ~200 chars of previous segment as anchor
 		for seg := 1; seg <= segments; seg++ {
-			segPrompt := p.renderPackage.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1])
+			segPrompt := p.renderPackage.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1], prevSegmentEnding)
 
 			segText, segErr := p.llm.Generate(ctx, segPrompt)
 			if segErr != nil {
@@ -573,6 +574,9 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 			if seg < segments {
 				sb.WriteString("\n\n")
 			}
+
+			// Capture last ~200 chars of this segment as anchor for the next segment
+			prevSegmentEnding = lastNRunes(segText, 200)
 
 			segWords := len([]rune(strings.ReplaceAll(segText, " ", "")))
 			fmt.Printf("  ✅ ch%02d 第%d/%d段: %d字\n", n, seg, segments, segWords)
@@ -926,12 +930,21 @@ func (v *ChapterValidator) Validate(_ context.Context, input quality.ValidationI
 		wordTarget = v.p.WordsPerBatch
 	}
 	minWords := int(float64(wordTarget) * 0.6)
+	maxWords := int(float64(wordTarget) * 1.5)
 
 	if wordCount < minWords {
 		return quality.ValidationOutput{
 			Passed: false, Score: 30, Weight: 1.0,
 			Message:  fmt.Sprintf("chapter too short: %d words (min %d)", wordCount, minWords),
 			Severity: quality.Error,
+		}, nil
+	}
+
+	if wordCount > maxWords {
+		return quality.ValidationOutput{
+			Passed: false, Score: 40, Weight: 1.0,
+			Message:  fmt.Sprintf("chapter too long: %d words (max %d, target %d)", wordCount, maxWords, wordTarget),
+			Severity: quality.Warn,
 		}, nil
 	}
 

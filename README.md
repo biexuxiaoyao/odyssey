@@ -54,6 +54,7 @@ cmd/
   odyssey-worker/       worker entry point
   odysseyctl/           local CLI
   odyssey-novel-sim/    novel pipeline simulator
+  odyssey-novel-generate/  formal novel generation CLI (production entry point)
   odyssey-stress-test/  stress-test utility
   write-prompts/        prompt-file generator for novel chapters
 internal/
@@ -98,6 +99,81 @@ The current integration points are:
 - Cognitive/forbidden-fact context injection before chapter generation.
 - Underwater event commit/audit paths.
 - Final audit checks for cognitive closure gaps and never-reveal fact leaks.
+
+## Novel Generation
+
+### Formal Production Entry Point
+
+To run a full 25-chapter novel generation with the complete pipeline
+(IntegratedRuntime, WireUp hooks, quality gates, knowledge layer, World Engine):
+
+```bash
+# Default: 25 chapters, DeepSeek API, output to .odyssey-data/zhongyaowei/
+go run ./cmd/odyssey-novel-generate
+
+# Custom output directory and LLM backend
+go run ./cmd/odyssey-novel-generate -output-dir .odyssey-data/my-novel -llm api
+
+# Claude Code backend
+go run ./cmd/odyssey-novel-generate -llm claude
+```
+
+Flags:
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-output-dir` | `.odyssey-data/zhongyaowei` | Output directory |
+| `-title` | `病怏怏的中药味` | Novel title |
+| `-author` | `Odyssey Novel Engine` | Author name |
+| `-chapters` | `25` | Number of chapters |
+| `-llm` | `api` | LLM backend: `api` (DeepSeek) or `claude` (Claude Code CLI) |
+| `-world-engine-project` | `$HOME/Projects/active/ai/world-engine` | World Engine project root |
+| `-world-engine-db` | `<output-dir>/world_engine.db` | World Engine SQLite DB path |
+
+The binary can also be built and installed:
+
+```bash
+go build -o /usr/local/bin/odyssey-novel-generate ./cmd/odyssey-novel-generate
+odyssey-novel-generate -output-dir .odyssey-data/zhongyaowei
+```
+
+### Test/Validation Entry Points (NOT production)
+
+These `go test` commands are for testing and validation only. They bypass the
+IntegratedRuntime pipeline (no WireUp hooks, no quality gate retry loop, no
+knowledge layer, no artifact store, no audit trail). Do NOT use these for
+formal novel generation — use `go run ./cmd/odyssey-novel-generate` instead.
+
+```bash
+# Real-LLM integration test — outputs to /tmp/odyssey_full25/
+# Bypasses IntegratedRuntime; uses direct LLM calls in a test function
+# This is the path that was accidentally used for the "病怏怏的中药味" production run
+go test ./internal/domain/novel -run TestRunFull25RealLLM -timeout 3600s
+
+# Mock-LLM fast tests — no real API calls
+go test ./examples/plugins/novel -run TestNovelPlugin_Mock
+
+# Full pre-release regression suite
+go test ./internal/domain/novel -timeout 600s
+```
+
+The demo/simulator under `cmd/odyssey-novel-sim` runs both a full generation and
+a crash-recovery simulation. It is a development tool, not the formal entry point.
+
+Key differences between formal generation and test paths:
+
+| Capability | `odyssey-novel-generate` (formal) | `TestRunFull25RealLLM` (test) |
+|-----------|-----------------------------------|-------------------------------|
+| Runtime | IntegratedRuntime | Direct plugin calls |
+| WireUp hooks | Yes (Enter/Exit/Transition) | No |
+| Quality gate retry | Yes (up to 3 retries) | No |
+| Knowledge layer | Yes (snapshots, versions) | No |
+| Artifact store | Yes (metadata, recovery) | No |
+| Audit trail | Yes | No |
+| Checkpoint/recovery | Yes | No |
+| Segment anchor injection | Yes | Yes (now) |
+| Output directory | `.odyssey-data/zhongyaowei/` | `/tmp/odyssey_full25/` |
+| POV cognitive context | Yes (WE QueryCognitiveContext) | Partial |
 
 ## Design Commitments
 

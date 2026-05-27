@@ -92,8 +92,9 @@ func TestRunFull25RealLLM(t *testing.T) {
 			// 分段生成：逐段调 LLM 后合并
 			t.Logf("  📦 分段生成 — %d字目标，拆为%d段", wordTarget, segments)
 			var sb strings.Builder
+			var prevEnding string
 			for seg := 1; seg <= segments; seg++ {
-				segPrompt := pkg.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1])
+				segPrompt := pkg.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1], prevEnding)
 
 				segCtx, segCancel := context.WithTimeout(ctx, 120*time.Second)
 				segText, segErr := llm.Generate(segCtx, segPrompt)
@@ -108,6 +109,8 @@ func TestRunFull25RealLLM(t *testing.T) {
 				if seg < segments {
 					sb.WriteString("\n\n")
 				}
+
+				prevEnding = lastNRunesInline(segText, 200)
 
 				segWords := len([]rune(strings.ReplaceAll(segText, " ", "")))
 				t.Logf("  ✅ ch%02d 第%d/%d段: %d字", ch, seg, segments, segWords)
@@ -262,4 +265,13 @@ func countChineseChars(chars []rune) int {
 		}
 	}
 	return n
+}
+
+// lastNRunesInline returns the last n runes of text (inline copy for test package).
+func lastNRunesInline(text string, n int) string {
+	runes := []rune(text)
+	if len(runes) <= n {
+		return text
+	}
+	return string(runes[len(runes)-n:])
 }

@@ -1,3 +1,13 @@
+// Package noveldomain — novel-writing domain logic and quality validators.
+//
+// TEST-ONLY FILE: The tests in this file are for validation and debugging
+// purposes. They are NOT the production entry point for full novel generation.
+//
+// For formal 25-chapter novel generation, use the production CLI:
+//
+//	go run ./cmd/odyssey-novel-generate
+//
+// See README.md § "Novel Generation" for full usage.
 package noveldomain
 
 import (
@@ -22,6 +32,10 @@ func skipUnlessRealLLM(t *testing.T) {
 	}
 }
 
+// TestRunFull25RealLLM is a TEST-ONLY real-LLM integration test. It bypasses
+// the IntegratedRuntime pipeline and generates chapters directly via the LLM
+// interface, outputting to /tmp/odyssey_full25/. This is NOT the production
+// entry point — use cmd/odyssey-novel-generate for formal generation.
 func TestRunFull25RealLLM(t *testing.T) {
 	skipUnlessRealLLM(t)
 	if testing.Short() {
@@ -98,8 +112,9 @@ func TestRunFull25RealLLM(t *testing.T) {
 			// 分段生成：逐段调 LLM 后合并
 			t.Logf("  📦 分段生成 — %d字目标，拆为%d段", wordTarget, segments)
 			var sb strings.Builder
+			var prevEnding string
 			for seg := 1; seg <= segments; seg++ {
-				segPrompt := pkg.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1])
+				segPrompt := pkg.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1], prevEnding)
 
 				segCtx, segCancel := context.WithTimeout(ctx, 120*time.Second)
 				segText, segErr := llm.Generate(segCtx, segPrompt)
@@ -114,6 +129,8 @@ func TestRunFull25RealLLM(t *testing.T) {
 				if seg < segments {
 					sb.WriteString("\n\n")
 				}
+
+				prevEnding = lastNRunes(segText, 200)
 
 				segWords := len([]rune(strings.ReplaceAll(segText, " ", "")))
 				t.Logf("  ✅ ch%02d 第%d/%d段: %d字", ch, seg, segments, segWords)
