@@ -26,7 +26,7 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("odyssey-novel-quality", flag.ContinueOnError)
 	chaptersDir := flags.String("chapters", ".odyssey-data/zhongyaowei/chapters", "directory containing ch01.txt ... ch25.txt")
 	output := flags.String("out", "", "output path for novel_quality_report.json; stdout when empty")
-	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, reader-panel-llm, language-analysis, hit-map, embodiment, or inevitability")
+	format := flags.String("format", "json", "output format: json, summary, revision, packages, weak-chapters, prompts, baseline-diff, brief, aesthetic, reader-panel, reader-panel-llm, language-analysis, hit-map, embodiment, inevitability, or diagnostic-config")
 	beforePath := flags.String("before", "", "before novel_quality_report.json for baseline-diff")
 	afterPath := flags.String("after", "", "after novel_quality_report.json for baseline-diff")
 	archive := flags.Bool("archive", false, "write timestamped quality baseline archive")
@@ -100,18 +100,20 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("marshal reader panel: %w", err)
 		}
-		case "aesthetic":
-			data = []byte(formatAesthetic(report))
-		case "hit-map":
-			data = []byte(formatHitMap(report))
-		case "embodiment":
-			data = []byte(formatEmbodiment(report))
-		case "inevitability":
-			data = []byte(formatInevitability(report))
-		case "method-validation":
-			data = []byte(formatMethodValidation(report))
-		case "language-analysis":
+	case "aesthetic":
+		data = []byte(formatAesthetic(report))
+	case "hit-map":
+		data = []byte(formatHitMap(report))
+	case "embodiment":
+		data = []byte(formatEmbodiment(report))
+	case "inevitability":
+		data = []byte(formatInevitability(report))
+	case "method-validation":
+		data = []byte(formatMethodValidation(report))
+	case "language-analysis":
 		data = []byte(formatLanguageAnalysis(report))
+	case "diagnostic-config":
+		data = []byte(formatDiagnosticConfig())
 	default:
 		return fmt.Errorf("unknown format %q", *format)
 	}
@@ -643,6 +645,21 @@ func formatInevitability(report novel.NovelQualityReport) string {
 func formatMethodValidation(_ novel.NovelQualityReport) string {
 	r := domainnovel.BuildMethodValidationReport()
 	return r.JSON()
+}
+
+func formatDiagnosticConfig() string {
+	params := domainnovel.GetDiagnosticConfig()
+	var b strings.Builder
+	fmt.Fprintf(&b, "=== Diagnostic Configuration ===\n")
+	seenDomain := ""
+	for _, p := range params {
+		if p.Domain != seenDomain {
+			fmt.Fprintf(&b, "# %s\n", p.Domain)
+			seenDomain = p.Domain
+		}
+		fmt.Fprintf(&b, "  %-25s %s\n", p.Name+":", p.Value)
+	}
+	return b.String()
 }
 
 func formatSummary(report novel.NovelQualityReport) string {
