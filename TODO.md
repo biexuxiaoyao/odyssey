@@ -1,6 +1,6 @@
 # Odyssey Novel Plugin — 工作状态与待办
 
-> 更新：2026-05-27（v1.0 方法验证已完成；v0.5.4→v1.0 阶段总结文档已落地）
+> 更新：2026-05-27（v1.0.1 工程稳定化完成：阈值集中、cross-file 去重、边界测试补充）
 > 版本：v1.0（方法验证 — 三阶能力分类与可复现性评估）
 > 范围：中药味小说生成管线（P3/P4/P5 + ReaderHitMap 诊断层 + Method Validation）
 > 用途：供 CC、Cursor、Hermes 等工具交叉审阅与复合操作
@@ -11,8 +11,25 @@
 
 > 最新验收：`v1.0` — 12/12 method validation tests PASS + `go test ./...` 全绿
 > v0.7 Reader Hit Map + v0.8 语言体感 + v0.9 Inevitability Map + v1.0 方法验证已完成验收
-> 当前阶段: v1.0 方法验证完成
+> 当前阶段: v1.0.1 工程稳定化完成
 > 下一阶段: 跨题材验证（second validation target 推进）
+>
+> ## v1.0.1 工程稳定化（2026-05-27）
+>
+> ### 变更清单
+>
+> - **工程加固清单文档**：新增 `docs/v101-hardening-checklist.md`，覆盖六大加固方向（内容资产版本化、阈值与参数治理、单一事实源、方法边界治理、校准流程固化、人工审阅接口），一/二级优先级排序，三个短期拆分包（Asset Governance / Threshold Governance / Source of Truth）
+> - **阈值集中**（`diagnostic_constants.go`）：`gapThreshold`（reader_hit_map.go 局部 var → 包级 const）、`fatalismScoreThreshold` / `fatalismWeakThreshold`（inevitability_map.go 硬编码 60/50 → 命名 const）
+> - **cross-file 去重**：`knownIronyChapters`（此前在 reader_hit_map.go 定义内联 map，在 inevitability_map.go 重复声明为包级 var）→ 统一在 `diagnostic_constants.go` 定义，两处引用
+> - **边界测试**：`diagnostic_constants_test.go`（阈值范围校验、irony chapter 跨文件一致性验证）+ 所有 4 个诊断 formatter 的 nil 输入测试
+> - **nil 安全检查**：`FormatHitMapShort` 补上 nil guard（此前唯一缺失的 formatter nil 保护）
+> - **格式修复**：`cmd/odyssey-novel-quality/main.go` language-analysis case body 缩进修复
+>
+> ### 不包含
+>
+> - `volFactor` 系数（read_hit_map.go 0.12 vs inevitability_map.go 0.15 是语义不同，非一致性问题）
+> - `bodyPainMarkers` / `abstractTragedyMarkers` / `embodimentSensoryMarkers`（同文件引用，无需 cross-file 提取）
+> - 运行时核心变更 / FSM 变更 / 业务逻辑变更
 
 ### 核心指标（2026-05-26 基线 — v0.5.4 Phase 3 完成后）
 
