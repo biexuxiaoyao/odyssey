@@ -39,33 +39,23 @@ const (
 
 // ChapterEmbodimentDiagnosis captures the per-chapter embodiment breakdown.
 type ChapterEmbodimentDiagnosis struct {
-	Chapter           int                          `json:"chapter"`
-	Title             string                       `json:"title"`
-	HitGap            float64                      `json:"hit_gap"`
-	EmbodimentScore   float64                      `json:"embodiment_score"`
+	Chapter           int                            `json:"chapter"`
+	Title             string                         `json:"title"`
+	HitGap            float64                        `json:"hit_gap"`
+	EmbodimentScore   float64                        `json:"embodiment_score"`
 	DimensionScores   map[EmbodimentWeakness]float64 `json:"dimension_scores"`
-	WeakestDimensions []EmbodimentWeakness          `json:"weakest_dimensions"`
-	RepairFocus       []string                     `json:"repair_focus"`
-	RepairPriority    int                          `json:"repair_priority"`
+	WeakestDimensions []EmbodimentWeakness           `json:"weakest_dimensions"`
+	RepairFocus       []string                       `json:"repair_focus"`
+	RepairPriority    int                            `json:"repair_priority"`
 }
 
 // EmbodimentDiagnosisReport is the chapter-level language embodiment view.
 type EmbodimentDiagnosisReport struct {
-	Version         string                        `json:"version"`
-	Chapters        []ChapterEmbodimentDiagnosis  `json:"chapters"`
-	PriorityRepairs []ChapterEmbodimentDiagnosis  `json:"priority_repairs"`
-	Summary         string                        `json:"summary"`
+	Version         string                       `json:"version"`
+	Chapters        []ChapterEmbodimentDiagnosis `json:"chapters"`
+	PriorityRepairs []ChapterEmbodimentDiagnosis `json:"priority_repairs"`
+	Summary         string                       `json:"summary"`
 }
-
-// ── Dimension thresholds ─────────────────────────────────────────────
-
-const (
-	somaticWeakThreshold       = 30.0
-	actionWeakThreshold        = 30.0
-	sensoryWeakThreshold       = 30.0
-	embodiedPsychWeakThreshold = 30.0
-	explanationWeakThreshold   = 50.0
-)
 
 // ── Dimension computation ────────────────────────────────────────────
 
@@ -136,13 +126,6 @@ func computeActionFromProse(prose string) float64 {
 	rawDensity := bodyCount / runeCount * 1000
 	score := math.Min(100, rawDensity*20)
 	return score
-}
-
-// computeSensoryFromProse estimates sensory density from sensory marker frequency.
-var embodimentSensoryMarkers = []string{
-	"看", "见", "听", "闻", "味", "香", "臭",
-	"冷", "热", "暖", "凉", "暗", "光", "影",
-	"声音", "安静", "沉默", "气味", "味道",
 }
 
 func countSensoryMarkers(prose string) int {

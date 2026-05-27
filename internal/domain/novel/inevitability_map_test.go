@@ -357,6 +357,16 @@ func TestFormatInevitabilityMapShort(t *testing.T) {
 	}
 }
 
+func TestFormatInevitabilityMapShort_Nil(t *testing.T) {
+	output := FormatInevitabilityMapShort(nil)
+	if output == "" {
+		t.Fatal("expected non-empty output for nil input")
+	}
+	if !strings.Contains(output, "no data") {
+		t.Errorf("expected 'no data' message for nil, got %q", output)
+	}
+}
+
 func TestComputeCausalCentrality_Exported(t *testing.T) {
 	t.Run("resolved thread gets highest weight", func(t *testing.T) {
 		ch := ChapterDef{Number: 1, VolumeNum: 1,

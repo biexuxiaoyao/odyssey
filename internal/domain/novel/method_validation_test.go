@@ -272,3 +272,13 @@ func TestMethodValidation_Smoke(t *testing.T) {
 		t.Errorf("expected at most 50 total capabilities/assumptions, got %d (too many?)", total)
 	}
 }
+
+func TestFormatMethodValidationShort_Nil(t *testing.T) {
+	output := FormatMethodValidationShort(nil)
+	if output == "" {
+		t.Fatal("expected non-empty output for nil input")
+	}
+	if !strings.Contains(output, "no data") {
+		t.Errorf("expected 'no data' message for nil, got %q", output)
+	}
+}

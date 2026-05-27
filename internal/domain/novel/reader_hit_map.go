@@ -30,60 +30,48 @@ const readerHitMapVersion = "v0.7"
 type HitCategory string
 
 const (
-	HitPainPoint      HitCategory = "pain_point"       // 发疼点
-	HitDelayedHit     HitCategory = "delayed_hit"      // 延迟命中点
-	HitImmersionBreak HitCategory = "immersion_break"  // 出戏点
+	HitPainPoint      HitCategory = "pain_point"      // 发疼点
+	HitDelayedHit     HitCategory = "delayed_hit"     // 延迟命中点
+	HitImmersionBreak HitCategory = "immersion_break" // 出戏点
 )
 
 // ChapterHitProfile captures how well a chapter embodies tragedy vs
 // explains it. The key metric is ReaderHitGap: the distance between what
 // a chapter SHOULD deliver emotionally and what it actually delivers.
 type ChapterHitProfile struct {
-	Chapter           int          `json:"chapter"`
-	Title             string       `json:"title"`
-	Score             float64      `json:"score"`
-	TragedyEmbodiment float64      `json:"tragedy_embodiment"`
-	PainSignalDensity float64      `json:"pain_signal_density"`
-	ExplanationRatio  float64      `json:"explanation_ratio"`
-	ExpectedWeight    float64      `json:"expected_weight"`
-	ReaderHitGap      float64      `json:"reader_hit_gap"`
+	Chapter           int           `json:"chapter"`
+	Title             string        `json:"title"`
+	Score             float64       `json:"score"`
+	TragedyEmbodiment float64       `json:"tragedy_embodiment"`
+	PainSignalDensity float64       `json:"pain_signal_density"`
+	ExplanationRatio  float64       `json:"explanation_ratio"`
+	ExpectedWeight    float64       `json:"expected_weight"`
+	ReaderHitGap      float64       `json:"reader_hit_gap"`
 	HitTypesPresent   []HitCategory `json:"hit_types_present"`
 	HitTypesMissing   []HitCategory `json:"hit_types_missing"`
-	GapAnalysis       string       `json:"gap_analysis,omitempty"`
+	GapAnalysis       string        `json:"gap_analysis,omitempty"`
 }
 
 // ReaderHitMap is the chapter-level reader-hit view.
 // It answers: which chapters hurt, which don't, and why.
 type ReaderHitMap struct {
-	Version               string               `json:"version"`
-	Chapters              []ChapterHitProfile   `json:"chapters"`
-	EmotionalWeakChapters []ChapterHitProfile   `json:"emotional_weak_chapters"`
-	SortByHitGap          []int                `json:"sort_by_hit_gap"`
+	Version               string              `json:"version"`
+	Chapters              []ChapterHitProfile `json:"chapters"`
+	EmotionalWeakChapters []ChapterHitProfile `json:"emotional_weak_chapters"`
+	SortByHitGap          []int               `json:"sort_by_hit_gap"`
 }
 
 // ── Expected weight ────────────────────────────────────────────────
-
-var beatTypeWeight = map[string]float64{
-	"meeting":        30, // 初遇 — light by design
-	"resonance":      40, // 共鸣 — warming
-	"undercurrent":   50, // 暗流 — quiet weight
-	"warmth":         35, // 温暖 — lighter
-	"first_retreat":  55, // 第一次退缩 — first real pain
-	"decisive_miss":  80, // 决定性错过 — should hit hard
-	"pretend_normal": 45, // 假装正常 — tension without release
-	"separate_lives": 55, // 平行生活 — chronic ache
-	"look_back":      70, // 回望 — quiet devastation
-	"second_retreat": 70, // 第二次退缩 — confirming loss
-	"release":        65, // 释放/揭示 — catharsis
-}
-
+	// beatTypeWeight is defined in diagnostic_constants.go.
 func computeExpectedWeight(ch ChapterDef) float64 {
 	weight := beatTypeWeight[ch.BeatType]
 	if weight == 0 {
 		weight = 50
 	}
 	// Later volumes carry heavier expectations.
-	volFactor := 1.0 + float64(ch.VolumeNum-1)*0.12
+	// volFactor=0.12 — emotional weight escalation per volume (lower than
+	// inevitability because hit map measures reader pain, not structural weight).
+	volFactor := 1.0 + float64(ch.VolumeNum-1)*expectedWeightVolFactor
 	// Chapters that resolve plot threads should hit harder.
 	resolvedCount := 0
 	for _, pt := range ch.PlotThreads {
@@ -98,28 +86,8 @@ func computeExpectedWeight(ch ChapterDef) float64 {
 	return result
 }
 
-// ── Pain signal detection ──────────────────────────────────────────
-
-// bodyPainMarkers signal embodied physical/emotional pain in prose.
-// These anchor tragedy in the body rather than in abstractions.
-var bodyPainMarkers = []string{
-	"疼", "痛", "按", "胸口", "心口", "咳", "喘", "呼吸",
-	"握", "攥", "手指", "掌心", "眼眶", "眼泪", "低头",
-	"转身", "停住", "发冷", "发热", "喉咙", "肩膀",
-	"淋", "雨",
-}
-
-// abstractTragedyMarkers signal explaining tragedy rather than embodying it.
-// High density of these = the prose TELLS about tragedy instead of making
-// the reader feel it.
-var abstractTragedyMarkers = []string{
-	"其实", "虽然", "但是", "可是", "然而",
-	"命运", "注定", "遗憾", "难过", "悲伤",
-	"如果", "要是", "假如",
-	"想", "觉得", "感到",
-	"知道", "明白", "理解", "以为", "认为",
-}
-
+	// ── Pain signal detection ──────────────────────────────────────────
+	// bodyPainMarkers and abstractTragedyMarkers are defined in diagnostic_constants.go.
 func countBodyPainMarkers(prose string) int {
 	c := 0
 	for _, m := range bodyPainMarkers {
@@ -269,12 +237,8 @@ func detectHitCategories(ch ChapterDef, prose string, report *StyleConsistencyRe
 			break
 		}
 	}
-	if !hasDelayed {
-		// Chapters known to carry dramatic irony (reader knows more).
-		ironyChapters := map[int]bool{5: true, 11: true, 12: true, 19: true, 24: true}
-		if ironyChapters[ch.Number] {
-			hasDelayed = true
-		}
+	if !hasDelayed && knownIronyChapters[ch.Number] {
+		hasDelayed = true
 	}
 	if hasDelayed {
 		present = append(present, HitDelayedHit)
@@ -372,8 +336,6 @@ func BuildReaderHitMap(report NovelQualityReport, defs []ChapterDef, chapterText
 		}
 	}
 
-	gapThreshold := 15.0
-
 	for i, ch := range defs {
 		prose := ""
 		if i < len(chapterTexts) {
@@ -445,6 +407,9 @@ func BuildReaderHitMap(report NovelQualityReport, defs []ChapterDef, chapterText
 // FormatHitMapShort returns a human-readable summary of the reader hit map
 // suitable for CLI output.
 func FormatHitMapShort(m *ReaderHitMap) string {
+	if m == nil {
+		return "Reader Hit Map: no data\n"
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Reader Hit Map (%s)\n", m.Version)
 	fmt.Fprintf(&b, "All chapters sorted by hit gap (worst first):\n")

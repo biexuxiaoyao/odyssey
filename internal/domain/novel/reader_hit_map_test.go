@@ -310,27 +310,27 @@ func TestBuildReaderHitMap(t *testing.T) {
 		StyleConsistency: &StyleConsistencyReview{
 			ChapterReports: []StyleConsistencyReport{
 				{
-					Chapter:               1,
-					SomaticDensity:        0.05,
-					SensoryDensity:        0.08,
-					ActionDensity:         0.1,
-					LanguageFatigue:       0.1,
+					Chapter:                1,
+					SomaticDensity:         0.05,
+					SensoryDensity:         0.08,
+					ActionDensity:          0.1,
+					LanguageFatigue:        0.1,
 					NarrativeDistanceDrift: 0.1,
 				},
 				{
-					Chapter:               14,
-					SomaticDensity:        0.02,
-					SensoryDensity:        0.05,
-					ActionDensity:         0.04,
-					LanguageFatigue:       0.3,
+					Chapter:                14,
+					SomaticDensity:         0.02,
+					SensoryDensity:         0.05,
+					ActionDensity:          0.04,
+					LanguageFatigue:        0.3,
 					NarrativeDistanceDrift: 0.2,
 				},
 				{
-					Chapter:               19,
-					SomaticDensity:        0.15,
-					SensoryDensity:        0.2,
-					ActionDensity:         0.12,
-					LanguageFatigue:       0.08,
+					Chapter:                19,
+					SomaticDensity:         0.15,
+					SensoryDensity:         0.2,
+					ActionDensity:          0.12,
+					LanguageFatigue:        0.08,
 					NarrativeDistanceDrift: 0.05,
 				},
 			},
@@ -548,4 +548,14 @@ func containsHitCategory(slice []HitCategory, target HitCategory) bool {
 		}
 	}
 	return false
+}
+
+func TestFormatHitMapShort_Nil(t *testing.T) {
+	output := FormatHitMapShort(nil)
+	if output == "" {
+		t.Fatal("expected non-empty output for nil input")
+	}
+	if output != "Reader Hit Map: no data\n" {
+		t.Errorf("expected nil message, got %q", output)
+	}
 }

@@ -9,11 +9,11 @@ func TestEmbodimentDiagnosis_DimensionScores(t *testing.T) {
 	t.Run("dimension scores from style report", func(t *testing.T) {
 		ch := ChapterDef{Number: 1, Title: "test"}
 		report := &StyleConsistencyReport{
-			SomaticDensity:       0.25,
-			ActionDensity:        0.20,
-			SensoryDensity:       0.15,
-			PsychologicalDensity: 0.30,
-			LanguageFatigue:      0.1,
+			SomaticDensity:         0.25,
+			ActionDensity:          0.20,
+			SensoryDensity:         0.15,
+			PsychologicalDensity:   0.30,
+			LanguageFatigue:        0.1,
 			NarrativeDistanceDrift: 0.1,
 		}
 		scores := computeEmbodimentDimensionScores(ch, "", report)
@@ -39,11 +39,11 @@ func TestEmbodimentDiagnosis_DimensionScores(t *testing.T) {
 	t.Run("low densities produce weak scores", func(t *testing.T) {
 		ch := ChapterDef{Number: 1, Title: "test"}
 		report := &StyleConsistencyReport{
-			SomaticDensity:       0.05,
-			ActionDensity:        0.04,
-			SensoryDensity:       0.03,
-			PsychologicalDensity: 0.01, // below 0.02 threshold, triggers else branch = 50
-			LanguageFatigue:      0.5,
+			SomaticDensity:         0.05,
+			ActionDensity:          0.04,
+			SensoryDensity:         0.03,
+			PsychologicalDensity:   0.01, // below 0.02 threshold, triggers else branch = 50
+			LanguageFatigue:        0.5,
 			NarrativeDistanceDrift: 0.4,
 		}
 		scores := computeEmbodimentDimensionScores(ch, "", report)
@@ -111,11 +111,11 @@ func TestEmbodimentDiagnosis_WeakestDimensions(t *testing.T) {
 
 	t.Run("identifies multiple weak sorted by severity", func(t *testing.T) {
 		scores := map[EmbodimentWeakness]float64{
-			WeakSomatic:       25,  // below 30 by 5
-			WeakAction:        10,  // below 30 by 20 — worst
-			WeakSensory:       60,  // ok
-			WeakEmbodiedPsych: 20,  // below 30 by 10
-			WeakExplanation:   40,  // below 50 by 10
+			WeakSomatic:       25, // below 30 by 5
+			WeakAction:        10, // below 30 by 20 — worst
+			WeakSensory:       60, // ok
+			WeakEmbodiedPsych: 20, // below 30 by 10
+			WeakExplanation:   40, // below 50 by 10
 		}
 		weak := identifyWeakestDimensions(scores)
 		if len(weak) != 4 {
@@ -183,30 +183,30 @@ func TestEmbodimentDiagnosis_PriorityOrdering(t *testing.T) {
 	review := &StyleConsistencyReview{
 		ChapterReports: []StyleConsistencyReport{
 			{
-				Chapter:               1,
-				SomaticDensity:        0.40,
-				ActionDensity:         0.35,
-				SensoryDensity:        0.30,
-				PsychologicalDensity:  0.20,
-				LanguageFatigue:       0.05,
+				Chapter:                1,
+				SomaticDensity:         0.40,
+				ActionDensity:          0.35,
+				SensoryDensity:         0.30,
+				PsychologicalDensity:   0.20,
+				LanguageFatigue:        0.05,
 				NarrativeDistanceDrift: 0.05,
 			},
 			{
-				Chapter:               14,
-				SomaticDensity:        0.08,
-				ActionDensity:        0.06,
-				SensoryDensity:        0.04,
-				PsychologicalDensity:  0.25,
-				LanguageFatigue:       0.4,
+				Chapter:                14,
+				SomaticDensity:         0.08,
+				ActionDensity:          0.06,
+				SensoryDensity:         0.04,
+				PsychologicalDensity:   0.25,
+				LanguageFatigue:        0.4,
 				NarrativeDistanceDrift: 0.3,
 			},
 			{
-				Chapter:               19,
-				SomaticDensity:        0.12,
-				ActionDensity:        0.10,
-				SensoryDensity:        0.08,
-				PsychologicalDensity:  0.18,
-				LanguageFatigue:       0.3,
+				Chapter:                19,
+				SomaticDensity:         0.12,
+				ActionDensity:          0.10,
+				SensoryDensity:         0.08,
+				PsychologicalDensity:   0.18,
+				LanguageFatigue:        0.3,
 				NarrativeDistanceDrift: 0.2,
 			},
 		},
@@ -293,12 +293,12 @@ func TestEmbodimentDiagnosis_AllStrongDimensions(t *testing.T) {
 	review := &StyleConsistencyReview{
 		ChapterReports: []StyleConsistencyReport{
 			{
-				Chapter:               1,
-				SomaticDensity:        0.50,
-				ActionDensity:         0.50,
-				SensoryDensity:        0.50,
-				PsychologicalDensity:  0.30,
-				LanguageFatigue:       0.05,
+				Chapter:                1,
+				SomaticDensity:         0.50,
+				ActionDensity:          0.50,
+				SensoryDensity:         0.50,
+				PsychologicalDensity:   0.30,
+				LanguageFatigue:        0.05,
 				NarrativeDistanceDrift: 0.05,
 			},
 		},
@@ -321,12 +321,12 @@ func TestFormatEmbodimentDiagnosisShort(t *testing.T) {
 	review := &StyleConsistencyReview{
 		ChapterReports: []StyleConsistencyReport{
 			{
-				Chapter:               14,
-				SomaticDensity:        0.08,
-				ActionDensity:         0.06,
-				SensoryDensity:        0.04,
-				PsychologicalDensity:  0.25,
-				LanguageFatigue:       0.4,
+				Chapter:                14,
+				SomaticDensity:         0.08,
+				ActionDensity:          0.06,
+				SensoryDensity:         0.04,
+				PsychologicalDensity:   0.25,
+				LanguageFatigue:        0.4,
 				NarrativeDistanceDrift: 0.3,
 			},
 		},
@@ -349,6 +349,16 @@ func TestFormatEmbodimentDiagnosisShort(t *testing.T) {
 	}
 	if !strings.Contains(output, "决定性错过") {
 		t.Errorf("expected output to contain chapter title")
+	}
+}
+
+func TestFormatEmbodimentDiagnosisShort_Nil(t *testing.T) {
+	output := FormatEmbodimentDiagnosisShort(nil)
+	if output == "" {
+		t.Fatal("expected non-empty output for nil input")
+	}
+	if !strings.Contains(output, "no data") {
+		t.Errorf("expected 'no data' message for nil, got %q", output)
 	}
 }
 

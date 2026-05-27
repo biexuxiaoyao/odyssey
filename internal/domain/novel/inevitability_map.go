@@ -71,22 +71,12 @@ type ChainGapItem struct {
 
 // InevitabilityMapReport is the book-level inevitability view.
 type InevitabilityMapReport struct {
-	Version         string                 `json:"version"`
-	Chains          map[string][]ChainLink `json:"chains"`
-	Contributions   []ChapterInevitability `json:"contributions"`
-	ChainGaps       []ChainGapItem         `json:"chain_gaps"`
+	Version          string                 `json:"version"`
+	Chains           map[string][]ChainLink `json:"chains"`
+	Contributions    []ChapterInevitability `json:"contributions"`
+	ChainGaps        []ChainGapItem         `json:"chain_gaps"`
 	PriorityFinalize []ChapterInevitability `json:"priority_finalize"`
-	Summary         string                 `json:"summary"`
-}
-
-// ── Known irony chapters (from reader_hit_map.go detectHitCategories) ──
-
-var knownIronyChapters = map[int]bool{
-	5:  true,  // first_retreat — reader knows more about the relationship
-	11: true,  // pretend_normal — corridor scene, reader knows farewell is near
-	12: true,  // undercurrent — graduation fork, reader knows both still care
-	19: true,  // separate_lives — 药盒, reader has both POVs
-	24: true,  // release — 苏念北的信, full knowledge reframes earlier chapters
+	Summary          string                 `json:"summary"`
 }
 
 // ── Chain continuity helpers ─────────────────────────────────────────
@@ -190,7 +180,10 @@ func computeCausalCentrality(ch ChapterDef) float64 {
 		}
 	}
 	// Volume factor: later volumes carry more causal weight.
-	volFactor := 1.0 + float64(ch.VolumeNum-1)*0.15
+	// volFactor=0.15 — structural weight escalation per volume (higher than
+	// hit map because inevitability measures narrative architecture, not emotional
+	// response).
+	volFactor := 1.0 + float64(ch.VolumeNum-1)*causalCentralityVolFactor
 	score *= volFactor
 	if score > 100 {
 		score = 100
@@ -390,7 +383,7 @@ func generateInevitabilitySummary(contribs []ChapterInevitability, gaps []ChainG
 	minCh := 0
 	for _, c := range contribs {
 		sum += c.FatalismScore
-		if c.FatalismScore < 50 {
+		if c.FatalismScore < fatalismWeakThreshold {
 			weakCount++
 		}
 		if c.FatalismScore < minScore {
@@ -475,11 +468,11 @@ func BuildInevitabilityMap(defs []ChapterDef, readerHitMap *ReaderHitMap) *Inevi
 	// Step 3: Detect chain gaps.
 	r.ChainGaps = detectChainGaps(defs, defsByNum)
 
-	// Step 4: Build priority finalize list — chapters with FatalismScore < 60,
+	// Step 4: Build priority finalize list — chapters with FatalismScore < fatalismScoreThreshold,
 	// sorted by FatalismScore ascending (worst first), then hit-gap descending.
 	var priority []ChapterInevitability
 	for _, c := range r.Contributions {
-		if c.FatalismScore < 60 {
+		if c.FatalismScore < fatalismScoreThreshold {
 			priority = append(priority, c)
 		}
 	}
@@ -532,9 +525,9 @@ func buildChainLinks(defs []ChapterDef, defsByNum map[int]ChapterDef) map[Inevit
 	// Key emotional beats create chain links when a high-weight chapter
 	// is preceded by another high-weight chapter within 3 chapters.
 	type beatInfo struct {
-		num     int
-		weight  float64
-		beat    string
+		num    int
+		weight float64
+		beat   string
 	}
 	beats := make([]beatInfo, 0, len(defs))
 	for _, ch := range defs {
