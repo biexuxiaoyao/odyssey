@@ -3008,7 +3008,7 @@ func TestNovelQualityEvaluator_FinalAuditIssueCounts(t *testing.T) {
 }
 func TestNovelPlugin_VisibilityGapStats(t *testing.T) {
 	report := &FinalAuditReport{
-		VisibilityGaps:       []string{"foreshadowing gap 1", "thread gap 1"},
+		VisibilityGaps:        []string{"foreshadowing gap 1", "thread gap 1"},
 		BookkeepingOnlyIssues: 2,
 	}
 	report.recalculateStatus()
@@ -3032,7 +3032,6 @@ func TestNovelPlugin_VisibilityGapStats(t *testing.T) {
 		t.Errorf("expected total()=0 (BookkeepingOnlyIssues excluded from blocking total), got %d", counts.total())
 	}
 }
-
 
 func TestNovelQualityEvaluator_ChartsAndMetricLayers(t *testing.T) {
 	ctx := context.Background()

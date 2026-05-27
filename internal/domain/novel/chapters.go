@@ -54,53 +54,30 @@ type ChapterShadow struct {
 
 // ── Intentional residual markers ────────────────────────────────
 //
-// These maps mark plot threads / objects that are intentionally left
-// open by design (e.g. ambient mood threads, deliberate ambiguity).
-// Items listed here become `intentional_choice` residuals in the
-// final audit — surfaced for visibility but NOT counted as failures.
+// Intentional design decisions are registered via GetIntentionalRegistry().
+// Items listed there become `intentional_choice` residuals in the final
+// audit — surfaced for visibility but NOT counted as failures.
 //
 // DO NOT add real unresolved bugs here (e.g. 米兰味道, 黑色歪骨伞,
 // meta belief drift). Those must remain `prose_unresolved` until
-// fixed in prose. Seed only items confirmed open-by-design in
-// plot_threads.yaml or chapter notes.
-//
-// Each entry's value is a short reason string for documentation /
-// report use.
-//
-// intentionalPlotThreads is empty by design: all 8 current plot
-// threads (药味联结, 江辞的退缩, 宋晚的不追问, 苏念北的契约, 车站错过,
-// 婚礼的雨, 药盒误信, 米兰味道) are genuinely resolved in the narrative
-// arc. If a future thread is intentionally left unresolved (e.g. an
-// ambient mood thread that never "closes"), add it here.
-var intentionalPlotThreads = map[string]string{}
-
-var intentionalObjects = map[string]string{
-	// 铁盒子 — trajectory "永不揭示", contents deliberately never
-	// revealed and burned. Essential narrative negative space: the
-	// reader is meant to wonder, not to know.
-	"铁盒子": "contents deliberately never revealed — essential narrative negative space",
-
-	// 照片（走廊背影） — trajectory "暗线", fate deliberately ambiguous
-	// (possibly burned). Serves as emotional anchor for the unspoken
-	// relationship; resolution would diminish its weight.
-	"照片（走廊背影）": "fate deliberately ambiguous — emotional anchor without definitive closure",
-}
+// fixed in prose.
 
 // IsIntentionalPlotThread reports whether a plot thread title is marked
 // as intentionally open-by-design. Returns the reason if true.
 func IsIntentionalPlotThread(title string) (string, bool) {
-	r, ok := intentionalPlotThreads[title]
+	reg := GetIntentionalRegistry()
+	r, ok := reg.PlotThreads[title]
 	return r, ok
 }
 
 // IsIntentionalObject reports whether an object name is marked as
 // intentionally open-by-design. Returns the reason if true.
 func IsIntentionalObject(name string) (string, bool) {
-	r, ok := intentionalObjects[name]
+	reg := GetIntentionalRegistry()
+	r, ok := reg.Objects[name]
 	return r, ok
 }
 
-// AllChapters contains all 25 chapters of 病怏怏的中药味.
 var AllChapters = []ChapterDef{
 	// ═══════════════════════════════════════════════════════
 	// 上卷 · 苦香（12章）
@@ -860,9 +837,9 @@ var AllChapters = []ChapterDef{
 			{Title: "米兰味道", Status: "resolved"},
 			{Title: "药味联结", Status: "resolved"},
 		},
-	Foreshadowing: []ChapterShadow{
-		{Description: "保温杯在第22章米兰广场作为路人随机物品重现", PlantedChapter: 1, PayoffChapter: 22, Status: "resolved"},
-	},
+		Foreshadowing: []ChapterShadow{
+			{Description: "保温杯在第22章米兰广场作为路人随机物品重现", PlantedChapter: 1, PayoffChapter: 22, Status: "resolved"},
+		},
 		BeatType: "look_back", MonoNoAware: "米兰广场上她转了三圈，喊了一声没人应答的名字——味道来自路人拧开的保温杯",
 	},
 

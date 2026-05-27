@@ -411,8 +411,8 @@ func TestResidualCategorization_E2E_ZeroReaderVisibleResiduals(t *testing.T) {
 	// Plot thread keywords (from closure_tracking.go splitPlotThreadKeywords):
 	// These 8 threads are all declared resolved — provide keywords so they're
 	// visible in prose.
-	allProse[8] = "八百米 跑步 操场 宋晚 江辞"   // 八百米与操场
-	allProse[4] = "米兰 味道 宋晚 江辞 中药"      // 米兰味道 (real bug — but keyword match passes visibility)
+	allProse[8] = "八百米 跑步 操场 宋晚 江辞" // 八百米与操场
+	allProse[4] = "米兰 味道 宋晚 江辞 中药"  // 米兰味道 (real bug — but keyword match passes visibility)
 	allProse[22] += " 米兰 大教堂 宋晚 江辞 重逢"
 	allProse[24] += " 苏念北 信 宋晚 江辞"
 	allProse[18] += " 宋晚 结婚 江辞"

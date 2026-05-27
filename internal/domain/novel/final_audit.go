@@ -23,19 +23,19 @@ import (
 //
 // Semantics:
 //   - prose_unresolved   — declared resolved in bookkeeping / closure
-//                          tracker, but reader-visible prose still does
-//                          not close it. Real bug, must surface and
-//                          counts toward pass-blocking issue total.
+//     tracker, but reader-visible prose still does
+//     not close it. Real bug, must surface and
+//     counts toward pass-blocking issue total.
 //   - intentional_choice — open-by-design per plot_threads.yaml /
-//                          chapter notes / intentionalPlotThreads /
-//                          intentionalObjects. Surfaced for visibility
-//                          but does NOT block pass (analogous to
-//                          BookkeepingOnlyIssues).
+//     chapter notes / intentionalPlotThreads /
+//     intentionalObjects. Surfaced for visibility
+//     but does NOT block pass (analogous to
+//     BookkeepingOnlyIssues).
 //   - bookkeeping_unclosed — bookkeeping drift only: declared resolved
-//                          AND not reader-visible. Already excluded
-//                          from blocking issue count via
-//                          BookkeepingOnlyIssues; this tag makes the
-//                          provenance machine-readable.
+//     AND not reader-visible. Already excluded
+//     from blocking issue count via
+//     BookkeepingOnlyIssues; this tag makes the
+//     provenance machine-readable.
 type ResidualCategory string
 
 const (
@@ -307,8 +307,8 @@ type FinalAuditReport struct {
 
 	// Prose-visible closure (v0.5.1-P1-2)
 	// VisibilityGaps: 声明已闭合但正文不可见的项（declared resolved ≠ reader-visible resolved）
-	VisibilityGaps       []string `json:"visibility_gaps,omitempty"`
-	BookkeepingOnlyIssues int     `json:"bookkeeping_only_issues"`
+	VisibilityGaps        []string `json:"visibility_gaps,omitempty"`
+	BookkeepingOnlyIssues int      `json:"bookkeeping_only_issues"`
 
 	// ResidualCategoryCounts surfaces the three-way breakdown of residual
 	// final-audit findings so downstream tooling (CLI, dashboards) can
@@ -1416,12 +1416,9 @@ func (p *Plugin) runWEFinalAuditLegacy(ctx context.Context) ([]CognitiveClosureG
 // inlineWEFinalAudit performs a lightweight inline audit when the event_log_audit.py
 // script is unavailable (graceful degradation).
 func (p *Plugin) inlineWEFinalAudit() ([]CognitiveClosureGap, []NeverRevealFactLeak) {
-	// Check never-reveal facts against chapter texts
-	neverRevealFacts := []string{
-		"铁盒子内容永不揭示",
-		"日记第5章划掉的字永不揭示",
-		"米兰保温杯的主人永不揭示",
-	}
+	// Check never-reveal facts against chapter texts —
+	// sourced from the canonical registry in never_reveal_facts.go.
+	neverRevealFacts := NeverRevealFactDescriptions()
 
 	var neverRevealLeaks []NeverRevealFactLeak
 	for i, text := range p.chapters {
