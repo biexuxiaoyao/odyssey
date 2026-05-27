@@ -1,152 +1,99 @@
 # Odyssey Novel Writer — Progress Report
 
-**Last updated**: 2026-05-23 (bridge contract hardening + smoke automation)
+**Last updated**: 2026-05-27 (v1.0.1 engineering stabilization complete)
 
-## Status: ACTIVE PROTOTYPE, GREEN TESTS
+## Status: v1.0.1 — STABLE, FULLY INSTRUMENTED
 
-Odyssey core is no longer just the v0.1 skeleton described by the old README.
-The repo now has a green Go test suite, a runtime/control-plane surface, and a
-novel-writing validation plugin integrated with World Engine.
+The novel pipeline is fully functional with 25-chapter end-to-end generation,
+quality evaluation across 6 dimensions, World Engine integration for narrative
+simulation, and a complete cross-work calibration toolchain ready for
+second-work validation.
 
-## Pipeline Results
+## v1.0 — Narrative Method Stack (2026-05-25)
+- **VE-1**: ProseGroundedScore — P5 evaluator prose groundedness scoring
+- **VE-2**: P3 Reader Panel stabilization + gate integration
+- **VE-3**: Auto-closed-loop pipeline — ExecuteRevisionLoop + RerunAndCompare + NextRound
+- **VE-4**: Language-level evaluation expansion — LanguageLayerBreakdown + --language-detail
+- **v1.0 release**: `04d5018 feat(novel): complete v1.0 narrative method stack`
 
-### Current Local Verification
-- **Command**: `make test`
+## v1.0.1 — Engineering Stabilization (2026-05-27)
+### P1 Bridge Test Hardening
+- UV_CACHE_DIR sandbox permission fix: use t.TempDir() and default cache instead of sibling repo path
+- we_p1_adapter.go now reuses configureCommand() for consistent env setup
+- adapter 17 tests all green
+- **Commit**: `870ab77`, `5e40434`
+
+### P2 Commit Splitting (50 files → 6 semantic commits)
+1. `e551834` — Centralize diagnostic thresholds (diagnostic_constants.go)
+2. `b589e85` — Extract intentional and never-reveal registries
+3. `afb31b1` — Add calibration extraction and threshold tools
+4. `694b461` — Expose diagnostic-config CLI
+5. `870ab77` — Bridge test hardening
+6. `cb6bb3a` — v1.0.1 hardening checklist + cross-work migration guide
+- Format noise (runtime/workflow/watcher) excluded from commits
+
+### P3 Calibration Toolchain Integration
+- **CLI**: `-format calibration-report` with `-quality-report`, `-calibration-artifact-dir`, `-reference-profile`
+- **Structures**: `ScoreDistributionInput`, `BuildScoreDistributionFromQualityReport()`
+- **Accessors**: `DefaultReferenceLexicon()`, `DefaultReferenceThresholds()`, `ResolveReferenceProfile()`
+- **Artifacts**: `calibration.marker_lexicon.json`, `calibration.thresholds.json`, `calibration.report.json`
+- **7 tests** covering domain + CLI layers
+- **Commit**: `5372856`
+
+### P4 Cross-Work Migration Documentation
+- `docs/跨作品复用检查单.md` upgraded from function-name references to CLI-driven SOP
+- Includes: 4-step workflow (extract → validate → trial → lock), Done Definition, version record
+- `docs/second-work-calibration-dry-run.md` with executable command examples
+- **Commit**: `13a0c53`, `ddb5939`
+
+### Single Source of Truth Registries
+- `known_bugs_registry.go`: KnownBug type + GetKnownBugs() (black umbrella, Milan scent)
+- `cognitive_closure_registry.go`: 6 cognitive closure expectations with keywords
+- `boundary_check.go`: FormatBoundaryCheck() outputting 8-domain zhongyaowei-specific summary
+- `-format boundary-check`: CLI entry for cross-work migration asset inventory
+- final_audit.go now consumes registries instead of inline hardcoded lists
+- **Commit**: `6478ae3`
+
+### Final Audit Enhancement
+- mechanism_failure residual category added (was missing despite P2-1 implementation)
+- ResidualCategoryCounts and summary output include new category
+- **Commit**: `71fb16d`
+
+## Current CLI Capabilities
+| Command | Purpose |
+|---------|---------|
+| `-format json` | Full quality evaluation report |
+| `-format summary` | Summary view |
+| `-format calibration-report` | Cross-work calibration with 3 artifacts |
+| `-format diagnostic-config` | Diagnostic parameter observation |
+| `-format boundary-check` | List all zhongyaowei-specific assets |
+| `-format method-validation` | Cross-genre method validation |
+| `-format baseline-diff` | Baseline comparison |
+| `-format reader-panel` | Reader panel signals |
+| `-format hit-map / embodiment / inevitability` | 6-dim evaluation views |
+
+## Test Status
+- **`make test`**: ✅ PASS (all packages)
+- **`go test ./...` with repo-local cache**: ✅ PASS
+- **adapter tests**: ✅ 17 tests PASS
+- **Domain tests**: ✅ novel domain 21s, adapter 3.7s
+- **Note**: Must use `make test` or set `UV_CACHE_DIR` for bridge tests
+
+## Pipeline Results (Phase 1 & 2)
+- **25 chapters**: 92,877 CJK characters (9.3万字), 162 events, 53 checkpoints
+- **Crash recovery**: ch12 failure → restored from checkpoint → completed
 - **Result**: PASSED
-- **Coverage surface**: runtime, server, CLI, quality gates, workflow, stores,
-  auth/rate limiting, and `examples/plugins/novel`
 
-### Phase 1: Full 25-Chapter Novel Run
-- **Status**: done
-- **Words**: 92,877 CJK characters (9.3万字)
-- **Chapters**: 25/25
-- **Events**: 162 (created, lease, started, 26 state transitions, 26 invocations, completed, released)
-- **Checkpoints**: 53
-- **DLQ items**: 0
-- **Duration**: 266ms (reading pre-generated files)
-- **Result**: PASSED
+## Bridge Integration (Odyssey ↔ World Engine)
+- 12 bridge scripts with unified `--db-path`/`--world-id` parameter convention
+- 7 active validators (structural, character, continuity, sensory, world rules, causal chain, semantic overlap)
+- dramaticIronyValidator + staleDetailValidator + segmentContinuityValidator active
+- Cross-repo smoke: `~/Projects/smoke-test-bridge.sh`
+- Bridge contract: `~/Projects/active/ai/world-engine/docs/bridge-contracts.md`
 
-### Phase 2: Crash Recovery at ch12
-- **Failure at ch12**: 42,245字 written before crash
-- **Recovery**: restored from checkpoint, resumed, completed
-- **Final**: done, 98,522字, 26 chapters (12 + 14 resumed)
-- **Result**: PASSED
-
-## Output
-- `.odyssey-data/zhongyaowei/chapters/` — 25 chapter files with full Chinese prose
-- `.odyssey-data/zhongyaowei/generated/` — source files from sub-agent generation
-- Each chapter has proper title: ch01_两个保温杯.txt, ch02_宝塔路.txt, etc.
-
-## Quality
-- Real literary Chinese prose generated by Claude sub-agents
-- Style: Yu Hua / Eileen Chang — understated, sensory, restrained
-- All chapters interconnected: characters, objects (保温杯, 歪骨伞, 砂锅, 信封, 药盒), plot threads
-- Jay Chou songs as period texture throughout
-- 中药味 as central sensory motif, evolving from 1.0 → 0.0 across the novel
-
-## Chapter Word Counts
-ch01 两个保温杯: 2,528字 | ch02 宝塔路: 2,297字 | ch03 砂锅: 2,903字
-ch04 两个人的冬天: 3,498字 | ch05 初三的倒计时: 2,422字 | ch06 信: 2,737字
-ch07 同一所学校，不同的班: 3,343字 | ch08 八百米: 2,125字
-ch09 他决定退出: 1,955字 | ch10 苏念北的眼睛: 3,779字
-ch11 高三的走廊: 9,013字 | ch12 高考后的分岔: 5,645字
-ch13 南京的新生活: 1,710字 | ch14 徐州的冬天: 6,416字
-ch15 苏念北来找他: 4,113字 | ch16 她忘了味道: 2,736字
-ch17 大学最后的夏天: 4,665字 | ch18 宋晚结婚: 4,977字
-ch19 药盒: 4,536字 | ch20 宋晚离婚: 4,810字
-ch21 江辞的最后一个冬天: 4,359字 | ch22 米兰大教堂: 2,035字
-ch23 药方: 3,746字 | ch24 苏念北的信: 3,981字
-ch25 没有味道的空气（尾声）: 2,548字
-
-## Note
-92,877字 is under the 15万字 target. Each chapter would need ~6,000字 to hit 15万.
-Current average: ~3,715字/chapter. To reach 15万, either increase per-chapter target
-in sub-agent prompts, or accept the current output as a substantial draft (9.3万字 is
-a complete novella-length work).
-
-## Files created/modified
-- `examples/plugins/novel/llm_file.go` — new, reads pre-generated chapters
-- `examples/plugins/novel/plugin.go` — fixed enter hook off-by-one
-- `cmd/odyssey-novel-sim/main.go` — switched to FileLLM
-- `cmd/write-prompts/main.go` — prompt file generator
-
-## 2026-05-20 Documentation Sync
-
-- `README.md` updated from early v0.1 skeleton wording to current prototype
-  status.
-- README now documents `make test`, server/smoke commands, the novel plugin,
-  World Engine integration points, and the domain-neutral runtime boundary.
-- World Engine remains a narrative domain layer/plugin package, not Odyssey core.
-
-## 2026-05-23 Cross-repo Bridge Smoke Validation
-
-### Baselines
-- **Odyssey**: `go test -short ./...` → all 18 packages PASS (exit 0)
-- **World Engine**: `uv run pytest -q` → 876 passed in 4.79s
-
-### World Engine CLI Verification
-- `world-engine audit --help` → 4 subcommands present: `log`, `recent`, `count`, `complete`
-- `world-engine audit complete --world-id test_world --db-path :memory: --output-format json`
-  - ✅ Output contains `audit_report`, `input_hash`, `event_head_hash`
-  - ✅ health_report, chapter_audit, intervention_proposals, suggestions all populated
-  - ✅ Status: `warning` (expected for empty world)
-
-### Bridge Contract Audit (12 scripts)
-| Script | Parameter Convention | Status |
-|--------|---------------------|--------|
-| dream_context.py | `--world-id`, `--db-path`, `--chapter-tick` | ✅ Match |
-| knowledge_context.py | `--world-id`, `--db-path`, `--character-id` | ✅ Match |
-| flashback_candidates.py | `--world-id`, `--db-path`, `--current-tick` | ✅ Match |
-| chapter_health_check.py | `--world-id`, `--db-path`, `--chapter-tick` | ✅ Match |
-| generate_corrections.py | `--world-id`, `--db-path` | ✅ Match |
-| world_full_audit.py | `--world-id`, `--db-path` | ⚠️ Fixed (was `--db`, missing `--world-id`) |
-| init_zhongyaowei.py | `--db` | ✅ Match |
-| world_snapshot.py | `--db`, `--world`, `--chapter`, `--pov` | ✅ Match |
-| commit_events.py | `--db` | ✅ Match |
-| npc_timeline_cli.py | `--chapter`, `--fixtures-dir`, `--db`, `--output` | ✅ Match |
-| novel_closure_check.py | `--db`, `--world`, `--json` | ✅ Match |
-| event_log_audit.py | `--db`, `--world`, `--json` (fallback) | ✅ Match |
-
-### Bridge Integration Tests (Go)
-- `TestNovelPlugin_Integration_WorldEngineTempDB` → PASS (0.80s): 112 events, 29 forbidden facts, epistemic validator 100%, causal chain 1.00
-- `TestP3BridgeIntegration` → PASS (0.57s): flashback_candidates + chapter_health_check both functional
-- `TestNovelPlugin_FinalAuditFlagsKeyDetailCoverageGaps` → PASS
-- `TestNovelPlugin_WithRealWorldEngineDB` → PASS
-- `TestNovelPlugin_Unit_BuildValidatorsWorldEngineDB` → PASS (17 validators without WE, 19 with WE)
-- `TestNovelPlugin_Unit_WETimeoutConfiguration` → PASS
-
-### Fix Applied
-- `internal/domain/novel/adapter/we_adapter.go:658-663`: `RunFinalAudit` changed `--db` → `--db-path` and added required `--world-id` to match `world_full_audit.py` Typer parameters.
-
-### Residual Risks
-- 6 of 12 bridge scripts use legacy argparse convention (`--db`/`--world`); 6 use Typer convention (`--db-path`/`--world-id`). **Resolved 2026-05-23**: all 6 argparse scripts now accept both `--db`/`--db-path` and `--world`/`--world-id` via aliases.
-- `fixtures/test_zhongyaowei.db` exists in World Engine but `.gitignore`d — verify it stays excluded on next commit.
-- `TestRunFull25RealLLM` times out at 10 min when run without `-short` (generates all 25 ch + 2 re-drive rounds successfully before timeout). Deferred to nightly/manual long-run gate.
-
-## 2026-05-23 Bridge Contract Hardening
-
-### Parameter Compatibility Aliases (World Engine side)
-6 argparse scripts now accept unified parameter names via `dest=` aliases:
-- `init_zhongyaowei.py`: `--db-path` → `--db`
-- `world_snapshot.py`: `--db-path` → `--db`, `--world-id` → `--world`
-- `commit_events.py`: `--db-path` → `--db`
-- `npc_timeline_cli.py`: `--db-path` → `--db`
-- `novel_closure_check.py`: `--db-path` → `--db`, `--world-id` → `--world`
-- `event_log_audit.py`: `--db-path` → `--db`, `--world-id` → `--world`
-
-All 12 bridge scripts now accept both old and new parameter names. New calls should prefer `--db-path`/`--world-id`.
-
-### Automated Smoke Entry
-Cross-repo smoke validation is now scripted at `~/Projects/smoke-test-bridge.sh`:
-```bash
-cd ~/Projects && bash smoke-test-bridge.sh
-```
-Covers: Odyssey `go test -short`, WE `pytest -q`, WE audit CLI (4 subcommands + JSON keys), parameter alias verification, and 6 WE bridge integration tests.
-
-### Bridge Contract Documentation
-Full contract reference at `~/Projects/active/ai/world-engine/docs/bridge-contracts.md` — covers all 12 scripts + 6 CLI commands with parameter mapping, aliases, and verification commands.
-
----
-<!-- Leave messages below this line -->
+## Priorities After v1.0.1
+1. **Second-work cross-genre validation** — calibration dry run on a different novel
+2. Content versioning (A-domain) — prose git repo, version_manifest, version tags
+3. Human review interface (F-domain) — ManualReviewTicket, review gate, audit trail
 
 完成！25章全部生成并跑通 Odyssey pipeline。输出在 `.odyssey-data/zhongyaowei/chapters/`。
