@@ -66,6 +66,13 @@ func (r *IntegratedRuntime) ListArtifactsForWorkflow(ctx context.Context, workfl
 	return r.artifactStore.ListByWorkflow(ctx, workflowID)
 }
 
+func (r *IntegratedRuntime) GetArtifactByID(ctx context.Context, id string) (artifact.Artifact, error) {
+	if r.artifactStore == nil {
+		return artifact.Artifact{}, fmt.Errorf("artifact store not initialized")
+	}
+	return r.artifactStore.GetByID(ctx, id)
+}
+
 func (r *IntegratedRuntime) emitArtifactEvent(a artifact.Artifact) {
 	payload := map[string]string{
 		"artifactId": a.ID,

@@ -13,6 +13,8 @@ import (
 
 	"github.com/odyssey-ai/odyssey/internal/artifact"
 	"github.com/odyssey-ai/odyssey/internal/audit"
+	"github.com/odyssey-ai/odyssey/internal/fsm"
+	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/domain/novel/adapter"
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
@@ -1531,13 +1533,38 @@ func TestNovelPlugin_ClosureFindingsAffectAuditStatusAndRewritePlan(t *testing.T
 	}
 }
 
+type testArtifactRuntime struct {
+	store artifact.Store
+}
+
+func (r *testArtifactRuntime) ListArtifactsForTask(_ context.Context, taskID string) ([]artifact.Artifact, error) {
+	return r.store.ListByTask(context.Background(), taskID)
+}
+
+func (r *testArtifactRuntime) GetArtifactByID(_ context.Context, id string) (artifact.Artifact, error) {
+	return r.store.GetByID(context.Background(), id)
+}
+
+func (r *testArtifactRuntime) RegisterEnterHook(string, fsm.Hook) error { return nil }
+func (r *testArtifactRuntime) RegisterExitHook(string, fsm.Hook) error { return nil }
+func (r *testArtifactRuntime) RegisterTransitionHook(string, string, fsm.Hook) error { return nil }
+func (r *testArtifactRuntime) RegisterValidator(quality.Validator) error { return nil }
+func (r *testArtifactRuntime) CreateArtifact(_ context.Context, req artifact.CreateRequest) (artifact.Artifact, error) {
+	a := artifact.Artifact{ID: r.store.NewID(), TaskID: req.TaskID, Type: req.Type, Name: req.Name, Path: req.Path, SizeBytes: req.SizeBytes, Metadata: req.Metadata}
+	return a, r.store.Create(context.Background(), a)
+}
+func (r *testArtifactRuntime) CreateKnowledgeSnapshot(_ context.Context, _ string, _ []knowledge.Write) (*knowledge.Version, error) { return nil, nil }
+func (r *testArtifactRuntime) GetKnowledgeSnapshot(_ context.Context, _ string) (*knowledge.Snapshot, error) { return nil, nil }
+func (r *testArtifactRuntime) GetLatestKnowledgeVersion(_ context.Context, _ string) (*knowledge.Version, error) { return nil, nil }
+func (r *testArtifactRuntime) GetKnowledgeManager() *knowledge.Manager { return nil }
+
 func TestNovelPlugin_LoadAuditRewritePlanFromArtifactPayload(t *testing.T) {
 	ctx := context.Background()
 	store := artifact.NewMemoryStore()
 	p := &Plugin{
-		artifactStore: store,
 		lastTaskID:    "task-closure",
 		chaptersDef:   AllChapters,
+		rt:            &testArtifactRuntime{store: store},
 	}
 
 	original := &AuditRewritePlan{

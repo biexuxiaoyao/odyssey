@@ -16,7 +16,7 @@ import (
 //   - 重跑品质门，计算重写后的品质分数（after_score）
 //   - 输出对比报告
 func (p *Plugin) ReDriveFlaggedChapters(ctx context.Context) error {
-	if p.artifactStore == nil {
+	if p.rt == nil {
 		return fmt.Errorf("artifact store is nil, cannot re-drive")
 	}
 	if p.lastTaskID == "" {
@@ -108,7 +108,7 @@ func (p *Plugin) executeReDrive(ctx context.Context, plan *AuditRewritePlan) err
 
 // loadAuditRewritePlan 从 artifact store 读取 audit_rewrite_plan.json 并解析。
 func (p *Plugin) loadAuditRewritePlan(ctx context.Context, taskID string) (*AuditRewritePlan, error) {
-	artifacts, err := p.artifactStore.ListByTask(ctx, taskID)
+	artifacts, err := p.listArtifacts(ctx, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("list artifacts: %w", err)
 	}
@@ -116,7 +116,7 @@ func (p *Plugin) loadAuditRewritePlan(ctx context.Context, taskID string) (*Audi
 	for _, art := range artifacts {
 		if art.Name == "audit_rewrite_plan.json" || strings.HasSuffix(art.Path, "audit_rewrite_plan.json") {
 			// 从存储中读取 artifact payload
-			full, err := p.artifactStore.GetByID(ctx, art.ID)
+			full, err := p.getArtifactByID(ctx, art.ID)
 			if err != nil {
 				return nil, fmt.Errorf("get artifact %s: %w", art.ID, err)
 			}

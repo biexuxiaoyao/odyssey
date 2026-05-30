@@ -40,7 +40,9 @@ type NovelRuntime interface {
 	RegisterExitHook(state string, hook fsm.Hook) error
 	RegisterTransitionHook(fromState, toState string, hook fsm.Hook) error
 	RegisterValidator(v quality.Validator) error
-	GetArtifactStore() artifact.Store
+	CreateArtifact(ctx context.Context, req artifact.CreateRequest) (artifact.Artifact, error)
+	ListArtifactsForTask(ctx context.Context, taskID string) ([]artifact.Artifact, error)
+	GetArtifactByID(ctx context.Context, id string) (artifact.Artifact, error)
 	CreateKnowledgeSnapshot(ctx context.Context, taskID string, writes []knowledge.Write) (*knowledge.Version, error)
 	GetKnowledgeSnapshot(ctx context.Context, versionID string) (*knowledge.Snapshot, error)
 	GetLatestKnowledgeVersion(ctx context.Context, taskID string) (*knowledge.Version, error)
@@ -114,7 +116,6 @@ type Plugin struct {
 	chapterText   string
 	chapterNum    int
 	knowledgeVer  string
-	artifactStore artifact.Store
 	rt            NovelRuntime
 
 	// Pipeline gap fixes
@@ -408,24 +409,16 @@ func (p *Plugin) executeOutlinePreValidation(ctx context.Context, ec plugins.Exe
 	}
 
 	// Store audit report as artifact
-	if p.artifactStore != nil {
+	if p.rt != nil {
 		reportJSON, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal story contract audit: %w", err)
 		}
-		art := artifact.Artifact{
-			ID:        p.artifactStore.NewID(),
-			TaskID:    ec.TaskID,
-			Type:      artifact.TypeDocument,
-			Name:      "story_contract_audit.json",
-			Path:      "audit/story_contract_audit.json",
-			SizeBytes: int64(len(reportJSON)),
-			Metadata: map[string]interface{}{
-				"passed":  report.Passed,
-				"summary": report.Summary,
-			},
-		}
-		if err := p.artifactStore.Create(ctx, art); err != nil {
+		if err := p.storeArtifact(ctx, ec.TaskID, "story_contract_audit.json", "audit/story_contract_audit.json", artifact.TypeDocument, map[string]interface{}{
+			"passed":  report.Passed,
+			"summary": report.Summary,
+			"payload": string(reportJSON),
+		}); err != nil {
 			return fmt.Errorf("store story contract audit: %w", err)
 		}
 	}
@@ -677,6 +670,37 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	return nil
 }
 
+// storeArtifact is a helper that creates an artifact through the NovelRuntime.
+func (p *Plugin) storeArtifact(ctx context.Context, taskID string, name, path string, mediaType artifact.ArtifactType, metadata map[string]interface{}) error {
+	if p.rt == nil {
+		return nil
+	}
+	// Compute size from payload or first large string value in metadata.
+	sizeBytes := int64(0)
+	if v, ok := metadata["payload"]; ok {
+		if s, ok := v.(string); ok {
+			sizeBytes = int64(len(s))
+		}
+	} else if v, ok := metadata["text"]; ok {
+		if s, ok := v.(string); ok {
+			sizeBytes = int64(len(s))
+		}
+	} else if v, ok := metadata["full_text"]; ok {
+		if s, ok := v.(string); ok {
+			sizeBytes = int64(len(s))
+		}
+	}
+	_, err := p.rt.CreateArtifact(ctx, artifact.CreateRequest{
+		TaskID:    taskID,
+		Type:      mediaType,
+		Name:      name,
+		Path:      path,
+		SizeBytes: sizeBytes,
+		Metadata:  metadata,
+	})
+	return err
+}
+
 // restoreStateFromContext recovers plugin internal state from the durable
 // task context after a checkpoint/restore cycle. This ensures the plugin
 // continues from where it left off instead of losing accumulated progress.
@@ -708,6 +732,24 @@ func (p *Plugin) restoreStateFromContext(ctx map[string]interface{}) {
 		}
 	}
 }
+
+// listArtifacts returns artifacts for a task via the NovelRuntime.
+func (p *Plugin) listArtifacts(ctx context.Context, taskID string) ([]artifact.Artifact, error) {
+	if p.rt == nil {
+		return nil, nil
+	}
+	return p.rt.ListArtifactsForTask(ctx, taskID)
+}
+
+// getArtifactByID returns an artifact by ID via the NovelRuntime.
+func (p *Plugin) getArtifactByID(ctx context.Context, id string) (artifact.Artifact, error) {
+	if p.rt == nil {
+		return artifact.Artifact{}, fmt.Errorf("rt not initialized")
+	}
+	return p.rt.GetArtifactByID(ctx, id)
+}
+
+
 
 // saveStateToContext persists the plugin's internal state into the execution
 // context so that the runtime can sync it back to Task.Context and checkpoints.
@@ -783,7 +825,7 @@ func (p *Plugin) buildPreviousChapterContext(n int) string {
 // with placeholder entries so the plugin knows which chapters were already
 // completed, preventing double-generation and enabling context injection.
 func (p *Plugin) reloadChaptersFromArtifacts(ctx context.Context, taskID string, upToChapter int) {
-	arts, err := p.artifactStore.ListByTask(ctx, taskID)
+	arts, err := p.rt.ListArtifactsForTask(ctx, taskID)
 	if err != nil {
 		return
 	}
@@ -929,7 +971,6 @@ func (p *Plugin) WireUp(rt NovelRuntime) error {
 	}
 
 	p.rt = rt
-	p.artifactStore = rt.GetArtifactStore()
 
 	// Initialize World Engine provider adapter
 	if p.worldEngineDB != "" && p.worldEngineProject != "" {
@@ -1122,7 +1163,7 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 
 			// Fix 4: if recovering from checkpoint (n > 1 but chapters empty),
 			// reload completed chapters from artifact store.
-			if n > 1 && len(p.chapters) == 0 && p.artifactStore != nil {
+			if n > 1 && len(p.chapters) == 0 && p.rt != nil {
 				p.reloadChaptersFromArtifacts(ctx, input.TaskID, n-1)
 			}
 
@@ -1315,25 +1356,16 @@ func (p *Plugin) completedHook() fsm.Hook {
 			report.Quality = &qualitySummary
 
 			// Store audit report as artifact.
-			if p.artifactStore != nil {
+			if p.rt != nil {
 				if err := p.storeNovelQualityReport(ctx, input.TaskID, qualityReport); err != nil {
 					return fsm.HookOutput{}, fmt.Errorf("store novel quality report: %w", err)
 				}
 				reportJSON := report.JSON()
-				art := artifact.Artifact{
-					ID:        p.artifactStore.NewID(),
-					TaskID:    input.TaskID,
-					Type:      artifact.TypeDocument,
-					Name:      "final_audit_report.json",
-					Path:      "audit/final_audit_report.json",
-					SizeBytes: int64(len(reportJSON)),
-					Metadata: map[string]interface{}{
-						"passed":  report.Passed,
-						"summary": report.Summary,
-						"payload": string(reportJSON),
-					},
-				}
-				if err := p.artifactStore.Create(ctx, art); err != nil {
+				if err := p.storeArtifact(ctx, input.TaskID, "final_audit_report.json", "audit/final_audit_report.json", artifact.TypeDocument, map[string]interface{}{
+					"passed":  report.Passed,
+					"summary": report.Summary,
+					"payload": string(reportJSON),
+				}); err != nil {
 					return fsm.HookOutput{}, fmt.Errorf("store audit report: %w", err)
 				}
 
@@ -1342,20 +1374,11 @@ func (p *Plugin) completedHook() fsm.Hook {
 					rewritePlan := p.buildAuditRewritePlan(report)
 					if rewritePlan != nil {
 						planJSON, _ := json.MarshalIndent(rewritePlan, "", "  ")
-						planArt := artifact.Artifact{
-							ID:        p.artifactStore.NewID(),
-							TaskID:    input.TaskID,
-							Type:      artifact.TypeDocument,
-							Name:      "audit_rewrite_plan.json",
-							Path:      "audit/audit_rewrite_plan.json",
-							SizeBytes: int64(len(planJSON)),
-							Metadata: map[string]interface{}{
-								"chapters_to_rewrite": len(rewritePlan.ChaptersToRewrite),
-								"summary":             rewritePlan.Summary,
-								"payload":             string(planJSON),
-							},
-						}
-						if err := p.artifactStore.Create(ctx, planArt); err != nil {
+						if err := p.storeArtifact(ctx, input.TaskID, "audit_rewrite_plan.json", "audit/audit_rewrite_plan.json", artifact.TypeDocument, map[string]interface{}{
+							"chapters_to_rewrite": len(rewritePlan.ChaptersToRewrite),
+							"summary":             rewritePlan.Summary,
+							"payload":             string(planJSON),
+						}); err != nil {
 							return fsm.HookOutput{}, fmt.Errorf("store rewrite plan: %w", err)
 						}
 					}
@@ -1371,23 +1394,14 @@ func (p *Plugin) completedHook() fsm.Hook {
 			}
 
 			// P3: Generate correction proposals from audit report
-			if p.worldEngineDB != "" && p.worldEngineProject != "" && p.weProvider != nil && p.artifactStore != nil {
+			if p.worldEngineDB != "" && p.worldEngineProject != "" && p.weProvider != nil && p.rt != nil {
 				reportJSON := string(report.JSON())
 				corrections := p.weProvider.GenerateCorrections(ctx, reportJSON)
 				if corrections != "" {
-					corrArt := artifact.Artifact{
-						ID:        p.artifactStore.NewID(),
-						TaskID:    input.TaskID,
-						Type:      artifact.TypeDocument,
-						Name:      "correction_proposals.json",
-						Path:      "audit/correction_proposals.json",
-						SizeBytes: int64(len(corrections)),
-						Metadata: map[string]interface{}{
-							"source":  "generate_corrections.py",
-							"payload": corrections,
-						},
-					}
-					if err := p.artifactStore.Create(ctx, corrArt); err != nil {
+					if err := p.storeArtifact(ctx, input.TaskID, "correction_proposals.json", "audit/correction_proposals.json", artifact.TypeDocument, map[string]interface{}{
+						"source":  "generate_corrections.py",
+						"payload": corrections,
+					}); err != nil {
 						fmt.Printf("  ⚠ store correction proposals: %v\n", err)
 					} else {
 						fmt.Printf("  📋 correction proposals stored as artifact\n")
@@ -1427,7 +1441,7 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 	wordCount := len(wordSplit(text))
 
 	// Store chapter as artifact
-	if p.artifactStore != nil {
+	if p.rt != nil {
 		var volDir string
 		if len(p.chaptersDef) > 0 && chapterNum > 0 && chapterNum <= len(p.chaptersDef) {
 			ch := p.chaptersDef[chapterNum-1]
@@ -1450,19 +1464,14 @@ func (p *Plugin) processChapterOutput(ctx context.Context, input fsm.HookInput, 
 			chapterTitle = p.chaptersDef[chapterNum-1].Title
 		}
 
-		art := artifact.Artifact{
-			ID:        p.artifactStore.NewID(),
-			TaskID:    input.TaskID,
-			Type:      artifact.TypeDocument,
-			Name:      fmt.Sprintf("ch%02d_%s.txt", chapterNum, chapterTitle),
-			Path:      fmt.Sprintf("%s/ch%02d_%s.txt", volDir, chapterNum, chapterTitle),
-			SizeBytes: int64(len(text)),
-			Metadata: map[string]interface{}{
+		if err := p.storeArtifact(ctx, input.TaskID,
+			fmt.Sprintf("ch%02d_%s.txt", chapterNum, chapterTitle),
+			fmt.Sprintf("%s/ch%02d_%s.txt", volDir, chapterNum, chapterTitle),
+			artifact.TypeDocument,
+			map[string]interface{}{
 				"chapter": chapterNum, "words": wordCount, "state": input.FromState,
 				"text": text,
-			},
-		}
-		if err := p.artifactStore.Create(ctx, art); err != nil {
+			}); err != nil {
 			return fsm.HookOutput{}, fmt.Errorf("store chapter artifact: %w", err)
 		}
 	}
