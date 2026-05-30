@@ -38,6 +38,13 @@ type ArtifactClient interface {
 	ListByTask(ctx context.Context, taskID string) ([]ArtifactRef, error)
 }
 
+// ArtifactWriter extends ArtifactClient with the ability to create artifacts.
+// Plugins that need to produce output artifacts should use this interface.
+type ArtifactWriter interface {
+	ArtifactClient
+	CreateArtifact(ctx context.Context, name, mediaType string, data []byte) (ArtifactRef, error)
+}
+
 // ReviewClient is a minimal query interface for reviews in plugin execution
 // context. Implementations live in the runtime layer.
 type ReviewClient interface {

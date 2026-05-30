@@ -873,6 +873,12 @@ func (c *pluginArtifactClient) ListByTask(ctx context.Context, taskID string) ([
 	return refs, nil
 }
 
+func (c *pluginArtifactClient) CreateArtifact(ctx context.Context, name, mediaType string, data []byte) (plugins.ArtifactRef, error) {
+	return plugins.ArtifactRef{}, errors.New("CreateArtifact not available from base Runtime; use IntegratedRuntime")
+}
+
+var _ plugins.ArtifactWriter = (*pluginArtifactClient)(nil)
+
 // pluginReviewClient adapts runtime.review.Store to plugins.ReviewClient.
 type pluginReviewClient struct {
 	store review.Store

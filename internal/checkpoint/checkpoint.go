@@ -10,22 +10,22 @@ const (
 )
 
 type Checkpoint struct {
-	ID               string
-	TaskID           string
-	Type             Type
-	State            string
-	LastEventID      string
-	LastSequenceNo   int                    // Monotonic sequence number for ordering verification
-	FSMVersion       string                 // FSM definition version at checkpoint time
-	PluginID         string                 // Plugin identity at checkpoint time
-	PluginVersion    string                 // Plugin version at checkpoint time
-	KnowledgeVersion string                 // Knowledge version at checkpoint time (L1 feature)
-	ContextSnapshot  map[string]interface{} // Durable task context snapshot at checkpoint time
-	PluginContext    map[string]interface{} // Plugin-specific context snapshot
-	InvocationRefs   []string               // Invocation keys for in-flight operations at checkpoint
-	Checksum         string                 // SHA-256 of serialized checkpoint payload for integrity
-	CreatedBy        string                 // Actor that created the checkpoint
-	CreatedAt        time.Time
+	ID               string                 `json:"id"`
+	TaskID           string                 `json:"taskId"`
+	Type             Type                   `json:"type"`
+	State            string                 `json:"state"`
+	LastEventID      string                 `json:"lastEventId,omitempty"`
+	LastSequenceNo   int                    `json:"lastSequenceNo,omitempty"`
+	FSMVersion       string                 `json:"fsmVersion,omitempty"`
+	PluginID         string                 `json:"pluginId,omitempty"`
+	PluginVersion    string                 `json:"pluginVersion,omitempty"`
+	KnowledgeVersion string                 `json:"knowledgeVersion,omitempty"`
+	ContextSnapshot  map[string]interface{} `json:"contextSnapshot,omitempty"`
+	PluginContext    map[string]interface{} `json:"pluginContext,omitempty"`
+	InvocationRefs   []string               `json:"invocationRefs,omitempty"`
+	Checksum         string                 `json:"checksum,omitempty"`
+	CreatedBy        string                 `json:"createdBy,omitempty"`
+	CreatedAt        time.Time              `json:"createdAt"`
 }
 
 func New(id string, taskID string, checkpointType Type, state string) Checkpoint {

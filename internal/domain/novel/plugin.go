@@ -318,6 +318,11 @@ func stateName(n int, chapterMode bool) string {
 }
 
 func (p *Plugin) Execute(ctx context.Context, ec plugins.ExecutionContext) error {
+	// Restore plugin internal state from durable task context before execution.
+	// This ensures that after a checkpoint restore, the plugin picks up where
+	// it left off rather than losing in-memory progress (chapters, wordCount, etc.).
+	p.restoreStateFromContext(ec.TaskContext)
+
 	if ec.State == "outline" {
 		if !p.enhanced || len(p.chaptersDef) == 0 {
 			time.Sleep(time.Duration(1+rand.Intn(3)) * time.Millisecond)
@@ -326,10 +331,19 @@ func (p *Plugin) Execute(ctx context.Context, ec plugins.ExecutionContext) error
 		return p.executeOutlinePreValidation(ctx, ec)
 	}
 
+	var err error
 	if p.enhanced {
-		return p.executeEnhanced(ctx, ec)
+		err = p.executeEnhanced(ctx, ec)
+	} else {
+		err = p.executeLegacy(ctx, ec)
 	}
-	return p.executeLegacy(ctx, ec)
+
+	// Persist plugin internal state into durable task context after execution.
+	// The runtime syncs ec.TaskContext back to Task.Context, and checkpoints
+	// capture it via ContextSnapshot, making it survive crash/restart cycles.
+	p.saveStateToContext(ec.TaskContext)
+
+	return err
 }
 
 // executeOutlinePreValidation performs StoryContract pre-validation during the
@@ -661,6 +675,63 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 		return fmt.Errorf("novel plugin failed at state %s (word count: %d)", ec.State, p.wordCount)
 	}
 	return nil
+}
+
+// restoreStateFromContext recovers plugin internal state from the durable
+// task context after a checkpoint/restore cycle. This ensures the plugin
+// continues from where it left off instead of losing accumulated progress.
+func (p *Plugin) restoreStateFromContext(ctx map[string]interface{}) {
+	if ctx == nil {
+		return
+	}
+	if v, ok := ctx["novel_chapters_json"]; ok {
+		if s, ok := v.(string); ok && s != "" {
+			var chapters []string
+			if err := json.Unmarshal([]byte(s), &chapters); err == nil {
+				p.chapters = chapters
+			}
+		}
+	}
+	if v, ok := ctx["novel_word_count"]; ok {
+		if f, ok := v.(float64); ok {
+			p.wordCount = int(f)
+		}
+	}
+	if v, ok := ctx["novel_chapter_num"]; ok {
+		if f, ok := v.(float64); ok {
+			p.chapterNum = int(f)
+		}
+	}
+	if v, ok := ctx["novel_prompt"]; ok {
+		if s, ok := v.(string); ok {
+			p.prompt = s
+		}
+	}
+}
+
+// saveStateToContext persists the plugin's internal state into the execution
+// context so that the runtime can sync it back to Task.Context and checkpoints.
+func (p *Plugin) saveStateToContext(ctx map[string]interface{}) {
+	if ctx == nil {
+		return
+	}
+	if len(p.chapters) > 0 {
+		if b, err := json.Marshal(p.chapters); err == nil {
+			ctx["novel_chapters_json"] = string(b)
+		}
+	}
+	if p.wordCount > 0 {
+		ctx["novel_word_count"] = p.wordCount
+	}
+	if p.chapterNum > 0 {
+		ctx["novel_chapter_num"] = p.chapterNum
+	}
+	if p.chapterText != "" {
+		ctx["novel_current_text"] = p.chapterText
+	}
+	if p.prompt != "" {
+		ctx["novel_prompt"] = p.prompt
+	}
 }
 
 func (p *Plugin) buildPromptForChapter(n int, summaries string) string {

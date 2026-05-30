@@ -86,6 +86,8 @@ func (r *IntegratedRuntime) GetKnowledgeManager() *knowledge.Manager {
 	return r.knowledge
 }
 
+// ApplyKnowledgeWrites is a convenience wrapper that delegates to CreateKnowledgeSnapshot.
+// Deprecated: callers should use CreateKnowledgeSnapshot directly.
 func (r *IntegratedRuntime) ApplyKnowledgeWrites(ctx context.Context, taskID string, writes []knowledge.Write) (*knowledge.Version, error) {
 	if !r.config.EnableKnowledge || len(writes) == 0 {
 		return nil, nil

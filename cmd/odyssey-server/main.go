@@ -75,9 +75,11 @@ type runInfo struct {
 }
 
 type createTaskRequest struct {
-	PluginID string            `json:"pluginId"`
-	Input    map[string]string `json:"input"`
-	Run      bool              `json:"run"`
+	PluginID   string                 `json:"pluginId"`
+	Input      map[string]string      `json:"input"`
+	Run        bool                   `json:"run"`
+	WorkflowID string                 `json:"workflowId,omitempty"`
+	Context    map[string]interface{} `json:"context,omitempty"`
 }
 
 type taskActionRequest struct {
@@ -396,8 +398,10 @@ func (s *apiServer) handleTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		task, err := s.rt.CreateTask(r.Context(), runtime.CreateTaskRequest{
-			Plugin: plugin,
-			Input:  defaultInput(req.PluginID, req.Input),
+			Plugin:      plugin,
+			Input:       defaultInput(req.PluginID, req.Input),
+			WorkflowID:  req.WorkflowID,
+			Context:     req.Context,
 		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
