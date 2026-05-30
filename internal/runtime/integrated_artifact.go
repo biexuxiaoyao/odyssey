@@ -80,6 +80,5 @@ func (r *IntegratedRuntime) emitArtifactEvent(a artifact.Artifact) {
 		payload["workflowId"] = a.WorkflowID
 	}
 
-	evt := events.New(a.TaskID, events.ArtifactCreated, payload)
-	r.GetStore().AppendEvent(context.Background(), evt)
+	r.GetStore().AppendEvent(context.Background(), r.newEvent(context.Background(), a.TaskID, events.ArtifactCreated, payload))
 }

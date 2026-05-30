@@ -53,6 +53,10 @@ type IntegratedRuntime struct {
 	activePacks  map[string]*pack.LifecycleRunner
 	failedPacks  map[string]error
 
+	// Recovery management
+	recoveryManager *RecoveryManager
+	recoveryPlanner *RecoveryPlanner
+
 	// Configuration
 	config *Config
 
@@ -89,6 +93,11 @@ type Config struct {
 	// Quality gate failure action defaults (override per-gate FailureAction values)
 	MaxRetries int
 	RetryDelay time.Duration
+
+	// LeaseTTL is the time-to-live for task leases.
+	// Each chapter generation can take 2-5 minutes (LLM API call), plus retries.
+	// Set to >= 900s (15min) for real LLM backends. 0 = use default (30s).
+	LeaseTTL time.Duration
 
 	// Metrics flush interval
 	MetricsFlushInterval time.Duration
@@ -136,6 +145,9 @@ func NewIntegratedRuntime(store Store, config *Config) (*IntegratedRuntime, erro
 		activePacks:  make(map[string]*pack.LifecycleRunner),
 		failedPacks:  make(map[string]error),
 	}
+	if config.LeaseTTL > 0 {
+		rt.Runtime.SetLeaseTTL(config.LeaseTTL)
+	}
 
 	// Initialize modules
 	rt.initKnowledge()
@@ -149,6 +161,9 @@ func NewIntegratedRuntime(store Store, config *Config) (*IntegratedRuntime, erro
 	rt.initArtifacts()
 	rt.initReviews()
 	rt.initWatchers()
+
+	// Initialize recovery manager so crash recovery is ready.
+	rt.initRecovery()
 
 	// Register health checks
 	rt.registerHealthChecks(store)

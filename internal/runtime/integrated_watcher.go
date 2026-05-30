@@ -259,8 +259,7 @@ func (r *IntegratedRuntime) emitWatcherEvent(rec watcher.TriggerRecord) {
 		payload["error"] = rec.Error
 	}
 
-	evt := events.New(rec.TaskID, events.WatcherTriggered, payload)
-	r.GetStore().AppendEvent(context.Background(), evt)
+	r.GetStore().AppendEvent(context.Background(), r.newEvent(context.Background(), rec.TaskID, events.WatcherTriggered, payload))
 }
 
 // watcherActionHandler implements watcher.ActionHandler against the IntegratedRuntime.

@@ -1,0 +1,193 @@
+# 收敛契约 — 《中药味》
+# 版本：2.0.0
+# 基于 odyssey-novel-quality 真实 JSON 输出
+# 最后更新：2026-05-28
+
+project: 中药味
+version: 2.0.0
+
+# ============================================================
+# 阶段一：技术收敛（hard gate 完全自动化 + soft gate 自动评分）
+# ============================================================
+stage_1_technical:
+  label: "技术收敛"
+  order: 1
+  description: >
+    硬门（hard gate）全部 PASS 才能进入阶段二。
+    soft gate 自动评分但不阻塞，结果带入阶段二/三关注。
+  checks:
+
+    # --- hard gates (fully automated) ---
+
+    - id: aesthetic_quality
+      label: "审美质量"
+      metric: odyssey_novel_quality.aesthetic_summary.aesthetic_score
+      threshold: 90
+      weight: high
+      description: "审美质量 ≥ 90"
+      type: automated
+      gate: hard
+      source: quality_evaluator.py → aesthetic_summary.aesthetic_score
+
+    - id: prose_grounded
+      label: "散文质感"
+      metric: odyssey_novel_quality.aesthetic_summary.prose_grounded_score
+      threshold: 85
+      weight: medium
+      description: "散文质感 ≥ 85"
+      type: automated
+      gate: hard
+      source: quality_evaluator.py → aesthetic_summary.prose_grounded_score
+
+    - id: motif_continuity
+      label: "物象回声连续性"
+      metric: odyssey_novel_quality.motif_continuity.overall_score
+      threshold: 88
+      weight: high
+      description: "6个物象回声连续性 ≥ 88，无高优先级残留"
+      type: automated
+      gate: hard
+      source: quality_evaluator.py → motif_continuity.overall_score
+
+    - id: closure
+      label: "章节闭环"
+      metric: odyssey_novel_quality.closure_score_avg
+      threshold: 70
+      weight: high
+      description: "章节平均闭环率 ≥ 70%"
+      type: automated
+      gate: hard
+      source: quality_evaluator.py → closure_score_avg
+
+    - id: residual_debt
+      label: "残余债务"
+      metric: odyssey_novel_quality.charts.final_audit_issue_bars + final_audit_passed
+      threshold: 0
+      weight: critical
+      description: "prose_unresolved 类问题 = 0 且 final_audit_passed = true（硬条件）"
+      type: automated
+      gate: hard
+      source: quality_evaluator.py → prose_unresolved count + final_audit_passed
+
+    # --- soft gates (automated scoring, non-blocking) ---
+
+    - id: affective_quality
+      label: "情感质量"
+      metric: odyssey_novel_quality.affective_quality.overall_score
+      threshold: 40
+      weight: high
+      description: "情感质量 ≥ 40（soft gate，不阻塞阶段一）"
+      type: automated
+      gate: soft
+      source: quality_evaluator.py → affective_quality.overall_score
+
+    - id: relationship_arc
+      label: "关系弧线"
+      metric: odyssey_novel_quality.relationship_arc.overall_score
+      threshold: 40
+      weight: high
+      description: "关系弧线 ≥ 40（soft gate，不阻塞阶段一）"
+      type: automated
+      gate: soft
+      source: quality_evaluator.py → relationship_arc.overall_score
+
+    - id: pacing
+      label: "节奏"
+      metric: odyssey_novel_quality.pacing_review.overall_score
+      threshold: 40
+      weight: high
+      description: "节奏 ≥ 40（soft gate，不阻塞阶段一）"
+      type: automated
+      gate: soft
+      source: quality_evaluator.py → pacing_review.overall_score
+
+    - id: release_readiness
+      label: "发布就绪度"
+      metric: odyssey_novel_quality.release_readiness.readiness_score
+      threshold: 70
+      weight: medium
+      description: "发布就绪度 ≥ 70（soft gate，不阻塞阶段一）"
+      type: automated
+      gate: soft
+      source: quality_evaluator.py → release_readiness.readiness_score
+
+# ============================================================
+# 阶段二：体验收敛（人工程序化辅助）
+# ============================================================
+stage_2_experience:
+  label: "体验收敛"
+  order: 2
+  description: >
+    需要人类读者参与，程序提供工具支持。
+    阶段一所有 hard gate 必须 PASS 才能进入此阶段。
+    soft gate 中 FAIL 的项（affective/relationship/pacing）在此阶段重点关注。
+  checks:
+
+    - id: emotional_sampling
+      label: "情感冲击抽样"
+      type: manual
+      chapters: [9, 20, 24]
+      pass_criteria:
+        avg_intensity: 7
+        readers: 3
+      description: "3位读者阅读第9/20/24章，情感强度平均≥7/10"
+
+    - id: relationship_arc_test
+      label: "关系弧测试"
+      type: manual
+      pass_criteria:
+        readers: 1
+        must_show_change: true
+      description: "至少1位读者能描述关系变化"
+
+    - id: readability_first_8
+      label: "前8章可读性"
+      type: manual
+      chapters: [1, 2, 3, 4, 5, 6, 7, 8]
+      pass_criteria:
+        continue_ratio: 0.66
+        readers: 3
+      description: "3位读者读前8章，≥2/3愿继续阅读"
+
+# ============================================================
+# 阶段三：发布确认
+# ============================================================
+stage_3_release:
+  label: "发布确认"
+  order: 3
+  description: >
+    最终发布前确认。阶段一和阶段二全部通过才能进入。
+    包含自动化债务复查 + 作者手动签核。
+  checks:
+
+    - id: final_debt_audit
+      label: "最终债务复查"
+      type: automated
+      gate: hard
+      metric: odyssey_novel_quality.charts.final_audit_issue_bars
+      threshold: 0
+      description: "重新运行 quality_evaluator，确认残余债务 = 0"
+      source: quality_evaluator.py → residual_debt
+
+    - id: final_read_ack
+      label: "作者全文终读签核"
+      type: manual_signoff
+      required_signers: ["author"]
+      description: "作者全文终读并确认"
+
+# ============================================================
+# 全局收敛条件
+# ============================================================
+convergence_criteria:
+  description: >
+    收敛不等于"审美分高"。收敛需要 hard gate 全部 PASS +
+    soft gate 不再是 high risk + 阶段二人工验证通过 + 阶段三签核完成。
+  requirements:
+    - "stage_1: 所有 hard gate PASS"
+    - "stage_1: soft gate 至少 medium risk 以下（不强制 PASS，但 high risk 视为未收敛）"
+    - "stage_2: 3 项人工测试全部完成并 PASS"
+    - "stage_3: 债务复查 PASS + 作者签核完成"
+  anti_patterns:
+    - "审美分高但 closure/affective/relationship/pacing 仍然 FAIL → 假阳性，未收敛"
+    - "仅 aesthetic + motif 通过就宣称收敛 → 不充分"
+    - "忽略 soft gate high risk → 最终读者体验差"

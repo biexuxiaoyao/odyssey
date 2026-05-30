@@ -1,0 +1,136 @@
+{
+  "project": "中药味",
+  "version": "2.0.0",
+  "last_updated": "2026-05-29T02:30:33+08:00",
+  "stages": {
+    "stage_1_technical": {
+      "label": "技术收敛",
+      "status": "PASS",
+      "progress_pct": 66,
+      "checks": {
+        "aesthetic_quality": {
+          "status": "PASS",
+          "gate": "hard",
+          "score": 94.94,
+          "threshold": 90,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "审美 94.94 ≥ 90"
+        },
+        "prose_grounded": {
+          "status": "PASS",
+          "gate": "hard",
+          "score": 89.87,
+          "threshold": 85,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "散文质感 89.87 ≥ 85"
+        },
+        "motif_continuity": {
+          "status": "PASS",
+          "gate": "hard",
+          "score": 91.46,
+          "threshold": 88,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "物象 91.46 ≥ 88，未充分回报: 日记本, 砂锅",
+          "risk": "low",
+          "underpaid_motifs": [
+            "日记本",
+            "砂锅"
+          ]
+        },
+        "closure": {
+          "status": "PASS",
+          "gate": "hard",
+          "score": 70.78,
+          "threshold": 70,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "平均闭环 70.8% ≥ 70%"
+        },
+        "residual_debt": {
+          "status": "PASS",
+          "gate": "hard",
+          "score": 0,
+          "threshold": 0,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "prose_unresolved=0, total=0, audit_passed=True",
+          "final_audit_passed": true,
+          "total_issues": 0
+        },
+        "affective_quality": {
+          "status": "FAIL",
+          "gate": "soft",
+          "score": 17.31,
+          "threshold": 40,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "情感 17.31 (留存=high, 回报=high)",
+          "reader_retention_risk": "high",
+          "emotional_payoff_risk": "high"
+        },
+        "relationship_arc": {
+          "status": "FAIL",
+          "gate": "soft",
+          "score": 27.06,
+          "threshold": 40,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "关系 27.06 (宋晚—江辞, risk=high)",
+          "arc_risk": "high"
+        },
+        "pacing": {
+          "status": "FAIL",
+          "gate": "soft",
+          "score": 25,
+          "threshold": 40,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "节奏 25 (risk=high, 低动量段=1)",
+          "pacing_risk": "high"
+        },
+        "release_readiness": {
+          "status": "PASS",
+          "gate": "soft",
+          "score": 75.17,
+          "threshold": 70,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "就绪度 75.17 (stage=rough_draft, 预计4轮修订)",
+          "release_stage": "rough_draft",
+          "revision_rounds": 4
+        }
+      }
+    },
+    "stage_2_experience": {
+      "label": "体验收敛",
+      "status": "IN_PROGRESS",
+      "progress_pct": 0,
+      "checks": {
+        "emotional_sampling": {
+          "status": "PENDING"
+        },
+        "relationship_arc_test": {
+          "status": "PENDING"
+        },
+        "readability_first_8": {
+          "status": "PENDING"
+        }
+      }
+    },
+    "stage_3_release": {
+      "label": "发布确认",
+      "status": "BLOCKED",
+      "progress_pct": 50,
+      "checks": {
+        "final_debt_audit": {
+          "status": "PASS",
+          "score": 0,
+          "threshold": 0,
+          "date": "2026-05-29T02:30:33+08:00",
+          "details": "prose_unresolved=0, total=0, audit_passed=True",
+          "gate": "hard",
+          "final_audit_passed": true,
+          "total_issues": 0
+        },
+        "final_read_ack": {
+          "status": "PENDING",
+          "required_signer": "author"
+        }
+      }
+    }
+  }
+}

@@ -48,20 +48,22 @@ type sideEffectLister interface {
 }
 
 type apiServer struct {
-	store       runtime.Store
-	tasks       taskLister
-	invokes     invocationLister
-	rt          *runtime.IntegratedRuntime
-	registry    *metrics.MemoryRegistry
-	health      *health.MemoryHealthService
-	plugins     map[string]plugins.Plugin
-	limiter     auth.RateLimiter
-	runs        map[string]*runInfo
-	runsMu      sync.RWMutex
-	startedAt   time.Time
-	console     string
-	broadcaster *SSEBroadcaster
-	wfEngine    *workflow.Engine
+	store        runtime.Store
+	tasks        taskLister
+	invokes      invocationLister
+	rt           *runtime.IntegratedRuntime
+	registry     *metrics.MemoryRegistry
+	health       *health.MemoryHealthService
+	plugins      map[string]plugins.Plugin
+	limiter      auth.RateLimiter
+	authenticator auth.Authenticator
+	devKey       string // development API key, exposed for testing
+	runs         map[string]*runInfo
+	runsMu       sync.RWMutex
+	startedAt    time.Time
+	console      string
+	broadcaster  *SSEBroadcaster
+	wfEngine     *workflow.Engine
 }
 
 type runInfo struct {
@@ -211,7 +213,26 @@ func newAPIServer(storeDir string) (*apiServer, error) {
 		return nil, err
 	}
 
+	// Initialize authenticator with a development API key.
+	keyStore := auth.NewMemoryAPIKeyStore()
+	devKey, err := auth.GenerateAPIKey()
+	if err != nil {
+		return nil, fmt.Errorf("generate dev api key: %w", err)
+	}
+	devKeyHash := auth.HashAPIKey(devKey)
+	if err := keyStore.CreateAPIKey(context.Background(), auth.APIKey{
+		ID:          "dev-key",
+		Name:        "Development Key",
+		KeyHash:     devKeyHash,
+		Permissions: []string{"admin"},
+		CreatedAt:   time.Now().UTC(),
+	}); err != nil {
+		return nil, fmt.Errorf("create dev api key: %w", err)
+	}
+	log.Printf("auth: development API key: %s", devKey)
+
 	return &apiServer{
+		devKey: devKey,
 		store:       fileStore,
 		tasks:       fileStore,
 		invokes:     fileStore,
@@ -220,6 +241,7 @@ func newAPIServer(storeDir string) (*apiServer, error) {
 		health:      rt.GetHealthService(),
 		plugins:     map[string]plugins.Plugin{hello.PluginID: helloPlugin, novel.PluginID: novelPlugin},
 		limiter:     auth.NewTokenBucketRateLimiter(100, 100),
+		authenticator: auth.NewMemoryAuthenticator(keyStore),
 		runs:        map[string]*runInfo{},
 		startedAt:   time.Now().UTC(),
 		console:     console,
@@ -248,7 +270,7 @@ func (s *apiServer) routes() http.Handler {
 	mux.HandleFunc("/api/reviews/", s.handleReviewPath)
 	mux.HandleFunc("/api/watchers/rules", s.handleWatcherRules)
 	mux.HandleFunc("/api/watchers/", s.handleWatcherPath)
-	return requestLogger(cors(rateLimit(s.limiter, mux)))
+	return requestLogger(cors(rateLimit(s.limiter, s.authMiddleware(mux))))
 }
 
 func (s *apiServer) handleConsole(w http.ResponseWriter, r *http.Request) {
@@ -442,6 +464,10 @@ func (s *apiServer) handleTaskPath(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 2 && parts[1] == "cancel" && r.Method == http.MethodPost {
 		s.handleCancelTask(w, r, taskID)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "recover" && r.Method == http.MethodPost {
+		s.handleRecoverTask(w, r, taskID)
 		return
 	}
 	if len(parts) == 3 && parts[1] == "dlq" {
@@ -794,6 +820,32 @@ func (s *apiServer) handleRetryTask(w http.ResponseWriter, r *http.Request, task
 	}
 	s.broadcaster.Broadcast(SSEEvent{Event: "task.retried", Data: map[string]string{"taskId": taskID}})
 	s.writeTaskDetail(w, r, taskID, http.StatusOK)
+}
+
+func (s *apiServer) handleRecoverTask(w http.ResponseWriter, r *http.Request, taskID string) {
+	if s.rt == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("runtime not initialized"))
+		return
+	}
+	recovered, err := s.rt.RecoverTaskFromCheckpoint(r.Context(), taskID)
+	if err != nil {
+		writeError(w, http.StatusConflict, err)
+		return
+	}
+	if recovered.Status == runtime.TaskStatusPaused {
+		if _, resumeErr := s.rt.ResumeTask(r.Context(), runtime.ResumeTaskRequest{
+			TaskID: taskID,
+			Reason: "auto-recovery: restore + auto-resume",
+		}); resumeErr != nil {
+			// Restore succeeded but resume failed — return restored task.
+			writeJSON(w, http.StatusOK, recovered)
+			return
+		}
+		s.broadcaster.Broadcast(SSEEvent{Event: "task.recovered", Data: map[string]string{"taskId": taskID}})
+		s.writeTaskDetail(w, r, taskID, http.StatusOK)
+		return
+	}
+	writeJSON(w, http.StatusOK, recovered)
 }
 
 func (s *apiServer) handleCancelTask(w http.ResponseWriter, r *http.Request, taskID string) {
@@ -1315,6 +1367,41 @@ func requestLogger(next http.Handler) http.Handler {
 	})
 }
 
+// authMiddleware authenticates requests using Bearer tokens.
+// Paths starting with /health/ and / are exempt.
+func (s *apiServer) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Public paths: health checks and console.
+		if r.URL.Path == "/" || r.URL.Path == "/health/live" || r.URL.Path == "/health/ready" || r.URL.Path == "/health/startup" || r.URL.Path == "/health/detailed" || strings.HasPrefix(r.URL.Path, "/api/events/stream") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		key := strings.TrimSpace(r.Header.Get("Authorization"))
+		if key == "" {
+			key = strings.TrimSpace(r.Header.Get("X-API-Key"))
+		}
+		if key == "" {
+			writeError(w, http.StatusUnauthorized, errors.New("missing authorization"))
+			return
+		}
+		// Strip "Bearer " prefix.
+		key = strings.TrimPrefix(key, "Bearer ")
+		key = strings.TrimSpace(key)
+
+		result := s.authenticator.Authenticate(r.Context(), key)
+		if !result.Authenticated {
+			if result.RateLimited {
+				w.Header().Set("Retry-After", "60")
+				writeError(w, http.StatusTooManyRequests, errors.New("rate limit exceeded"))
+				return
+			}
+			writeError(w, http.StatusUnauthorized, errors.New("invalid api key"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func rateLimit(limiter auth.RateLimiter, next http.Handler) http.Handler {
 	if limiter == nil {
 		return next
@@ -1536,6 +1623,30 @@ func (a *taskStatusAdapter) GetTaskStatus(ctx context.Context, taskID string) (r
 		return "", err
 	}
 	return task.Status, nil
+}
+
+func (a *taskStatusAdapter) GetTaskInfo(ctx context.Context, taskID string) (workflow.TaskInfo, error) {
+	task, err := a.store.GetTask(ctx, taskID)
+	if err != nil {
+		return workflow.TaskInfo{}, err
+	}
+	info := workflow.TaskInfo{
+		Status:    task.Status,
+		UpdatedAt: task.UpdatedAt,
+	}
+	if task.Context != nil {
+		if v, ok := task.Context["artifact_hash"]; ok {
+			if s, ok := v.(string); ok {
+				info.ArtifactHash = s
+			}
+		}
+		if v, ok := task.Context["knowledge_version_id"]; ok {
+			if s, ok := v.(string); ok {
+				info.KnowledgeVersionID = s
+			}
+		}
+	}
+	return info, nil
 }
 
 func (s *apiServer) handleWorkflows(w http.ResponseWriter, r *http.Request) {

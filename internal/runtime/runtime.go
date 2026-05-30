@@ -2,26 +2,56 @@ package runtime
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/odyssey-ai/odyssey/internal/artifact"
 	"github.com/odyssey-ai/odyssey/internal/checkpoint"
 	"github.com/odyssey-ai/odyssey/internal/dlq"
 	"github.com/odyssey-ai/odyssey/internal/events"
 	"github.com/odyssey-ai/odyssey/internal/fsm"
 	"github.com/odyssey-ai/odyssey/internal/idempotency"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
+	"github.com/odyssey-ai/odyssey/internal/review"
 	"github.com/odyssey-ai/odyssey/internal/scheduler"
 )
+
+// traceKey is the context key for carrying a TraceID across runtime calls.
+type traceKey struct{}
+
+// WithTraceID returns a context carrying the given trace ID.
+func WithTraceID(ctx context.Context, traceID string) context.Context {
+	return context.WithValue(ctx, traceKey{}, traceID)
+}
+
+// TraceIDFromContext extracts a trace ID from context, or returns "" if none.
+func TraceIDFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(traceKey{}).(string); ok {
+		return v
+	}
+	return ""
+}
+
+// newRunID generates a unique identifier for a runtime instance.
+func newRunID() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
 
 type Checkpoint = checkpoint.Checkpoint
 
 type TaskStore interface {
 	CreateTask(context.Context, Task) error
 	GetTask(context.Context, string) (Task, error)
+	ListTasks(context.Context) ([]Task, error)
 	UpdateTask(context.Context, Task) error
 	UpdateTaskWithLease(context.Context, Task, string) error
 }
@@ -42,6 +72,7 @@ type CheckpointStore interface {
 type InvocationStore interface {
 	GetInvocation(context.Context, string) (idempotency.Invocation, bool, error)
 	SaveInvocation(context.Context, idempotency.Invocation) error
+	ListInvocations(context.Context, string) ([]idempotency.Invocation, error)
 }
 
 type LeaseStore interface {
@@ -71,6 +102,7 @@ type Runtime struct {
 	clock           Clock
 	leaseTTL        time.Duration
 	maxTransitions  int
+	runID           string // unique runtime instance identifier, used as CorrelationID base
 }
 
 type IDGenerator interface {
@@ -88,8 +120,11 @@ func (SystemClock) Now() time.Time {
 }
 
 type CreateTaskRequest struct {
-	Plugin plugins.Plugin
-	Input  map[string]string
+	Plugin      plugins.Plugin
+	Input       map[string]string
+	WorkflowID  string                 // optional workflow context
+	Context     map[string]interface{} // optional initial durable task context
+	RetryPolicy RetryPolicy            // optional per-task retry policy
 }
 
 type RunResult struct {
@@ -115,6 +150,11 @@ type RetryTaskRequest struct {
 	Reason string
 }
 
+type ArchiveTaskRequest struct {
+	TaskID string
+	Reason string
+}
+
 type CancelTaskRequest struct {
 	TaskID string
 	Reason string
@@ -132,6 +172,13 @@ func New(store Store) *Runtime {
 		clock:          SystemClock{},
 		leaseTTL:       30 * time.Second,
 		maxTransitions: DefaultMaxTransitions,
+		runID:          newRunID(),
+	}
+}
+
+func (r *Runtime) SetLeaseTTL(d time.Duration) {
+	if d > 0 {
+		r.leaseTTL = d
 	}
 }
 
@@ -156,6 +203,9 @@ func (r *Runtime) CreateTask(ctx context.Context, req CreateTaskRequest) (Task, 
 		Status:        TaskStatusPending,
 		CurrentState:  def.InitialState,
 		Input:         cloneInput(req.Input),
+		WorkflowID:    req.WorkflowID,
+		Context:       cloneTaskContext(req.Context),
+		RetryPolicy:   req.RetryPolicy,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
@@ -163,7 +213,7 @@ func (r *Runtime) CreateTask(ctx context.Context, req CreateTaskRequest) (Task, 
 	if err := r.tasks.CreateTask(ctx, task); err != nil {
 		return Task{}, err
 	}
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskCreated, map[string]string{
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskCreated, map[string]string{
 		"state":  task.CurrentState,
 		"plugin": task.PluginID,
 	})); err != nil {
@@ -188,7 +238,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	}
 	lease := scheduler.NewLease(task.ID, r.ids.NewID("lease"), "odyssey-worker", r.clock.Now(), r.leaseTTL)
 	if err := r.leases.AcquireLease(ctx, lease, r.clock.Now()); err != nil {
-		_ = r.events.AppendEvent(ctx, events.New(task.ID, events.LeaseRejected, map[string]string{
+		_ = r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.LeaseRejected, map[string]string{
 			"worker_id": "odyssey-worker",
 			"error":     err.Error(),
 		}))
@@ -197,7 +247,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	defer func() {
 		_ = r.leases.ReleaseLease(ctx, task.ID, lease.LeaseToken)
 	}()
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.LeaseAcquired, map[string]string{
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.LeaseAcquired, map[string]string{
 		"lease_token": lease.LeaseToken,
 		"worker_id":   lease.WorkerID,
 	})); err != nil {
@@ -219,7 +269,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 	if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
 		return RunResult{}, err
 	}
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskStarted, map[string]string{
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskStarted, map[string]string{
 		"state": task.CurrentState,
 	})); err != nil {
 		return RunResult{}, err
@@ -232,7 +282,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
 				return RunResult{}, err
 			}
-			if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskFailed, map[string]string{
+			if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskFailed, map[string]string{
 				"state": task.CurrentState,
 				"error": fmt.Sprintf("max transitions (%d) exceeded", r.maxTransitions),
 			})); err != nil {
@@ -243,13 +293,14 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 		if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {
 			return RunResult{}, err
 		}
-		before, err := r.newCheckpoint(ctx, task.ID, checkpoint.BeforeTransition, task.CurrentState)
+		before, err := r.newCheckpoint(ctx, task, checkpoint.BeforeTransition, task.CurrentState)
 		if err != nil {
 			return RunResult{}, err
 		}
 		if err := r.checkpoints.CreateCheckpoint(ctx, before); err != nil {
 			return RunResult{}, err
 		}
+		task.CurrentCheckpointID = before.ID
 
 		next, ok := engine.Next(task.CurrentState)
 		if !ok {
@@ -258,7 +309,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
 				return RunResult{}, err
 			}
-			if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskCompleted, map[string]string{
+			if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskCompleted, map[string]string{
 				"state": task.CurrentState,
 			})); err != nil {
 				return RunResult{}, err
@@ -266,12 +317,16 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			break
 		}
 
-		if err := r.executePlugin(ctx, task, plugin, plugins.ExecutionContext{
-			TaskID: task.ID,
-			State:  task.CurrentState,
-			Input:  cloneInput(task.Input),
-		}); err != nil && !errors.Is(err, ErrYield) {
-			item := dlq.New(r.ids.NewID("dlq"), task.ID, task.CurrentState, err)
+		ec := r.buildExecutionContext(task)
+		if err := r.executePlugin(ctx, task, plugin, ec); err != nil && !errors.Is(err, ErrYield) {
+		item := dlq.New(r.ids.NewID("dlq"), task.ID, task.CurrentState, err).
+			WithRetryCount(task.CurrentAttempt).
+			WithOwner("operator").
+			WithSuggestedActions([]dlq.SuggestedAction{
+				{Action: dlq.ActionRetry, Label: "Retry", Description: "Retry the task from current state"},
+				{Action: dlq.ActionRestore, Label: "Restore", Description: "Restore from last checkpoint"},
+				{Action: dlq.ActionCancel, Label: "Cancel", Description: "Cancel the task"},
+			})
 			if dlqErr := r.checkpoints.EnqueueDLQ(ctx, item); dlqErr != nil {
 				return RunResult{}, dlqErr
 			}
@@ -280,13 +335,18 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			if updateErr := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); updateErr != nil {
 				return RunResult{}, updateErr
 			}
-			if eventErr := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskFailed, map[string]string{
+			if eventErr := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskFailed, map[string]string{
 				"state": task.CurrentState,
 				"error": err.Error(),
 			})); eventErr != nil {
 				return RunResult{}, eventErr
 			}
 			break
+		}
+// Sync	// Sync plugin-mutated context back to durable Task.Context.
+		task.Context = cloneTaskContext(ec.TaskContext)
+		if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
+			return RunResult{}, err
 		}
 		if err := r.renewLease(ctx, task.ID, lease.LeaseToken); err != nil {
 			return RunResult{}, err
@@ -299,7 +359,7 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 		if err := r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken); err != nil {
 			return RunResult{}, err
 		}
-		if err := r.events.AppendEvent(ctx, events.New(task.ID, events.StateTransitioned, map[string]string{
+		if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.StateTransitioned, map[string]string{
 			"from": previous,
 			"to":   task.CurrentState,
 		})); err != nil {
@@ -309,16 +369,17 @@ func (r *Runtime) RunTask(ctx context.Context, taskID string) (RunResult, error)
 			return RunResult{}, err
 		}
 
-		after, err := r.newCheckpoint(ctx, task.ID, checkpoint.AfterTransition, task.CurrentState)
+		after, err := r.newCheckpoint(ctx, task, checkpoint.AfterTransition, task.CurrentState)
 		if err != nil {
 			return RunResult{}, err
 		}
 		if err := r.checkpoints.CreateCheckpoint(ctx, after); err != nil {
 			return RunResult{}, err
 		}
+		task.CurrentCheckpointID = after.ID
 	}
 
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.LeaseReleased, map[string]string{
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.LeaseReleased, map[string]string{
 		"lease_token": lease.LeaseToken,
 		"worker_id":   lease.WorkerID,
 	})); err != nil {
@@ -368,12 +429,18 @@ func (r *Runtime) RestoreTask(ctx context.Context, req RestoreTaskRequest) (Task
 	if err := r.validateCheckpointEvent(ctx, cp); err != nil {
 		return Task{}, err
 	}
+	if err := r.ValidateCheckpointIntegrityAtRestore(ctx, cp); err != nil {
+		return Task{}, err
+	}
 
 	previousState := task.CurrentState
 	previousStatus := task.Status
 	task.CurrentState = cp.State
 	task.Status = TaskStatusPaused
 	task.UpdatedAt = r.clock.Now()
+	// Restore durable task context from checkpoint snapshot.
+	task.Context = cloneTaskContext(cp.ContextSnapshot)
+	task.CurrentCheckpointID = cp.ID
 	if err := r.tasks.UpdateTask(ctx, task); err != nil {
 		return Task{}, err
 	}
@@ -390,7 +457,7 @@ func (r *Runtime) RestoreTask(ctx context.Context, req RestoreTaskRequest) (Task
 	if req.Reason != "" {
 		payload["reason"] = req.Reason
 	}
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskRestored, payload)); err != nil {
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskRestored, payload)); err != nil {
 		return Task{}, err
 	}
 	return task, nil
@@ -439,7 +506,7 @@ func (r *Runtime) ResumeTask(ctx context.Context, req ResumeTaskRequest) (Task, 
 	if req.Reason != "" {
 		payload["reason"] = req.Reason
 	}
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskResumed, payload)); err != nil {
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskResumed, payload)); err != nil {
 		return Task{}, err
 	}
 	return task, nil
@@ -488,7 +555,7 @@ func (r *Runtime) RetryTask(ctx context.Context, req RetryTaskRequest) (Task, er
 	if req.Reason != "" {
 		payload["reason"] = req.Reason
 	}
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskRetried, payload)); err != nil {
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskRetried, payload)); err != nil {
 		return Task{}, err
 	}
 	return task, nil
@@ -530,7 +597,50 @@ func (r *Runtime) CancelTask(ctx context.Context, req CancelTaskRequest) (Task, 
 	if req.Reason != "" {
 		payload["reason"] = req.Reason
 	}
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.TaskCanceled, payload)); err != nil {
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskCanceled, payload)); err != nil {
+		return Task{}, err
+	}
+	return task, nil
+}
+
+func (r *Runtime) ArchiveTask(ctx context.Context, req ArchiveTaskRequest) (Task, error) {
+	if req.TaskID == "" {
+		return Task{}, errors.New("task ID is required")
+	}
+	task, err := r.tasks.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return Task{}, err
+	}
+	switch task.Status {
+	case TaskStatusDone, TaskStatusFailed, TaskStatusCanceled:
+	case TaskStatusArchived:
+		return Task{}, fmt.Errorf("task %q is already archived", task.ID)
+	case TaskStatusPending:
+		return Task{}, fmt.Errorf("task %q is pending and must be canceled before archiving", task.ID)
+	case TaskStatusRunning:
+		return Task{}, fmt.Errorf("task %q is running and must be canceled before archiving", task.ID)
+	case TaskStatusPaused:
+		return Task{}, fmt.Errorf("task %q is paused and must be canceled before archiving", task.ID)
+	default:
+		return Task{}, fmt.Errorf("task %q has unsupported status %s", task.ID, task.Status)
+	}
+
+	previousStatus := task.Status
+	task.Status = TaskStatusArchived
+	task.UpdatedAt = r.clock.Now()
+	if err := r.tasks.UpdateTask(ctx, task); err != nil {
+		return Task{}, err
+	}
+
+	payload := map[string]string{
+		"from_status": string(previousStatus),
+		"to_status":   string(task.Status),
+		"plugin":      task.PluginID,
+	}
+	if req.Reason != "" {
+		payload["reason"] = req.Reason
+	}
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.TaskArchived, payload)); err != nil {
 		return Task{}, err
 	}
 	return task, nil
@@ -542,7 +652,7 @@ func (r *Runtime) executePlugin(ctx context.Context, task Task, plugin plugins.P
 	if existing, ok, err := r.invocations.GetInvocation(ctx, key); err != nil {
 		return err
 	} else if ok && existing.Status == idempotency.InvocationCompleted && existing.InputHash == inputHash {
-		return r.events.AppendEvent(ctx, events.New(task.ID, events.InvocationDeduped, map[string]string{
+		return r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.InvocationDeduped, map[string]string{
 			"invocation_key": key,
 			"state":          execCtx.State,
 			"operation":      "plugin.execute",
@@ -562,7 +672,7 @@ func (r *Runtime) executePlugin(ctx context.Context, task Task, plugin plugins.P
 	if err := r.invocations.SaveInvocation(ctx, invocation); err != nil {
 		return err
 	}
-	if err := r.events.AppendEvent(ctx, events.New(task.ID, events.InvocationStarted, map[string]string{
+	if err := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.InvocationStarted, map[string]string{
 		"invocation_key": key,
 		"state":          execCtx.State,
 		"operation":      invocation.Operation,
@@ -578,7 +688,7 @@ func (r *Runtime) executePlugin(ctx context.Context, task Task, plugin plugins.P
 		if saveErr := r.invocations.SaveInvocation(ctx, invocation); saveErr != nil {
 			return saveErr
 		}
-		if eventErr := r.events.AppendEvent(ctx, events.New(task.ID, events.InvocationFailed, map[string]string{
+		if eventErr := r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.InvocationFailed, map[string]string{
 			"invocation_key": key,
 			"state":          execCtx.State,
 			"operation":      invocation.Operation,
@@ -595,7 +705,7 @@ func (r *Runtime) executePlugin(ctx context.Context, task Task, plugin plugins.P
 	if err := r.invocations.SaveInvocation(ctx, invocation); err != nil {
 		return err
 	}
-	return r.events.AppendEvent(ctx, events.New(task.ID, events.InvocationDone, map[string]string{
+	return r.events.AppendEvent(ctx, r.newEvent(ctx, task.ID, events.InvocationDone, map[string]string{
 		"invocation_key": key,
 		"state":          execCtx.State,
 		"operation":      invocation.Operation,
@@ -603,27 +713,79 @@ func (r *Runtime) executePlugin(ctx context.Context, task Task, plugin plugins.P
 	}))
 }
 
+// newEvent creates an events.Event with automatic CausationID, CorrelationID, TraceID.
+func (r *Runtime) newEvent(ctx context.Context, taskID string, eventType events.Type, payload map[string]string) events.Event {
+	e := events.New(taskID, eventType, payload).
+		WithCorrelationID(r.runID).
+		WithActor("system", "runtime")
+	if traceID := TraceIDFromContext(ctx); traceID != "" {
+		e = e.WithTraceID(traceID)
+	}
+	lastID, _ := r.lastEventID(ctx, taskID)
+	if lastID != "" {
+		e = e.WithCausationID(lastID)
+	}
+	return e
+}
+
 func (r *Runtime) renewLease(ctx context.Context, taskID string, leaseToken string) error {
 	lease, err := r.leases.RenewLease(ctx, taskID, leaseToken, r.clock.Now(), r.leaseTTL)
 	if err != nil {
 		return err
 	}
-	return r.events.AppendEvent(ctx, events.New(taskID, events.LeaseRenewed, map[string]string{
+	return r.events.AppendEvent(ctx, r.newEvent(ctx, taskID, events.LeaseRenewed, map[string]string{
 		"lease_token": lease.LeaseToken,
 		"worker_id":   lease.WorkerID,
 		"expires_at":  lease.ExpiresAt.Format(time.RFC3339Nano),
 	}))
 }
 
-func (r *Runtime) newCheckpoint(ctx context.Context, taskID string, checkpointType checkpoint.Type, state string) (checkpoint.Checkpoint, error) {
-	lastEventID, err := r.lastEventID(ctx, taskID)
+func (r *Runtime) newCheckpoint(ctx context.Context, task Task, checkpointType checkpoint.Type, state string) (checkpoint.Checkpoint, error) {
+	lastEventID, err := r.lastEventID(ctx, task.ID)
 	if err != nil {
 		return checkpoint.Checkpoint{}, err
 	}
 	if lastEventID == "" {
-		return checkpoint.Checkpoint{}, fmt.Errorf("cannot create checkpoint for task %q without event history", taskID)
+		return checkpoint.Checkpoint{}, fmt.Errorf("cannot create checkpoint for task %q without event history", task.ID)
 	}
-	return checkpoint.New(r.ids.NewID("chk"), taskID, checkpointType, state).WithLastEventID(lastEventID), nil
+
+	// Capture event sequence count for ordering verification.
+	lastSeq := 0
+	if evts, err := r.events.ListEvents(ctx, task.ID); err == nil && len(evts) > 0 {
+		lastSeq = len(evts)
+	}
+
+	// Collect in-flight invocation keys for recovery traceability.
+	var invRefs []string
+	if invs, err := r.invocations.ListInvocations(ctx, task.ID); err == nil {
+		for _, inv := range invs {
+			if inv.Status == idempotency.InvocationStarted {
+				invRefs = append(invRefs, inv.Key)
+			}
+		}
+	}
+
+	cp := checkpoint.New(r.ids.NewID("chk"), task.ID, checkpointType, state).
+		WithLastEventID(lastEventID).
+		WithLastSequenceNo(lastSeq).
+		WithFSMVersion("").
+		WithPlugin(task.PluginID, task.PluginVersion).
+		WithInvocationRefs(invRefs).
+		WithCreatedBy("system")
+
+	if task.Context != nil {
+		cp.ContextSnapshot = make(map[string]interface{}, len(task.Context))
+		for k, v := range task.Context {
+			cp.ContextSnapshot[k] = v
+		}
+	}
+
+	// Compute payload checksum for integrity verification.
+	if cs, err := checksumCheckpoint(cp); err == nil {
+		cp = cp.WithChecksum(cs)
+	}
+
+	return cp, nil
 }
 
 func (r *Runtime) validateCheckpointEvent(ctx context.Context, cp checkpoint.Checkpoint) error {
@@ -640,6 +802,11 @@ func (r *Runtime) validateCheckpointEvent(ctx context.Context, cp checkpoint.Che
 		}
 	}
 	return fmt.Errorf("checkpoint %q references missing event %q", cp.ID, cp.LastEventID)
+}
+
+// ValidateCheckpointIntegrityAtRestore validates checkpoint integrity during restore.
+func (r *Runtime) ValidateCheckpointIntegrityAtRestore(ctx context.Context, cp checkpoint.Checkpoint) error {
+	return ValidateCheckpointIntegrity(cp)
 }
 
 func (r *Runtime) lastEventID(ctx context.Context, taskID string) (string, error) {
@@ -681,4 +848,122 @@ func cloneInput(input map[string]string) map[string]string {
 		next[key] = value
 	}
 	return next
+}
+
+
+// pluginArtifactClient adapts runtime.artifact.Store to plugins.ArtifactClient.
+type pluginArtifactClient struct {
+	store artifact.Store
+}
+
+func (c *pluginArtifactClient) ListByTask(ctx context.Context, taskID string) ([]plugins.ArtifactRef, error) {
+	arts, err := c.store.ListByTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]plugins.ArtifactRef, 0, len(arts))
+	for _, a := range arts {
+		refs = append(refs, plugins.ArtifactRef{
+			ID:     a.ID,
+			Name:   a.Name,
+			Type:   string(a.Type),
+			TaskID: a.TaskID,
+		})
+	}
+	return refs, nil
+}
+
+// pluginReviewClient adapts runtime.review.Store to plugins.ReviewClient.
+type pluginReviewClient struct {
+	store review.Store
+}
+
+func (c *pluginReviewClient) ListByTask(ctx context.Context, taskID string) ([]plugins.ReviewRef, error) {
+	revs, err := c.store.ListByTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]plugins.ReviewRef, 0, len(revs))
+	for _, r := range revs {
+		refs = append(refs, plugins.ReviewRef{
+			ID:     r.ID,
+			TaskID: r.TaskID,
+			Status: string(r.Status),
+		})
+	}
+	return refs, nil
+}
+
+var _ plugins.ArtifactClient = (*pluginArtifactClient)(nil)
+var _ plugins.ReviewClient = (*pluginReviewClient)(nil)
+
+// buildExecutionContext constructs a plugins.ExecutionContext from a task.
+func (r *Runtime) buildExecutionContext(task Task) plugins.ExecutionContext {
+	taskCtx := cloneTaskContext(task.Context)
+	if taskCtx == nil {
+		taskCtx = make(map[string]interface{})
+	}
+	taskCtx["plugin_id"] = task.PluginID
+	taskCtx["plugin_version"] = task.PluginVersion
+	taskCtx["current_state"] = task.CurrentState
+	taskCtx["attempt"] = task.CurrentAttempt
+
+	return plugins.ExecutionContext{
+		WorkflowID:  task.WorkflowID,
+		TaskID:      task.ID,
+		State:       task.CurrentState,
+		Input:       cloneInput(task.Input),
+		TaskContext: taskCtx,
+	}
+}
+
+// checksumCheckpoint computes a SHA-256 checksum of the checkpoint's content-relevant fields.
+func checksumCheckpoint(cp checkpoint.Checkpoint) (string, error) {
+	sig := struct {
+		ID              string           `json:"id"`
+		TaskID          string           `json:"taskId"`
+		Type            checkpoint.Type  `json:"type"`
+		State           string           `json:"state"`
+		LastEventID     string           `json:"lastEventId"`
+		LastSequenceNo  int              `json:"lastSequenceNo"`
+		PluginID        string           `json:"pluginId"`
+		PluginVersion   string           `json:"pluginVersion"`
+		KnowledgeVersion string          `json:"knowledgeVersion"`
+	}{
+		ID:              cp.ID,
+		TaskID:          cp.TaskID,
+		Type:            cp.Type,
+		State:           cp.State,
+		LastEventID:     cp.LastEventID,
+		LastSequenceNo:  cp.LastSequenceNo,
+		PluginID:        cp.PluginID,
+		PluginVersion:   cp.PluginVersion,
+		KnowledgeVersion: cp.KnowledgeVersion,
+	}
+	b, err := json.Marshal(sig)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:]), nil
+}
+
+// ValidateCheckpointIntegrity verifies the checkpoint's payload checksum.
+func ValidateCheckpointIntegrity(cp checkpoint.Checkpoint) error {
+	if cp.Checksum == "" {
+		return nil
+	}
+	got, err := checksumCheckpoint(cp)
+	if err != nil {
+		return fmt.Errorf("checksum computation failed: %w", err)
+	}
+	if got != cp.Checksum {
+		return fmt.Errorf("checkpoint %q checksum mismatch: got %q, want %q", cp.ID, got, cp.Checksum)
+	}
+	return nil
+}
+
+// newCheckpointWithTaskID is a convenience wrapper for callers without a Task object.
+func (r *Runtime) newCheckpointWithTaskID(ctx context.Context, tid string, checkpointType checkpoint.Type, state string) (checkpoint.Checkpoint, error) {
+	return r.newCheckpoint(ctx, Task{ID: tid, PluginID: "", PluginVersion: ""}, checkpointType, state)
 }

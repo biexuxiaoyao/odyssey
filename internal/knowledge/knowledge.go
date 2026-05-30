@@ -224,6 +224,68 @@ func (m *Manager) FreezeVersion(ctx context.Context, versionID string) error {
 	return m.store.FreezeVersion(ctx, versionID)
 }
 
+// Rollback performs a safe rollback from the current version to a target version.
+// It validates the rollback is safe, freezes the current version for audit,
+// then creates a new version that restores the target version's records.
+// This preserves the audit trail: no data is deleted, only superseded.
+func (m *Manager) Rollback(ctx context.Context, taskID, pluginID, fromVersionID, toVersionID, reason string) (*Version, error) {
+	// Validate rollback is safe.
+	if err := m.ValidateRollback(ctx, fromVersionID, toVersionID); err != nil {
+		return nil, fmt.Errorf("rollback validation failed: %w", err)
+	}
+
+	// Freeze the current version for audit trail.
+	if err := m.FreezeVersion(ctx, fromVersionID); err != nil {
+		return nil, fmt.Errorf("freeze current version: %w", err)
+	}
+
+	// Get the target snapshot.
+	snapshot, err := m.GetSnapshot(ctx, toVersionID)
+	if err != nil {
+		return nil, fmt.Errorf("get target snapshot: %w", err)
+	}
+
+	// Re-create the target version's records as a new version.
+	now := time.Now().UTC()
+	version := Version{
+		ID:            generateVersionID(),
+		TaskID:        taskID,
+		PluginID:      pluginID,
+		Version:       now.UnixNano(),
+		ParentVersion: fromVersionID,
+		Frozen:        false,
+		SchemaVersion: snapshot.Version.SchemaVersion,
+		RecordHashes:  make(map[string]string),
+		CreatedAt:     now,
+	}
+
+	if err := m.store.CreateVersion(ctx, version); err != nil {
+		return nil, fmt.Errorf("create rollback version: %w", err)
+	}
+
+	for _, record := range snapshot.Records {
+		newRecord := Record{
+			ID:                 generateRecordID(),
+			KnowledgeVersionID: version.ID,
+			EntityType:         record.EntityType,
+			EntityID:           record.EntityID,
+			RecordHash:         record.RecordHash,
+			Payload:            append([]byte{}, record.Payload...),
+			CreatedAt:          now,
+		}
+		if err := m.store.CreateRecord(ctx, newRecord); err != nil {
+			return nil, fmt.Errorf("create rollback record: %w", err)
+		}
+		version.RecordHashes[record.EntityID] = record.RecordHash
+	}
+
+	if err := m.store.UpdateVersion(ctx, version); err != nil {
+		return nil, fmt.Errorf("update rollback version: %w", err)
+	}
+
+	return &version, nil
+}
+
 // ValidateRollback checks if rollback is safe
 func (m *Manager) ValidateRollback(ctx context.Context, fromVersionID, toVersionID string) error {
 	// Get version chain

@@ -178,7 +178,7 @@ var AllChapters = []ChapterDef{
 		},
 		PlotThreads: []ChapterThread{
 			{Title: "药味联结", Status: "progressed"},
-			{Title: "江辞的退缩", Status: "introduced"},
+			{Title: "江辞的退缩", Status: "progressed"},
 		},
 		JayChouSong: "黑色幽默", JayChouUsage: "江辞在房间放盗版磁带，她不知道他在听什么",
 		BeatType: "undercurrent", MonoNoAware: "同款砂锅同款缺口——命运早就在两个厨房里同时煮着苦味",
@@ -712,7 +712,7 @@ var AllChapters = []ChapterDef{
 			{Name: "信与药方", FirstApp: false},
 		},
 		PlotThreads: []ChapterThread{
-			{Title: "药盒误信", Status: "introduced"},
+			{Title: "药盒误信", Status: "progressed"},
 		},
 		JayChouSong: "不能说的秘密", JayChouUsage: "只用歌名——歌名本身就是全书主题",
 		BeatType: "separate_lives", MonoNoAware: "药盒放了六年没拆——他以为是苏念北送的，她没署名",

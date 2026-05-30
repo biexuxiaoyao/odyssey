@@ -1,0 +1,291 @@
+name: Convergence Gate Check
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master]
+
+# 环境变量
+env:
+  PROJECT_ROOT: ${{ github.workspace }}
+  CONVERGENCE_DIR: ${{ github.workspace }}/convergence
+  ODYSSEY_TOOL: ${{ github.workspace }}/odyssey-novel-quality
+
+jobs:
+  # ============================================================
+  # Job 1: 阶段一自动化检查
+  # ============================================================
+  stage-1-checks:
+    name: "阶段一 · 技术收敛检查"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+
+      - name: Install odyssey-novel-quality (if not bundled)
+        run: |
+          if [ ! -f "$ODYSSEY_TOOL" ]; then
+            echo "⚠️ odyssey-novel-quality 未找到，尝试安装..."
+            # pip install odyssey-novel-quality 2>/dev/null || true
+          fi
+          which odyssey-novel-quality 2>/dev/null && echo "工具就绪" || echo "工具未安装，部分检查项将跳过"
+
+      - name: Verify convergence toolchain
+        run: |
+          echo "=== 检查收敛门工具链 ==="
+          ls -la $CONVERGENCE_DIR/
+          ls -la $CONVERGENCE_DIR/bin/
+          ls -la $CONVERGENCE_DIR/scripts/
+          chmod +x $CONVERGENCE_DIR/bin/convergence $CONVERGENCE_DIR/bin/dashboard.sh
+
+      - name: Run aesthetic check
+        id: aesthetic
+        continue-on-error: true
+        run: |
+          echo "### 🎨 审美质量检查" >> $GITHUB_STEP_SUMMARY
+          python3 $CONVERGENCE_DIR/scripts/aesthetic_wrapper.py \
+            --check aesthetic \
+            --odyssey-path "$ODYSSEY_TOOL" 2>&1 | tee /tmp/aesthetic_result.json
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/aesthetic_result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Run prose check
+        id: prose
+        continue-on-error: true
+        run: |
+          echo "### 📝 散文质感检查" >> $GITHUB_STEP_SUMMARY
+          python3 $CONVERGENCE_DIR/scripts/aesthetic_wrapper.py \
+            --check prose \
+            --odyssey-path "$ODYSSEY_TOOL" 2>&1 | tee /tmp/prose_result.json
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/prose_result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Run foreshadow check
+        id: foreshadow
+        continue-on-error: true
+        run: |
+          echo "### 🔮 伏笔系统检查" >> $GITHUB_STEP_SUMMARY
+          python3 $CONVERGENCE_DIR/scripts/aesthetic_wrapper.py \
+            --check foreshadow \
+            --odyssey-path "$ODYSSEY_TOOL" 2>&1 | tee /tmp/foreshadow_result.json
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/foreshadow_result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Run structure check
+        id: structure
+        continue-on-error: true
+        run: |
+          echo "### 🏗️ 结构质量检查" >> $GITHUB_STEP_SUMMARY
+          python3 $CONVERGENCE_DIR/scripts/aesthetic_wrapper.py \
+            --check structure \
+            --odyssey-path "$ODYSSEY_TOOL" 2>&1 | tee /tmp/structure_result.json
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/structure_result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Run residual debt check
+        id: residual
+        continue-on-error: true
+        run: |
+          echo "### 🧹 残余债务检查" >> $GITHUB_STEP_SUMMARY
+          python3 $CONVERGENCE_DIR/scripts/aesthetic_wrapper.py \
+            --check residual \
+            --odyssey-path "$ODYSSEY_TOOL" 2>&1 | tee /tmp/residual_result.json
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/residual_result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Run silence quality check
+        id: silence
+        continue-on-error: true
+        run: |
+          echo "### 🤫 沉默质量检查" >> $GITHUB_STEP_SUMMARY
+          python3 $CONVERGENCE_DIR/scripts/aesthetic_wrapper.py \
+            --check silence \
+            --odyssey-path "$ODYSSEY_TOOL" 2>&1 | tee /tmp/silence_result.json
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/silence_result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Run motif tracking check
+        id: motif
+        continue-on-error: true
+        run: |
+          echo "### 🎯 物象生命周期检查" >> $GITHUB_STEP_SUMMARY
+          python3 $CONVERGENCE_DIR/scripts/motif_tracker.py \
+            --format json \
+            --novel-path "$PROJECT_ROOT/manuscript.md" 2>&1 | tee /tmp/motif_result.json
+          echo '```json' >> $GITHUB_STEP_SUMMARY
+          cat /tmp/motif_result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Update state.json
+        run: |
+          python3 -c "
+import json, os, re
+from datetime import datetime, timezone, timedelta
+
+state_file = os.environ.get('STATE_FILE', '$CONVERGENCE_DIR/state.json')
+results_dir = '/tmp'
+tz = timezone(timedelta(hours=8))
+now = datetime.now(tz).isoformat(timespec='seconds')
+
+# 加载现有状态
+if os.path.exists(state_file):
+    with open(state_file) as f:
+        state = json.load(f)
+else:
+    # 从流程定义初始化
+    state = {
+        'project': '中药味',
+        'version': '1.0.0',
+        'last_updated': now,
+        'stages': {
+            'stage_1_technical': {
+                'label': '技术收敛', 'status': 'NOT_STARTED', 'progress_pct': 0,
+                'checks': {
+                    'aesthetic_quality': {}, 'prose_grounded': {},
+                    'motif_completeness': {}, 'foreshadow_payoff': {},
+                    'structure_quality': {}, 'residual_debt': {},
+                    'silence_quality': {}
+                }
+            },
+            'stage_2_experience': {
+                'label': '体验收敛', 'status': 'NOT_STARTED', 'progress_pct': 0,
+                'checks': {
+                    'emotional_sampling': {'status': 'PENDING'},
+                    'relationship_arc_test': {'status': 'PENDING'},
+                    'readability_first_8': {'status': 'PENDING'}
+                }
+            },
+            'stage_3_release': {
+                'label': '发布确认', 'status': 'NOT_STARTED', 'progress_pct': 0,
+                'checks': {
+                    'final_debt_audit': {'status': 'NOT_STARTED'},
+                    'final_read_ack': {'status': 'PENDING', 'required_signer': 'author'}
+                }
+            }
+        }
+    }
+
+# 从 JSON 结果文件读取检查结果
+check_mapping = {
+    'aesthetic_result.json': 'aesthetic_quality',
+    'prose_result.json': 'prose_grounded',
+    'foreshadow_result.json': 'foreshadow_payoff',
+    'structure_result.json': 'structure_quality',
+    'residual_result.json': 'residual_debt',
+    'silence_result.json': 'silence_quality',
+    'motif_result.json': 'motif_completeness',
+}
+
+stage_checks = state['stages']['stage_1_technical']['checks']
+for result_file, check_id in check_mapping.items():
+    path = os.path.join(results_dir, result_file)
+    if os.path.exists(path):
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                stage_checks[check_id] = {
+                    'status': data.get('status', 'ERROR'),
+                    'score': data.get('score'),
+                    'threshold': data.get('threshold'),
+                    'details': data.get('details', ''),
+                    'date': now,
+                }
+        except json.JSONDecodeError:
+            stage_checks[check_id] = {'status': 'ERROR', 'details': 'JSON parse error', 'date': now}
+
+# 计算阶段状态
+statuses = [c.get('status', 'NOT_STARTED') for c in stage_checks.values()]
+if all(s == 'PASS' for s in statuses):
+    state['stages']['stage_1_technical']['status'] = 'PASS'
+elif any(s == 'FAIL' for s in statuses):
+    state['stages']['stage_1_technical']['status'] = 'FAIL'
+elif any(s in ('IN_PROGRESS', 'PENDING') for s in statuses):
+    state['stages']['stage_1_technical']['status'] = 'IN_PROGRESS'
+else:
+    state['stages']['stage_1_technical']['status'] = 'NOT_STARTED'
+
+passed = sum(1 for s in statuses if s == 'PASS')
+total = len(statuses)
+state['stages']['stage_1_technical']['progress_pct'] = int(passed / total * 100) if total > 0 else 0
+state['last_updated'] = now
+
+with open(state_file, 'w') as f:
+    json.dump(state, f, indent=2, ensure_ascii=False)
+print(f'✅ state.json 已更新')
+print(f'阶段一状态: {state[\"stages\"][\"stage_1_technical\"][\"status\"]}')
+print(f'进度: {state[\"stages\"][\"stage_1_technical\"][\"progress_pct\"]}%'
+)"
+        env:
+          STATE_FILE: ${{ env.CONVERGENCE_DIR }}/state.json
+
+      - name: Generate dashboard to step summary
+        run: |
+          echo "## 📊 收敛门仪表盘" >> $GITHUB_STEP_SUMMARY
+          bash $CONVERGENCE_DIR/bin/dashboard.sh --markdown >> $GITHUB_STEP_SUMMARY
+
+      - name: Check overall stage-1 result
+        run: |
+          python3 -c "
+import json
+with open('$CONVERGENCE_DIR/state.json') as f:
+    state = json.load(f)
+s1 = state['stages']['stage_1_technical']
+status = s1['status']
+pct = s1['progress_pct']
+print(f'阶段一状态: {status} ({pct}%)')
+if status == 'PASS':
+    print('✅ 阶段一所有检查通过')
+elif status == 'FAIL':
+    print('❌ 阶段一有检查未通过')
+    for cid, c in s1['checks'].items():
+        if c.get('status') == 'FAIL':
+            print(f'  - {cid}: FAIL (score={c.get(\"score\")}, threshold={c.get(\"threshold\")})')
+    sys.exit(1)
+else:
+    print(f'⏳ 阶段一未完成: {status}')
+    sys.exit(1)
+" || exit 1
+
+  # ============================================================
+  # Job 2: 仪表盘部署（可选 — 用于 GitHub Pages）
+  # ============================================================
+  deploy-dashboard:
+    name: "部署仪表盘"
+    needs: stage-1-checks
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Pages
+        uses: actions/configure-pages@v4
+      - name: Generate dashboard page
+        run: |
+          bash $CONVERGENCE_DIR/bin/dashboard.sh --markdown > _site/index.md
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

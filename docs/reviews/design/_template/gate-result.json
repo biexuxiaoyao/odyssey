@@ -1,0 +1,10 @@
+{
+  "task_id": "replace-me",
+  "risk_level": "medium",
+  "contract_complete": false,
+  "critic_complete": false,
+  "validation_plan_complete": false,
+  "blocking_findings": 0,
+  "status": "draft",
+  "notes": "Replace this template with a task-specific result."
+}

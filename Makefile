@@ -7,7 +7,7 @@ ODYSSEY_ADDR ?= :8088
 ODYSSEY_PORT ?= 8088
 ODYSSEY_STORE ?= .odyssey-data
 
-.PHONY: test run-server stop-server restart-server run-worker smoke fmt test-novel nightly-quality
+.PHONY: test run-server stop-server restart-server run-worker smoke fmt test-novel nightly-quality design-review
 
 test:
 	GOCACHE=$(GOCACHE) GOMODCACHE=$(GOMODCACHE) UV_CACHE_DIR=$(UV_CACHE_DIR) $(GO) test ./...
@@ -42,3 +42,7 @@ fmt:
 
 nightly-quality:
 	bash scripts/nightly-quality.sh $(CURDIR) $(GO)
+
+design-review:
+	@test -n "$(TASK)" || (echo "Usage: make design-review TASK=docs/reviews/design/<task-id>" && exit 1)
+	python3 scripts/design_review/check_gate.py "$(TASK)"

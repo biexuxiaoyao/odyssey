@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -227,6 +228,13 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		enableSemanticCheck: cfg.EnableSemanticCheck,
 		p3Gate:              cfg.P3Gate,
 		keyDetailTracker:    NewCrossChapterKeyDetailTracker(),
+	}
+	// Resolve World Engine DB path to absolute for subprocess calls
+	// that change working directory (quality gates, adapter CLIs).
+	if p.worldEngineDB != "" && !strings.HasPrefix(p.worldEngineDB, "/") {
+		if abs, err := filepath.Abs(p.worldEngineDB); err == nil {
+			p.worldEngineDB = abs
+		}
 	}
 	if p.maxReDriveRounds <= 0 {
 		p.maxReDriveRounds = DefaultMaxReDriveRounds
@@ -524,7 +532,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 
 			allPassed := true
 			for _, r := range validationResults {
-				if !r.Passed {
+				if !r.Passed && isBlockingSeverity(r.Severity) {
 					allPassed = false
 					break
 				}
@@ -598,7 +606,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 
 		allPassed := true
 		for _, r := range validationResults {
-			if !r.Passed {
+			if !r.Passed && isBlockingSeverity(r.Severity) {
 				allPassed = false
 				break
 			}
@@ -627,7 +635,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 					allPassed2 := true
 					for _, v := range validators {
 						result, err := v.Validate(ctx, quality.ValidationInput{})
-						if err == nil && !result.Passed {
+						if err == nil && !result.Passed && isBlockingSeverity(result.Severity) {
 							allPassed2 = false
 							break
 						}
@@ -1602,6 +1610,14 @@ func wordSplit(s string) []string {
 }
 
 // countFailedResults returns the count of failed validation outputs.
+// isBlockingSeverity returns true when a validation failure should
+// trigger a generation retry. Only quality.Error is blocking.
+// quality.Warn and quality.Info are advisory — they are recorded in
+// quality reports and revision plans but do not block chapter generation.
+func isBlockingSeverity(s quality.ValidationSeverity) bool {
+	return s == quality.Error
+}
+
 func countFailedResults(results []quality.ValidationOutput) int {
 	count := 0
 	for _, r := range results {

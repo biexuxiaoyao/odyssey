@@ -1,0 +1,10 @@
+{
+  "task_id": "2026-05-29-example-design-review",
+  "risk_level": "medium",
+  "contract_complete": true,
+  "critic_complete": true,
+  "validation_plan_complete": true,
+  "blocking_findings": 0,
+  "status": "ready",
+  "notes": "Example packet for validating the design review protocol."
+}

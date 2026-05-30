@@ -10,6 +10,7 @@ import (
 
 type mockTaskReader struct {
 	statuses map[string]runtime.TaskStatus
+	infos    map[string]TaskInfo // optional extended info
 }
 
 func (m *mockTaskReader) GetTaskStatus(_ context.Context, taskID string) (runtime.TaskStatus, error) {
@@ -17,6 +18,17 @@ func (m *mockTaskReader) GetTaskStatus(_ context.Context, taskID string) (runtim
 		return s, nil
 	}
 	return runtime.TaskStatusPending, nil
+}
+
+func (m *mockTaskReader) GetTaskInfo(_ context.Context, taskID string) (TaskInfo, error) {
+	if info, ok := m.infos[taskID]; ok {
+		return info, nil
+	}
+	status := runtime.TaskStatusPending
+	if s, ok := m.statuses[taskID]; ok {
+		status = s
+	}
+	return TaskInfo{Status: status, UpdatedAt: time.Time{}}, nil
 }
 
 func TestEngine_CreateAndGetWorkflow(t *testing.T) {
@@ -693,5 +705,399 @@ func TestEngine_FullWorkflowIntegration(t *testing.T) {
 
 	if err := engine.ValidateGraph(ctx, wf.ID); err != nil {
 		t.Fatalf("expected no cycle, got %v", err)
+	}
+}
+
+// mockReviewReader implements ReviewStatusReader for tests.
+type mockReviewReader struct {
+	statuses    map[string]string // taskID -> review status
+	resolvedAts map[string]*time.Time // taskID -> resolvedAt (optional)
+}
+
+func (m *mockReviewReader) LatestReviewStatus(_ context.Context, taskID string) (string, *time.Time, string, string, error) {
+	if s, ok := m.statuses[taskID]; ok {
+		if m.resolvedAts != nil {
+			if ra, ok := m.resolvedAts[taskID]; ok {
+				return s, ra, "", "", nil
+			}
+		}
+		return s, nil, "", "", nil
+	}
+	return "", nil, "", "", nil
+}
+
+func TestEngine_ResolveReviewBlocks_WithReader_NoReview(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	rr := &mockReviewReader{statuses: map[string]string{}}
+	engine := NewEngine(store, &mockTaskReader{}, rr)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1", "task-2"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "review-1", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+
+	result, err := engine.ResolveReviewBlocks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// task-2 has a review edge but no review in the store -> blocked
+	blocked := false
+	for _, id := range result.BlockedTasks {
+		if id == "task-2" {
+			blocked = true
+			break
+		}
+	}
+	if !blocked {
+		t.Fatalf("expected task-2 in blocked tasks (no review), got blocked=%v free=%v", result.BlockedTasks, result.FreeTasks)
+	}
+}
+
+func TestEngine_ResolveReviewBlocks_WithReader_Approved(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	rr := &mockReviewReader{statuses: map[string]string{"task-2": "approved"}}
+	engine := NewEngine(store, &mockTaskReader{}, rr)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1", "task-2"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "review-1", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+
+	result, err := engine.ResolveReviewBlocks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// task-2 has approved review -> free
+	free := false
+	for _, id := range result.FreeTasks {
+		if id == "task-2" {
+			free = true
+			break
+		}
+	}
+	if !free {
+		t.Fatalf("expected task-2 in free tasks (approved), got blocked=%v free=%v", result.BlockedTasks, result.FreeTasks)
+	}
+}
+
+func TestEngine_ResolveReviewBlocks_WithReader_Requested(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	rr := &mockReviewReader{statuses: map[string]string{"task-2": "requested"}}
+	engine := NewEngine(store, &mockTaskReader{}, rr)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1", "task-2"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "review-1", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+
+	result, err := engine.ResolveReviewBlocks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blocked := false
+	for _, id := range result.BlockedTasks {
+		if id == "task-2" {
+			blocked = true
+			break
+		}
+	}
+	if !blocked {
+		t.Fatalf("expected task-2 in blocked tasks (requested), got blocked=%v free=%v", result.BlockedTasks, result.FreeTasks)
+	}
+}
+
+func TestEngine_ResolveReviewBlocks_WithReader_Rejected(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	rr := &mockReviewReader{statuses: map[string]string{"task-2": "rejected"}}
+	engine := NewEngine(store, &mockTaskReader{}, rr)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1", "task-2"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "review-1", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+
+	result, err := engine.ResolveReviewBlocks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blocked := false
+	for _, id := range result.BlockedTasks {
+		if id == "task-2" {
+			blocked = true
+			break
+		}
+	}
+	if !blocked {
+		t.Fatalf("expected task-2 in blocked tasks (rejected), got blocked=%v free=%v", result.BlockedTasks, result.FreeTasks)
+	}
+}
+
+func TestEngine_ResolveReviewBlocks_WithReader_NeedsRevision(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	rr := &mockReviewReader{statuses: map[string]string{"task-2": "needs_revision"}}
+	engine := NewEngine(store, &mockTaskReader{}, rr)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1", "task-2"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "review-1", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+
+	result, err := engine.ResolveReviewBlocks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blocked := false
+	for _, id := range result.BlockedTasks {
+		if id == "task-2" {
+			blocked = true
+			break
+		}
+	}
+	if !blocked {
+		t.Fatalf("expected task-2 in blocked tasks (needs_revision), got blocked=%v free=%v", result.BlockedTasks, result.FreeTasks)
+	}
+}
+
+func TestEngine_GetReviewBlockInfo_WithReader(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	rr := &mockReviewReader{statuses: map[string]string{
+		"task-1": "approved",
+		"task-2": "requested",
+	}}
+	engine := NewEngine(store, &mockTaskReader{}, rr)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1", "task-2", "task-3"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "rev-1", ToTaskID: "task-1", Type: EdgeReviewBlocks})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "rev-2", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+	// task-3 has no review edge
+
+	info, err := engine.GetReviewBlockInfo(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info) != 2 {
+		t.Fatalf("expected 2 review block info entries (task-1 and task-2), got %d: %v", len(info), info)
+	}
+
+	for _, entry := range info {
+		switch entry.TaskID {
+		case "task-1":
+			if entry.Blocked {
+				t.Errorf("expected task-1 to be unblocked (approved), blocked=%v reason=%s", entry.Blocked, entry.BlockedReason)
+			}
+			if entry.ReviewStatus != "approved" {
+				t.Errorf("expected task-1 reviewStatus=approved, got %s", entry.ReviewStatus)
+			}
+		case "task-2":
+			if !entry.Blocked {
+				t.Errorf("expected task-2 to be blocked (requested), blocked=%v reason=%s", entry.Blocked, entry.BlockedReason)
+			}
+			if entry.ReviewStatus != "requested" {
+				t.Errorf("expected task-2 reviewStatus=requested, got %s", entry.ReviewStatus)
+			}
+		}
+	}
+}
+
+func TestEngine_ComputeProgressReviewBlocks(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	rr := &mockReviewReader{statuses: map[string]string{
+		"task-2": "requested",
+		"task-3": "approved",
+	}}
+	reader := &mockTaskReader{statuses: map[string]runtime.TaskStatus{
+		"task-1": runtime.TaskStatusDone,
+		"task-2": runtime.TaskStatusPending,
+		"task-3": runtime.TaskStatusPending,
+	}}
+	engine := NewEngine(store, reader, rr)
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "task-1", ToTaskID: "task-2", Type: EdgeDependsOn})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "task-2", ToTaskID: "task-3", Type: EdgeDependsOn})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "rev-2", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "rev-3", ToTaskID: "task-3", Type: EdgeReviewBlocks})
+
+	progress, summary, err := engine.ComputeProgressReviewBlocks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// review_blocks upstream placeholders are not executable tasks and should
+	// not count toward workflow progress totals.
+	if progress.TotalTasks != 3 {
+		t.Fatalf("expected 3 executable tasks, got %d", progress.TotalTasks)
+	}
+	if summary.ReviewBlocked != 1 {
+		t.Fatalf("expected 1 review-blocked task (task-2), got %d", summary.ReviewBlocked)
+	}
+	if summary.AwaitingReview != 1 {
+		t.Fatalf("expected 1 awaiting review (task-2), got %d", summary.AwaitingReview)
+	}
+}
+
+func TestEngine_ResolveReviewBlocks_LegacyFallback(t *testing.T) {
+	// Without a ReviewStatusReader, edge existence alone should result in blocked.
+	ctx := context.Background()
+	store := NewMemoryStore()
+	engine := NewEngine(store, &mockTaskReader{}) // no ReviewStatusReader
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1", "task-2"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "review-1", ToTaskID: "task-2", Type: EdgeReviewBlocks})
+
+	result, err := engine.ResolveReviewBlocks(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Legacy: edge existence alone = blocked
+	blocked := false
+	for _, id := range result.BlockedTasks {
+		if id == "task-2" {
+			blocked = true
+			break
+		}
+	}
+	if !blocked {
+		t.Fatalf("expected task-2 in blocked tasks (legacy fallback), got blocked=%v free=%v", result.BlockedTasks, result.FreeTasks)
+	}
+}
+
+func TestEngine_ReviewBlockInfo_LegacyFallback(t *testing.T) {
+	// Without a ReviewStatusReader, GetReviewBlockInfo should still report tasks with review edges.
+	ctx := context.Background()
+	store := NewMemoryStore()
+	engine := NewEngine(store, &mockTaskReader{}) // no ReviewStatusReader
+
+	wf, _ := engine.CreateWorkflow(ctx, CreateWorkflowRequest{
+		TemplateID:  "test",
+		RootTaskIDs: []string{"task-1"},
+	})
+	engine.AddEdge(ctx, wf.ID, AddEdgeRequest{FromTaskID: "rev-1", ToTaskID: "task-1", Type: EdgeReviewBlocks})
+
+	info, err := engine.GetReviewBlockInfo(ctx, wf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info) != 1 {
+		t.Fatalf("expected 1 info entry, got %d", len(info))
+	}
+	if !info[0].Blocked {
+		t.Fatal("expected legacy mode to report blocked")
+	}
+	if info[0].BlockedReason != "review_blocks edge (no review reader)" {
+		t.Fatalf("expected legacy blocked reason, got %s", info[0].BlockedReason)
+	}
+}
+
+
+// ── Round 3 Convergence: Review Authority Scoping ──
+
+func TestEngine_IsBlockedByReview_ScopeArtifactHashHonorsApproval(t *testing.T) {
+	// When review scope has ArtifactHash matching the current task scope,
+	// approval should be honored even if timestamps suggest staleness.
+	now := time.Now().UTC()
+	reviewResolved := now.Add(-30 * time.Minute)
+
+	// Scenario: task updated after review (timestamp says stale)
+	// BUT artifact hash matches (scope says content unchanged)
+	blocked := IsBlockedByReview("approved", &reviewResolved, now,
+		"abc123", "", // task artifact hash = abc123
+		"abc123", "") // review artifact hash = abc123 (match!)
+	if blocked {
+		t.Fatal("expected not blocked: artifact hash matches, content unchanged")
+	}
+}
+
+func TestEngine_IsBlockedByReview_ScopeArtifactHashMismatchBlocks(t *testing.T) {
+	// When artifact hash differs, fall back to timestamp check.
+	now := time.Now().UTC()
+	reviewResolved := now.Add(-30 * time.Minute)
+
+	// Different hash = content changed, and task was updated after review = stale.
+	blocked := IsBlockedByReview("approved", &reviewResolved, now,
+		"def456", "", // task hash changed
+		"abc123", "") // review hash = old hash
+	if !blocked {
+		t.Fatal("expected blocked: artifact hash mismatch and task updated after review")
+	}
+}
+
+func TestEngine_IsBlockedByReview_ScopeKnowledgeVersionHonorsApproval(t *testing.T) {
+	// When knowledge version ID matches, honor approval regardless of timestamps.
+	now := time.Now().UTC()
+	reviewResolved := now.Add(-1 * time.Hour)
+
+	blocked := IsBlockedByReview("approved", &reviewResolved, now,
+		"", "kv-42", // task knowledge version
+		"", "kv-42") // review knowledge version (match!)
+	if blocked {
+		t.Fatal("expected not blocked: knowledge version matches")
+	}
+}
+
+func TestEngine_IsBlockedByReview_ScopeFallbackTimestampWhenNoScope(t *testing.T) {
+	// Legacy fallback: no scope info provided, use timestamp.
+	now := time.Now().UTC()
+	reviewResolved := now.Add(-1 * time.Hour)
+
+	// Task updated after review resolved with no scope → stale.
+	blocked := IsBlockedByReview("approved", &reviewResolved, now,
+		"", "", // no task scope
+		"", "") // no review scope
+	if !blocked {
+		t.Fatal("expected blocked: no scope, task updated after review")
+	}
+
+	// Task not updated after review → not stale.
+	blocked = IsBlockedByReview("approved", &reviewResolved, reviewResolved,
+		"", "",
+		"", "")
+	if blocked {
+		t.Fatal("expected not blocked: no scope, task NOT updated after review")
+	}
+}
+
+func TestEngine_IsBlockedByReview_RejectedAlwaysBlocked(t *testing.T) {
+	// Rejected reviews always block regardless of scope or timestamps.
+	now := time.Now().UTC()
+	blocked := IsBlockedByReview("rejected", &now, now,
+		"abc", "",
+		"abc", "")
+	if !blocked {
+		t.Fatal("expected blocked: rejected review always blocks")
+	}
+}
+
+func TestEngine_IsBlockedByReview_NoReview(t *testing.T) {
+	blocked := IsBlockedByReview("", nil, time.Time{},
+		"", "",
+		"", "")
+	if !blocked {
+		t.Fatal("expected blocked: no review always blocks")
 	}
 }

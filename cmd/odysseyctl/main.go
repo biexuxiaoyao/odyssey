@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"text/tabwriter"
+	"time"
 
 	hello "github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
 	novel "github.com/odyssey-ai/odyssey/examples/plugins/novel"
@@ -330,6 +331,47 @@ func (r *cliTaskReader) GetTaskStatus(ctx context.Context, taskID string) (runti
 	return task.Status, nil
 }
 
+func (r *cliTaskReader) GetTaskInfo(ctx context.Context, taskID string) (workflow.TaskInfo, error) {
+	task, err := r.store.GetTask(ctx, taskID)
+	if err != nil {
+		return workflow.TaskInfo{}, err
+	}
+	info := workflow.TaskInfo{
+		Status:    task.Status,
+		UpdatedAt: task.UpdatedAt,
+	}
+	if task.Context != nil {
+		if v, ok := task.Context["artifact_hash"]; ok {
+			if s, ok := v.(string); ok {
+				info.ArtifactHash = s
+			}
+		}
+		if v, ok := task.Context["knowledge_version_id"]; ok {
+			if s, ok := v.(string); ok {
+				info.KnowledgeVersionID = s
+			}
+		}
+	}
+	return info, nil
+}
+
+// cliReviewReader adapts the review file store to workflow.ReviewStatusReader.
+type cliReviewReader struct {
+	store review.Store
+}
+
+func (r *cliReviewReader) LatestReviewStatus(ctx context.Context, taskID string) (string, *time.Time, string, string, error) {
+	revs, err := r.store.ListByTask(ctx, taskID)
+	if err != nil {
+		return "", nil, "", "", err
+	}
+	if len(revs) == 0 {
+		return "", nil, "", "", nil
+	}
+	latest := revs[len(revs)-1]
+	return string(latest.Status), latest.ResolvedAt, latest.Scope.ArtifactHash, latest.Scope.KnowledgeVersionID, nil
+}
+
 func handleReviewsCommand(ctx context.Context, storeDir string) error {
 	revStore, err := review.NewFileStore(storeDir + "/reviews")
 	if err != nil {
@@ -389,7 +431,12 @@ func handleWorkflowCommand(ctx context.Context, args []string, storeDir string, 
 	if err != nil {
 		return err
 	}
-	engine := workflow.NewEngine(wfStore, &cliTaskReader{store: fileStore})
+	revStore, err := review.NewFileStore(storeDir + "/reviews")
+	if err != nil {
+		return err
+	}
+	rr := &cliReviewReader{store: revStore}
+	engine := workflow.NewEngine(wfStore, &cliTaskReader{store: fileStore}, rr)
 
 	subcmd := args[0]
 	switch subcmd {
@@ -416,7 +463,12 @@ func handleWorkflowCommand(ctx context.Context, args []string, storeDir string, 
 		if err != nil {
 			return err
 		}
-		return writeJSON(wf)
+		type workflowShowExt struct {
+			Workflow     workflow.Workflow          `json:"workflow"`
+			ReviewBlocks []workflow.ReviewBlockInfo `json:"reviewBlocks,omitempty"`
+		}
+		blocks, _ := engine.GetReviewBlockInfo(ctx, args[1])
+		return writeJSON(workflowShowExt{Workflow: wf, ReviewBlocks: blocks})
 	case "graph":
 		if len(args) < 2 {
 			return fmt.Errorf("workflow ID required")
@@ -430,11 +482,15 @@ func handleWorkflowCommand(ctx context.Context, args []string, storeDir string, 
 		if len(args) < 2 {
 			return fmt.Errorf("workflow ID required")
 		}
-		progress, err := engine.ComputeProgress(ctx, args[1])
+		progress, summary, err := engine.ComputeProgressReviewBlocks(ctx, args[1])
 		if err != nil {
 			return err
 		}
-		return writeJSON(progress)
+		type progressShowExt struct {
+			workflow.Progress
+			ReviewBlocks *workflow.ProgressReviewBlockSummary `json:"reviewBlocks,omitempty"`
+		}
+		return writeJSON(progressShowExt{Progress: progress, ReviewBlocks: summary})
 	default:
 		return fmt.Errorf("unknown workflow subcommand: %s", subcmd)
 	}

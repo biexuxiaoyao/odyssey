@@ -25,24 +25,52 @@ type IDGenerator interface {
 	NewID(prefix string) string
 }
 
+// ReviewStatusInfo carries the full review status data returned by ReviewStatusReader.
+type ReviewStatusInfo struct {
+	Status     string     // "approved", "requested", etc.; empty = no review
+	ResolvedAt *time.Time // nil if not yet resolved
+	ArtifactHash      string // hash of the reviewed artifact; empty = not tracked
+	KnowledgeVersionID string // knowledge version at review time; empty = not tracked
+}
+
+// ReviewStatusReader is a minimal interface for reading review status,
+// used by the engine to determine if review_blocks edges are blocking.
+// Implementations live outside the workflow package (e.g., runtime, CLI).
+type ReviewStatusReader interface {
+	// LatestReviewStatus returns status, resolved-at, and scope info
+	// for the most recent review of a task. Returns ("", nil, ...) if
+	// no review exists.
+	LatestReviewStatus(ctx context.Context, taskID string) (string, *time.Time, string, string, error)
+}
+
 type Engine struct {
-	store   Store
-	clock   func() time.Time
-	taskSvc TaskStatusReader
-	ids     IDGenerator
+	store     Store
+	clock     func() time.Time
+	taskSvc   TaskStatusReader
+	reviewSvc ReviewStatusReader
+	ids       IDGenerator
 }
 
 type TaskStatusReader interface {
 	GetTaskStatus(ctx context.Context, taskID string) (runtime.TaskStatus, error)
+	// GetTaskInfo returns extended task information including UpdatedAt.
+	// This is used by the review gate to detect stale approvals.
+	GetTaskInfo(ctx context.Context, taskID string) (TaskInfo, error)
 }
 
-func NewEngine(store Store, taskSvc TaskStatusReader) *Engine {
-	return &Engine{
+// NewEngine creates a workflow engine. reviewSvc is optional; if nil,
+// ResolveReviewBlocks will only check edge existence (legacy behavior).
+func NewEngine(store Store, taskSvc TaskStatusReader, reviewSvc ...ReviewStatusReader) *Engine {
+	e := &Engine{
 		store:   store,
 		clock:   time.Now,
 		taskSvc: taskSvc,
 		ids:     store,
 	}
+	if len(reviewSvc) > 0 && reviewSvc[0] != nil {
+		e.reviewSvc = reviewSvc[0]
+	}
+	return e
 }
 
 func (e *Engine) CreateWorkflow(ctx context.Context, req CreateWorkflowRequest) (Workflow, error) {
@@ -222,6 +250,123 @@ type ReviewBlockResult struct {
 	FreeTasks    []string
 }
 
+// ReviewBlockInfo gives a per-task snapshot of review block status for CLI visibility.
+type ReviewBlockInfo struct {
+	TaskID       string `json:"taskId"`
+	ReviewStatus string `json:"reviewStatus,omitempty"` // empty means no review found
+	Blocked      bool   `json:"blocked"`
+	BlockedReason string `json:"blockedReason,omitempty"`
+}
+
+// GetReviewBlockInfo returns review block details for every task that has a
+// review_blocks edge upstream.
+func (e *Engine) GetReviewBlockInfo(ctx context.Context, workflowID string) ([]ReviewBlockInfo, error) {
+	graph, err := e.store.GetGraph(ctx, workflowID)
+	if err != nil {
+		return nil, err
+	}
+
+	wf, err := e.store.GetWorkflow(ctx, workflowID)
+	if err != nil {
+		return nil, err
+	}
+
+	taskIDs := collectTaskIDs(wf, graph)
+	var info []ReviewBlockInfo
+
+	for _, taskID := range taskIDs {
+		hasReviewEdge := false
+		for _, edge := range graph.UpstreamEdges(taskID) {
+			if edge.Type == EdgeReviewBlocks {
+				hasReviewEdge = true
+				break
+			}
+		}
+		if !hasReviewEdge {
+			continue
+		}
+
+		entry := ReviewBlockInfo{TaskID: taskID}
+		if e.reviewSvc != nil {
+			status, resolvedAt, artHash, kvID, err := e.reviewSvc.LatestReviewStatus(ctx, taskID)
+			if err != nil || status == "" {
+				entry.ReviewStatus = status
+				entry.Blocked = true
+				entry.BlockedReason = "no review found"
+			} else {
+				entry.ReviewStatus = status
+
+				// Get task info for scope-based staleness check.
+				taskUpdatedAt := time.Time{}
+				taskArtHash := ""
+				taskKvID := ""
+				if taskInfo, tiErr := e.taskSvc.GetTaskInfo(ctx, taskID); tiErr == nil {
+					taskUpdatedAt = taskInfo.UpdatedAt
+					taskArtHash = taskInfo.ArtifactHash
+					taskKvID = taskInfo.KnowledgeVersionID
+				}
+
+				blocked := IsBlockedByReview(status, resolvedAt, taskUpdatedAt, taskArtHash, taskKvID, artHash, kvID)
+				entry.Blocked = blocked
+				if blocked {
+					if status == "approved" && resolvedAt != nil && taskUpdatedAt.After(*resolvedAt) {
+						entry.BlockedReason = "stale approval (task updated after review)"
+					} else {
+						entry.BlockedReason = fmt.Sprintf("review status: %s", status)
+					}
+				}
+			}
+		} else {
+			entry.Blocked = true
+			entry.BlockedReason = "review_blocks edge (no review reader)"
+		}
+		info = append(info, entry)
+	}
+
+	return info, nil
+}
+
+// ProgressReviewBlockSummary is attached to Progress for CLI visibility.
+type ProgressReviewBlockSummary struct {
+	ReviewBlocked int `json:"reviewBlocked"`
+	AwaitingReview int `json:"awaitingReview"` // review requested but not yet approved/rejected
+}
+
+// ComputeProgressReviewBlocks extends ComputeProgress with review block counts.
+func (e *Engine) ComputeProgressReviewBlocks(ctx context.Context, workflowID string) (Progress, *ProgressReviewBlockSummary, error) {
+	progress, err := e.ComputeProgress(ctx, workflowID)
+	if err != nil {
+		return Progress{}, nil, err
+	}
+
+	summary := &ProgressReviewBlockSummary{}
+	if e.reviewSvc == nil {
+		return progress, summary, nil
+	}
+
+	info, err := e.GetReviewBlockInfo(ctx, workflowID)
+	if err != nil {
+		return progress, summary, nil // non-fatal: still return progress
+	}
+
+	for _, ri := range info {
+		if ri.Blocked {
+			summary.ReviewBlocked++
+		}
+		if ri.ReviewStatus == "requested" {
+			summary.AwaitingReview++
+		}
+	}
+
+	return progress, summary, nil
+}
+
+// ResolveReviewBlocks determines which tasks are blocked by review edges.
+// When a ReviewStatusReader is configured, it reads the actual latest review
+// status using the conservative IsBlockedByReview gate which considers stale
+// approvals (task updated after review approved). Without a reader, it falls
+// back to edge existence (legacy behavior — all tasks with review edges are
+// blocked).
 func (e *Engine) ResolveReviewBlocks(ctx context.Context, workflowID string) (*ReviewBlockResult, error) {
 	graph, err := e.store.GetGraph(ctx, workflowID)
 	if err != nil {
@@ -237,17 +382,45 @@ func (e *Engine) ResolveReviewBlocks(ctx context.Context, workflowID string) (*R
 	result := &ReviewBlockResult{}
 
 	for _, taskID := range taskIDs {
-		hasReviewBlock := false
+		hasReviewEdge := false
 		for _, edge := range graph.UpstreamEdges(taskID) {
 			if edge.Type == EdgeReviewBlocks {
-				hasReviewBlock = true
+				hasReviewEdge = true
 				break
 			}
 		}
-		if hasReviewBlock {
-			result.BlockedTasks = append(result.BlockedTasks, taskID)
-		} else {
+		if !hasReviewEdge {
 			result.FreeTasks = append(result.FreeTasks, taskID)
+			continue
+		}
+
+		// With a review status reader, query the actual review state.
+		if e.reviewSvc != nil {
+			status, resolvedAt, artHash, kvID, err := e.reviewSvc.LatestReviewStatus(ctx, taskID)
+			if err != nil || status == "" {
+				// No review found or error — treat as blocked.
+				result.BlockedTasks = append(result.BlockedTasks, taskID)
+				continue
+			}
+
+			// Get task info for scope-based staleness check.
+			taskUpdatedAt := time.Time{}
+			taskArtHash := ""
+			taskKvID := ""
+			if taskInfo, tiErr := e.taskSvc.GetTaskInfo(ctx, taskID); tiErr == nil {
+				taskUpdatedAt = taskInfo.UpdatedAt
+				taskArtHash = taskInfo.ArtifactHash
+				taskKvID = taskInfo.KnowledgeVersionID
+			}
+
+			if IsBlockedByReview(status, resolvedAt, taskUpdatedAt, taskArtHash, taskKvID, artHash, kvID) {
+				result.BlockedTasks = append(result.BlockedTasks, taskID)
+			} else {
+				result.FreeTasks = append(result.FreeTasks, taskID)
+			}
+		} else {
+			// Legacy mode: edge existence = blocked.
+			result.BlockedTasks = append(result.BlockedTasks, taskID)
 		}
 	}
 
@@ -277,6 +450,18 @@ func (e *Engine) UpdateWorkflowStatus(ctx context.Context, workflowID string) (W
 		newStatus = StatusBlocked
 	default:
 		newStatus = StatusPending
+	}
+
+	// ── Review gate integration ──
+	// When a ReviewStatusReader is configured, check whether any task
+	// with a review_blocks edge is not approved. If so, the workflow
+	// is blocked regardless of task-progress status.
+	// This does not override terminal statuses (failed/completed).
+	if e.reviewSvc != nil && newStatus != StatusFailed && newStatus != StatusCompleted {
+		reviewResult, err := e.ResolveReviewBlocks(ctx, workflowID)
+		if err == nil && len(reviewResult.BlockedTasks) > 0 {
+			newStatus = StatusBlocked
+		}
 	}
 
 	if newStatus != wf.Status {
@@ -310,7 +495,10 @@ func collectTaskIDs(wf Workflow, graph TaskGraph) []string {
 	}
 
 	for _, edge := range graph.Edges {
-		if !seen[edge.FromTaskID] {
+		// review_blocks edges may use a synthetic review node as FromTaskID.
+		// That node is not an executable workflow task and should not affect
+		// progress/status aggregation.
+		if edge.Type != EdgeReviewBlocks && !seen[edge.FromTaskID] {
 			seen[edge.FromTaskID] = true
 			result = append(result, edge.FromTaskID)
 		}

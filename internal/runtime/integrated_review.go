@@ -28,6 +28,24 @@ func (r *IntegratedRuntime) RequestReview(ctx context.Context, req review.Reques
 	}
 
 	now := time.Now().UTC()
+
+	// Populate scope from task durable context if not explicitly provided.
+	scope := req.Scope
+	if scope.ArtifactHash == "" && scope.KnowledgeVersionID == "" {
+		if task, err := r.tasks.GetTask(ctx, req.TaskID); err == nil && task.Context != nil {
+			if v, ok := task.Context["artifact_hash"]; ok {
+				if s, ok := v.(string); ok {
+					scope.ArtifactHash = s
+				}
+			}
+			if v, ok := task.Context["knowledge_version_id"]; ok {
+				if s, ok := v.(string); ok {
+					scope.KnowledgeVersionID = s
+				}
+			}
+		}
+	}
+
 	rev := review.Review{
 		ID:          r.reviewStore.NewID(),
 		TaskID:      req.TaskID,
@@ -36,6 +54,7 @@ func (r *IntegratedRuntime) RequestReview(ctx context.Context, req review.Reques
 		RequestedBy: req.RequestedBy,
 		Reason:      req.Reason,
 		Target:      req.Target,
+		Scope:       scope,
 		RequestedAt: now,
 		Metadata:    req.Metadata,
 	}
@@ -70,6 +89,10 @@ func (r *IntegratedRuntime) ApproveReview(ctx context.Context, reviewID string, 
 	rev.ResolvedAt = &now
 	rev.ResolvedBy = req.Reviewer
 	rev.Resolution = req.Resolution
+	// Propagate scope from resolve request if provided.
+	if req.Scope.ArtifactHash != "" || req.Scope.KnowledgeVersionID != "" {
+		rev.Scope = req.Scope
+	}
 	if req.Metadata != nil {
 		for k, v := range req.Metadata {
 			rev.Metadata[k] = v
@@ -103,6 +126,10 @@ func (r *IntegratedRuntime) RejectReview(ctx context.Context, reviewID string, r
 	rev.ResolvedAt = &now
 	rev.ResolvedBy = req.Reviewer
 	rev.Resolution = req.Resolution
+	// Propagate scope from resolve request if provided.
+	if req.Scope.ArtifactHash != "" || req.Scope.KnowledgeVersionID != "" {
+		rev.Scope = req.Scope
+	}
 	if req.Metadata != nil {
 		for k, v := range req.Metadata {
 			rev.Metadata[k] = v
@@ -138,6 +165,12 @@ func (r *IntegratedRuntime) emitReviewEvent(rev review.Review, eventType events.
 		"taskId":      rev.TaskID,
 		"requestedBy": rev.RequestedBy,
 	}
+	if rev.Scope.ArtifactHash != "" {
+		payload["scopeArtifactHash"] = rev.Scope.ArtifactHash
+	}
+	if rev.Scope.KnowledgeVersionID != "" {
+		payload["scopeKnowledgeVersionID"] = rev.Scope.KnowledgeVersionID
+	}
 	if rev.WorkflowID != "" {
 		payload["workflowId"] = rev.WorkflowID
 	}
@@ -151,6 +184,5 @@ func (r *IntegratedRuntime) emitReviewEvent(rev review.Review, eventType events.
 		payload["resolution"] = rev.Resolution
 	}
 
-	evt := events.New(rev.TaskID, eventType, payload)
-	r.GetStore().AppendEvent(context.Background(), evt)
+	r.GetStore().AppendEvent(context.Background(), r.newEvent(context.Background(), rev.TaskID, eventType, payload))
 }

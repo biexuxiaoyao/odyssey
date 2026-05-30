@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -25,6 +26,13 @@ type WorldEngineAdapter struct {
 }
 
 func NewWorldEngineAdapter(dbPath, projectPath string, timeout time.Duration) *WorldEngineAdapter {
+	// Resolve DB path to absolute so it works after configureCommand
+	// changes the working directory to projectPath.
+	if dbPath != "" && !strings.HasPrefix(dbPath, "/") {
+		if abs, err := filepath.Abs(dbPath); err == nil {
+			dbPath = abs
+		}
+	}
 	return &WorldEngineAdapter{
 		DBPath:      dbPath,
 		ProjectPath: projectPath,

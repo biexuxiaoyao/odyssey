@@ -9,6 +9,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
+	hello "github.com/odyssey-ai/odyssey/examples/plugins/hello-world"
 )
 
 // TestRecovery_ReplayAfterCheckpoint verifies that event replay produces correct state
@@ -253,4 +254,121 @@ func parseInt(s string) int {
 		}
 	}
 	return n
+}
+
+
+// ── Round 6 Convergence: RecoveryManager Integration ──
+
+// TestIntegratedRuntime_RecoverTaskFromCheckpoint verifies that
+// RecoverTaskFromCheckpoint restores a failed task from its last
+// valid checkpoint and transitions it to paused status.
+func TestIntegratedRuntime_RecoverTaskFromCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	irt, err := runtime.NewIntegratedRuntime(mem, runtime.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create and run a task to produce checkpoints.
+	task, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "recovery test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := irt.IntegratedRunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Task.Status != runtime.TaskStatusDone {
+		t.Fatalf("expected done, got %s", result.Task.Status)
+	}
+
+	// Simulate crash: set task to failed.
+	failed := result.Task
+	failed.Status = runtime.TaskStatusFailed
+	if err := mem.UpdateTask(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+
+	// Recover from checkpoint.
+	recovered, err := irt.RecoverTaskFromCheckpoint(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Status != runtime.TaskStatusPaused {
+		t.Fatalf("expected paused after recovery, got %s", recovered.Status)
+	}
+	if recovered.CurrentState == "" {
+		t.Fatal("expected non-empty current state after recovery")
+	}
+
+	// Verify events show the restore.
+	eventsList, err := mem.ListEvents(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreFound := false
+	for _, evt := range eventsList {
+		if evt.Type == events.TaskRestored {
+			restoreFound = true
+			break
+		}
+	}
+	if !restoreFound {
+		t.Fatal("expected a restore event after recovery")
+	}
+}
+
+// TestIntegratedRuntime_AutoRecoverFailedTasks verifies that
+// AutoRecoverFailedTasks scans all tasks and recovers failed ones.
+func TestIntegratedRuntime_AutoRecoverFailedTasks(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	irt, err := runtime.NewIntegratedRuntime(mem, runtime.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create and complete a task.
+	task, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: hello.NewPlugin(),
+		Input:  map[string]string{"message": "auto-recover"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := irt.IntegratedRunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mark as failed.
+	failed := result.Task
+	failed.Status = runtime.TaskStatusFailed
+	if err := mem.UpdateTask(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run auto-recovery.
+	recovered, failedCount, err := irt.AutoRecoverFailedTasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != 1 {
+		t.Fatalf("expected 1 recovered task, got %d", recovered)
+	}
+	if failedCount != 0 {
+		t.Fatalf("expected 0 failed recoveries, got %d", failedCount)
+	}
+
+	// Verify the task is now paused.
+	updated, err := mem.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status != runtime.TaskStatusPaused {
+		t.Fatalf("expected paused after auto-recovery, got %s", updated.Status)
+	}
 }

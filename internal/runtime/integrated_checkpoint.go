@@ -9,7 +9,7 @@ import (
 
 // CreateCheckpointWithKnowledge creates a checkpoint including knowledge version.
 func (r *IntegratedRuntime) CreateCheckpointWithKnowledge(ctx context.Context, taskID, state string, knowledgeVersionID string) (*checkpoint.Checkpoint, error) {
-	cp, err := r.newCheckpoint(ctx, taskID, checkpoint.AfterTransition, state)
+	cp, err := r.newCheckpointWithTaskID(ctx, taskID, checkpoint.AfterTransition, state)
 	if err != nil {
 		return nil, err
 	}

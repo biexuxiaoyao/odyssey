@@ -178,6 +178,81 @@ WE-dependent validators only register when `worldEngineDB != ""`.
 - **All project content is in Chinese** — NPC names, YAML events, chapter text, fixtures.
 - **Chapter word counts follow a rhythm curve** (Freytag's Pyramid + cognitive load + iceberg model), not uniform distribution.
 
+## Mandatory Design Review Protocol
+
+For non-trivial changes, Claude Code should not jump straight from request to
+patch.
+
+### Changes that must enter design review first
+
+- runtime behavior changes
+- checkpoint, restore, replay, or side-effect changes
+- source-of-truth or authority-boundary changes
+- quality gate or severity semantic changes
+- formal production path vs test path changes
+- long-horizon generation behavior changes
+
+### Required review packet
+
+Create a task directory under:
+
+`docs/reviews/design/<task-id>/`
+
+Required files:
+
+- `design-contract.md`
+- `critic-report.md`
+- `validation-plan.md`
+- `gate-result.json`
+- `handoff.md` when work is handed from one tool or session to another
+
+Templates live in:
+
+`docs/reviews/design/_template/`
+
+### Required behavior
+
+Before implementation is considered ready:
+
+1. Fill the design contract.
+2. Run a critic pass that explicitly searches for path divergence, long-horizon
+   drift, recovery incompleteness, and source-of-truth ambiguity.
+3. Write a validation plan covering S1-S5.
+4. Run:
+
+```bash
+make design-review TASK=docs/reviews/design/<task-id>
+```
+
+### Short-context handoff rule
+
+Claude Code should prefer compressed handoff state over replaying long chat
+history.
+
+When handing work to or receiving work from Codex or another session:
+
+1. Read the packet files first.
+2. Read `handoff.md` second.
+3. Only read additional chat or terminal history if the packet and handoff are
+   insufficient.
+
+The goal is to preserve durable state in files and keep context cost bounded.
+
+### Blocking rule
+
+If `critic-report.md` contains unresolved blocking changes, or
+`gate-result.json` has `"status": "blocked"`, Claude Code should not treat the
+task as implementation-ready.
+
+### Role guidance
+
+- Builder: produce the contract and implementation plan
+- Critic: challenge assumptions and fill `critic-report.md`
+- Operator: inspect durability, replay, rollback, and observability concerns
+
+These roles may be executed by one Claude session in sequence, but they must be
+kept distinct in output.
+
 ## When changing runtime behavior
 
 Pre-read: `docs/materials/01-requirements/LONG_RUNNING_STATE_POLLUTION_RISKS.md`, `docs/materials/02-design/IDEMPOTENCY_AND_STATE_CONSISTENCY.md`

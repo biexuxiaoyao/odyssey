@@ -3600,3 +3600,34 @@ func TestBuildSegmentPrompt_AnchorInjection(t *testing.T) {
 		}
 	})
 }
+
+// TestIsBlockingSeverity verifies that isBlockingSeverity correctly
+// distinguishes blocking (Error) from advisory (Warn, Info) severity levels.
+// This is the core gate logic change: only Error triggers generation retry.
+func TestIsBlockingSeverity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Error is blocking", func(t *testing.T) {
+		if !isBlockingSeverity(quality.Error) {
+			t.Error("quality.Error should be blocking")
+		}
+	})
+
+	t.Run("Warn is not blocking", func(t *testing.T) {
+		if isBlockingSeverity(quality.Warn) {
+			t.Error("quality.Warn should NOT be blocking")
+		}
+	})
+
+	t.Run("Info is not blocking", func(t *testing.T) {
+		if isBlockingSeverity(quality.Info) {
+			t.Error("quality.Info should NOT be blocking")
+		}
+	})
+
+	t.Run("Critical is not blocking", func(t *testing.T) {
+		if isBlockingSeverity(quality.Critical) {
+			t.Error("quality.Critical should NOT be blocking (only Error is)")
+		}
+	})
+}
