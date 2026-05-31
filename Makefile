@@ -46,3 +46,11 @@ nightly-quality:
 design-review:
 	@test -n "$(TASK)" || (echo "Usage: make design-review TASK=docs/reviews/design/<task-id>" && exit 1)
 	python3 scripts/design_review/check_gate.py "$(TASK)"
+
+.PHONY: web-dev web-build web-
+
+web-dev:
+	cd web && pnpm dev
+
+web-build:
+	cd web && pnpm build && mkdir -p cmd/odyssey-server/static/assets && cp web/dist/index.html cmd/odyssey-server/static/ && cp -r web/dist/assets/* cmd/odyssey-server/static/assets/

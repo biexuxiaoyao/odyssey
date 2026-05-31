@@ -58,6 +58,7 @@ type apiServer struct {
 	limiter      auth.RateLimiter
 	authenticator auth.Authenticator
 	devKey       string // development API key, exposed for testing
+	noAuth       bool  // when true, authMiddleware is a no-op
 	runs         map[string]*runInfo
 	runsMu       sync.RWMutex
 	startedAt    time.Time
@@ -178,11 +179,13 @@ var (
 func main() {
 	var addr string
 	var storeDir string
+	var noAuth bool
 	flag.StringVar(&addr, "addr", ":8080", "HTTP listen address")
 	flag.StringVar(&storeDir, "store", ".odyssey-data", "path to Odyssey file store directory")
+	flag.BoolVar(&noAuth, "no-auth", false, "disable API key authentication (use for local-only development)")
 	flag.Parse()
 
-	srv, err := newAPIServer(storeDir)
+	srv, err := newAPIServer(storeDir, noAuth)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -196,7 +199,7 @@ func main() {
 	log.Fatal(httpServer.ListenAndServe())
 }
 
-func newAPIServer(storeDir string) (*apiServer, error) {
+func newAPIServer(storeDir string, noAuth bool) (*apiServer, error) {
 	if storeDir == "" {
 		return nil, errors.New("store dir is required")
 	}
@@ -215,26 +218,33 @@ func newAPIServer(storeDir string) (*apiServer, error) {
 		return nil, err
 	}
 
-	// Initialize authenticator with a development API key.
-	keyStore := auth.NewMemoryAPIKeyStore()
-	devKey, err := auth.GenerateAPIKey()
-	if err != nil {
-		return nil, fmt.Errorf("generate dev api key: %w", err)
+	var devKey string
+
+	if noAuth {
+		log.Printf("auth: disabled (-no-auth), all API access is public")
+	} else {
+		// Initialize authenticator with a development API key.
+		keyStore := auth.NewMemoryAPIKeyStore()
+		devKey, err = auth.GenerateAPIKey()
+		if err != nil {
+			return nil, fmt.Errorf("generate dev api key: %w", err)
+		}
+		devKeyHash := auth.HashAPIKey(devKey)
+		if err := keyStore.CreateAPIKey(context.Background(), auth.APIKey{
+			ID:          "dev-key",
+			Name:        "Development Key",
+			KeyHash:     devKeyHash,
+			Permissions: []string{"admin"},
+			CreatedAt:   time.Now().UTC(),
+		}); err != nil {
+			return nil, fmt.Errorf("create dev api key: %w", err)
+		}
+		log.Printf("auth: development API key: %s", devKey)
 	}
-	devKeyHash := auth.HashAPIKey(devKey)
-	if err := keyStore.CreateAPIKey(context.Background(), auth.APIKey{
-		ID:          "dev-key",
-		Name:        "Development Key",
-		KeyHash:     devKeyHash,
-		Permissions: []string{"admin"},
-		CreatedAt:   time.Now().UTC(),
-	}); err != nil {
-		return nil, fmt.Errorf("create dev api key: %w", err)
-	}
-	log.Printf("auth: development API key: %s", devKey)
 
 	return &apiServer{
 		devKey: devKey,
+		noAuth: noAuth,
 		store:       fileStore,
 		tasks:       fileStore,
 		invokes:     fileStore,
@@ -243,7 +253,7 @@ func newAPIServer(storeDir string) (*apiServer, error) {
 		health:      rt.GetHealthService(),
 		plugins:     map[string]plugins.Plugin{hello.PluginID: helloPlugin, novel.PluginID: novelPlugin},
 		limiter:     auth.NewTokenBucketRateLimiter(100, 100),
-		authenticator: auth.NewMemoryAuthenticator(keyStore),
+		authenticator: auth.NewMemoryAuthenticator(auth.NewMemoryAPIKeyStore()),
 		runs:        map[string]*runInfo{},
 		startedAt:   time.Now().UTC(),
 		console:     console,
@@ -255,6 +265,7 @@ func newAPIServer(storeDir string) (*apiServer, error) {
 func (s *apiServer) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleConsole)
+	mux.Handle("/assets/", http.StripPrefix("/assets/", http.FileServer(http.Dir("cmd/odyssey-server/static/assets"))))
 	mux.Handle("/metrics", metrics.PrometheusHandler(s.registry))
 	mux.HandleFunc("/health/live", s.handleLive)
 	mux.HandleFunc("/health/startup", s.handleStartup)
@@ -276,10 +287,7 @@ func (s *apiServer) routes() http.Handler {
 }
 
 func (s *apiServer) handleConsole(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
+	// SPA fallback: serve index.html for all non-API, non-asset paths
 	console := s.console
 	if fresh, err := loadConsoleHTML(); err == nil {
 		console = fresh
@@ -290,13 +298,14 @@ func (s *apiServer) handleConsole(w http.ResponseWriter, r *http.Request) {
 
 func (s *apiServer) handleVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":    Version,
-		"buildTime":  BuildTime,
-		"gitCommit":  GitCommit,
-		"startedAt":  s.startedAt,
-		"uptimeSec":  int(time.Since(s.startedAt).Seconds()),
-		"plugins":    len(s.plugins),
-		"activeRuns": s.activeRunCount(),
+		"version":      Version,
+		"buildTime":    BuildTime,
+		"gitCommit":    GitCommit,
+		"startedAt":    s.startedAt,
+		"uptimeSec":    int(time.Since(s.startedAt).Seconds()),
+		"plugins":      len(s.plugins),
+		"activeRuns":   s.activeRunCount(),
+		"authRequired": !s.noAuth,
 	})
 }
 
@@ -1304,10 +1313,10 @@ func buildDesignPackage(task runtime.Task, nodes []nodeView) designDispatchPacka
 func roleForState(state string, index int, total int, pluginID string) (string, string, string) {
 	if pluginID == novel.PluginID {
 		if state == "outline" {
-			return "World Architect", "architect", "Plans arcs, constraints, and chapter terrain."
+			return "World Architect", "architect", "规划故事结构、章节大纲和约束条件。State: 设定全局故事框架。"
 		}
 		if state == "completed" {
-			return "Release Editor", "editor", "Checks the manuscript handoff and closes the run."
+			return "Release Editor", "editor", "检查最终文稿，确认输出可交付并关闭任务。State: 任务终态。"
 		}
 		if strings.HasPrefix(state, "batch_") {
 			roles := []struct {
@@ -1315,22 +1324,22 @@ func roleForState(state string, index int, total int, pluginID string) (string, 
 				avatar string
 				desc   string
 			}{
-				{"Scene Coder", "coder", "Turns outline intent into executable prose batches."},
-				{"Continuity Debugger", "debugger", "Watches for drift, retries, and state consistency."},
-				{"Style Compiler", "compiler", "Keeps tone, rhythm, and output shape coherent."},
-				{"Plot Ops", "operator", "Moves the batch through checkpoints and handoffs."},
+				{"Scene Coder", "coder", "将大纲意图编写为具体的章节内容。State: 内容生成中。"},
+				{"Continuity Debugger", "debugger", "检查前文一致性，确保情节、角色、设定不前后矛盾。State: 一致性校验。"},
+				{"Style Compiler", "compiler", "保持文风、语调和输出格式的连贯统一。State: 风格编译。"},
+				{"Plot Ops", "operator", "推动批次经过检查点，确保执行节奏和交接顺畅。State: 流程推进。"},
 			}
 			item := roles[index%len(roles)]
 			return item.role, item.avatar, item.desc
 		}
 	}
 	if index == 0 {
-		return "Intake Engineer", "operator", "Accepts task input and validates the starting state."
+		return "Intake Engineer", "operator", "接收任务输入并校验初始状态是否合法。State: 任务入口。"
 	}
 	if index == total-1 {
-		return "Completion Editor", "editor", "Confirms terminal state and output readiness."
+		return "Completion Editor", "editor", "确认任务已到达终态，输出物已就绪。State: 任务完成。"
 	}
-	return "Runtime Coder", "coder", "Executes the orchestration step with lease and event tracking."
+	return "Runtime Coder", "coder", "执行编排步骤中的一次状态转换，包含租约和事件追踪。State: 通用执行步骤。"
 }
 
 func titleizeState(state string) string {
@@ -1375,8 +1384,13 @@ func requestLogger(next http.Handler) http.Handler {
 // Paths starting with /health/ and / are exempt.
 func (s *apiServer) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Public paths: health checks and console.
-		if r.URL.Path == "/" || r.URL.Path == "/health/live" || r.URL.Path == "/health/ready" || r.URL.Path == "/health/startup" || r.URL.Path == "/health/detailed" || strings.HasPrefix(r.URL.Path, "/api/events/stream") {
+		// When -no-auth is set, skip authentication entirely.
+		if s.noAuth {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Public paths: health checks, console, version.
+		if r.URL.Path == "/" || r.URL.Path == "/api/version" || r.URL.Path == "/health/live" || r.URL.Path == "/health/ready" || r.URL.Path == "/health/startup" || r.URL.Path == "/health/detailed" || strings.HasPrefix(r.URL.Path, "/api/events/stream") {
 			next.ServeHTTP(w, r)
 			return
 		}
