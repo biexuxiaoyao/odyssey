@@ -115,6 +115,36 @@ type WorldSnapshot struct {
 	EventCount           int      `json:"event_count"`
 	WorldInitialized     bool     `json:"world_initialized"`
 	InitializationIssues []string `json:"initialization_issues"`
+	// P6: Physics constraints from physics_rules.py (temp/season/scent/spatial/calendar)
+	PhysicsConstraints []struct {
+		Rule       string `json:"rule"`
+		Constraint string `json:"constraint"`
+		Priority   string `json:"priority"`
+	} `json:"physics_constraints"`
+	// H1-H4: Health constraints from health_tracker.py
+	HealthConstraints []struct {
+		Rule       string `json:"rule"`
+		Constraint string `json:"constraint"`
+		Priority   string `json:"priority"`
+	} `json:"health_constraints"`
+	// S1-S4: Scent constraints from scent_log.py (浓度/断裂点/类型/触发阈值)
+	ScentConstraints []struct {
+		Rule       string `json:"rule"`
+		Constraint string `json:"constraint"`
+		Priority   string `json:"priority"`
+	} `json:"scent_constraints"`
+	// ST1-ST4: Spatial constraints from spatial_state.py (位置/可见/地点状态/一致性)
+	SpatialConstraints []struct {
+		Rule       string `json:"rule"`
+		Constraint string `json:"constraint"`
+		Priority   string `json:"priority"`
+	} `json:"spatial_constraints"`
+	// EC1-EC4: Economy constraints from economic_state.py
+	EconomyConstraints []struct {
+		Rule       string `json:"rule"`
+		Constraint string `json:"constraint"`
+		Priority   string `json:"priority"`
+	} `json:"economy_constraints"`
 }
 
 // NPCTimelineResult holds the parsed output from npc_timeline_cli.py.

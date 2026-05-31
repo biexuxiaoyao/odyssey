@@ -69,10 +69,10 @@ func (a *WorldEngineAdapter) dbDir() string {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 1. Initialize — init_zhongyaowei.py
+// 1. Initialize — init_setting.py (replaced init_zhongyaowei.py)
 // ═══════════════════════════════════════════════════════════════
 
-// Initialize 运行 init_zhongyaowei.py 初始化 World Engine。
+// Initialize 运行 init_setting.py 用 setting-compiler 输出初始化 World Engine。
 // checkOnly=false 时执行完整初始化，checkOnly=true 时仅检查状态。
 // 返回 WorldInitResult。
 func (a *WorldEngineAdapter) Initialize(ctx context.Context) (*WorldInitResult, error) {
@@ -111,10 +111,20 @@ func (a *WorldEngineAdapter) runInit(ctx context.Context, checkOnly bool) (*Worl
 	ctxWithTimeout, cancel := a.withTimeout(ctx)
 	defer cancel()
 
-	script := a.ProjectPath + "/scripts/init_zhongyaowei.py"
-	args := []string{"run", "python", script, "--db", a.DBPath}
+	// init_setting.py replaces deleted init_zhongyaowei.py.
+	// Uses compiled JSON from setting-compiler instead of hand-written YAML.
+	script := a.ProjectPath + "/scripts/init_setting.py"
+	compiledDir := filepath.Join(a.ProjectPath, "..", "setting-compiler", "output", "zhongyaowei")
+	args := []string{"run", "python", script, "--compiled-dir", compiledDir, "--db", a.DBPath}
 	if checkOnly {
 		args = append(args, "--check-only")
+	}
+	if a.DBPath != ":memory:" && strings.HasPrefix(a.DBPath, "/") {
+		// DB path is absolute — pass as-is
+	} else if a.DBPath != ":memory:" {
+		if abs, err := filepath.Abs(a.DBPath); err == nil {
+			args = append(args, "--db", abs)
+		}
 	}
 	cmd := exec.CommandContext(ctxWithTimeout, "uv", args...)
 	a.configureCommand(cmd)
