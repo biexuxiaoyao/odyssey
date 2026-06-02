@@ -16,6 +16,18 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/scheduler"
 )
 
+// highestFailedSeverity returns the highest ValidationSeverity among
+// validator results that did not pass. Returns SeverityInfo if none failed.
+func highestFailedSeverity(results []quality.ValidatorResult) quality.ValidationSeverity {
+	highest := quality.SeverityInfo
+	for _, r := range results {
+		if !r.Passed && r.Severity > highest {
+			highest = r.Severity
+		}
+	}
+	return highest
+}
+
 // IntegratedRunResult extends RunResult with L1 metadata.
 type IntegratedRunResult struct {
 	RunResult
@@ -208,6 +220,17 @@ func (r *IntegratedRuntime) IntegratedRunTask(ctx context.Context, taskID string
 			if !postGateResult.Passed {
 				action := postGateResult.FailureAction
 				haltTask := true
+
+				// If no FailureAction was matched, determine behaviour from the
+				// highest severity among failed validators:
+				//   Warn/Info → advisory continue (don't block pipeline).
+				//   Error/Critical → must halt/fail; do not treat as advisory.
+				if action == nil {
+					highest := highestFailedSeverity(postGateResult.ValidatorResults)
+					if highest <= quality.SeverityWarn {
+						haltTask = false
+					}
+				}
 
 				// Retry: re-execute plugin and re-evaluate gate up to MaxRetries.
 				// Priority: per-task RetryPolicy > global Config > action default.

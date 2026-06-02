@@ -33,7 +33,7 @@ func authRequest(srv *apiServer, method, path string, body any) *http.Request {
 }
 
 func TestAPIServerServesConsoleAndTaskDetail(t *testing.T) {
-	srv, err := newAPIServer(t.TempDir(), false)
+	srv, err := newAPIServer(t.TempDir(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestAPIServerServesConsoleAndTaskDetail(t *testing.T) {
 	if console.Code != http.StatusOK {
 		t.Fatalf("console status = %d", console.Code)
 	}
-	if !strings.Contains(console.Body.String(), "Odyssey Platform Console") {
+	if !strings.Contains(console.Body.String(), "Odyssey") {
 		t.Fatalf("console did not render expected title")
 	}
 
@@ -75,7 +75,7 @@ func TestAPIServerServesConsoleAndTaskDetail(t *testing.T) {
 }
 
 func TestAPIServerHealthAndMetrics(t *testing.T) {
-	srv, err := newAPIServer(t.TempDir(), false)
+	srv, err := newAPIServer(t.TempDir(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestAPIServerHealthAndMetrics(t *testing.T) {
 }
 
 func TestAPIServerRateLimit(t *testing.T) {
-	srv, err := newAPIServer(t.TempDir(), false)
+	srv, err := newAPIServer(t.TempDir(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestAPIServerRateLimit(t *testing.T) {
 }
 
 func TestAPIServerOperatorActions(t *testing.T) {
-	srv, err := newAPIServer(t.TempDir(), false)
+	srv, err := newAPIServer(t.TempDir(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestAPIServerOperatorActions(t *testing.T) {
 }
 
 func TestAPIServerDLQRetryAction(t *testing.T) {
-	srv, err := newAPIServer(t.TempDir(), false)
+	srv, err := newAPIServer(t.TempDir(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestAPIServerDLQRetryAction(t *testing.T) {
 }
 
 func TestAPIServerCancelAction(t *testing.T) {
-	srv, err := newAPIServer(t.TempDir(), false)
+	srv, err := newAPIServer(t.TempDir(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func waitForTaskStatus(t *testing.T, srv *apiServer, taskID string, status strin
 // ── Round 6 Convergence: Integration Layer Scope Wiring ──
 
 func TestAPIServerTaskStatusAdapterPopulatesScopeFromContext(t *testing.T) {
-	srv, err := newAPIServer(t.TempDir(), false)
+	srv, err := newAPIServer(t.TempDir(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

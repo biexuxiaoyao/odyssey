@@ -237,12 +237,12 @@ func newAPIServer(storeDir string, pgConn string, noAuth bool) (*apiServer, erro
 	}
 
 	var devKey string
+	keyStore := auth.NewMemoryAPIKeyStore()
 
 	if noAuth {
 		log.Printf("auth: disabled (-no-auth), all API access is public")
 	} else {
 		// Initialize authenticator with a development API key.
-		keyStore := auth.NewMemoryAPIKeyStore()
 		devKey, err = auth.GenerateAPIKey()
 		if err != nil {
 			return nil, fmt.Errorf("generate dev api key: %w", err)
@@ -271,7 +271,7 @@ func newAPIServer(storeDir string, pgConn string, noAuth bool) (*apiServer, erro
 		health:      rt.GetHealthService(),
 		plugins:     map[string]plugins.Plugin{hello.PluginID: helloPlugin, novel.PluginID: novelPlugin},
 		limiter:     auth.NewTokenBucketRateLimiter(100, 100),
-		authenticator: auth.NewMemoryAuthenticator(auth.NewMemoryAPIKeyStore()),
+		authenticator: auth.NewMemoryAuthenticator(keyStore),
 		runs:        map[string]*runInfo{},
 		startedAt:   time.Now().UTC(),
 		console:     console,

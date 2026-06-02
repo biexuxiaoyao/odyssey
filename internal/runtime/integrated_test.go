@@ -858,3 +858,213 @@ func TestFullLinkIntegration_EndToEnd(t *testing.T) {
 
 	t.Log("Full-link integration test passed: durable context, checkpoints, artifacts, reviews, workflow gate all verified.")
 }
+/* ------------------------------------------------------------------ */
+// ── Post-gate nil-action severity regression tests ──
+//
+// When postGateResult.Passed == false and FailureAction == nil:
+//   Warn/Info      → advisory continue (haltTask = false)
+//   Error/Critical → halt/fail        (haltTask = true)
+
+// warnFailValidator fails with Warn severity and no error.
+type warnFailValidator struct{}
+
+func (v *warnFailValidator) Name() string { return "warn-fail" }
+func (v *warnFailValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	return quality.ValidationOutput{Passed: false, Score: 0, Weight: 1.0, Severity: quality.Warn}, nil
+}
+
+// errorFailValidator fails with Error severity and no error.
+type errorFailValidator struct{}
+
+func (v *errorFailValidator) Name() string { return "error-fail" }
+func (v *errorFailValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	return quality.ValidationOutput{Passed: false, Score: 0, Weight: 1.0, Severity: quality.Error}, nil
+}
+
+// criticalFailValidator fails with Critical severity and no error.
+type criticalFailValidator struct{}
+
+func (v *criticalFailValidator) Name() string { return "critical-fail" }
+func (v *criticalFailValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	return quality.ValidationOutput{Passed: false, Score: 0, Weight: 1.0, Severity: quality.Critical}, nil
+}
+
+// injectPostGateValidator replaces the post_transition gate's validators
+// and clears all FailureActions so that the nil-action path is exercised.
+func injectPostGateValidator(irt *runtime.IntegratedRuntime, v quality.Validator) error {
+	qrt := irt.QualityRuntimeForTest()
+
+	// Clear failure actions from post gate so FailureAction == nil.
+	postGate, ok := qrt.GetGate("post_transition")
+	if !ok {
+		return fmt.Errorf("post_transition gate not found")
+	}
+	postGate.FailureActions = nil
+	postGate.Validators = nil
+	if err := qrt.UpsertGate(postGate); err != nil {
+		return err
+	}
+
+	// Register the validator via quality runtime (no auto-add to gates).
+	if err := qrt.RegisterValidator(v); err != nil {
+		return err
+	}
+
+	// Add validator to post gate only.
+	postGate, _ = qrt.GetGate("post_transition")
+	postGate.Validators = []string{v.Name()}
+	return qrt.UpsertGate(postGate)
+}
+
+// TestHighestFailedSeverity validates the helper directly.
+func TestHighestFailedSeverity(t *testing.T) {
+	tests := []struct {
+		name     string
+		results  []quality.ValidatorResult
+		want     quality.ValidationSeverity
+	}{
+		{
+			name: "no failures",
+			results: []quality.ValidatorResult{
+				{Passed: true, Severity: quality.Info},
+				{Passed: true, Severity: quality.Warn},
+			},
+			want: quality.SeverityInfo,
+		},
+		{
+			name: "single warn failure",
+			results: []quality.ValidatorResult{
+				{Passed: true, Severity: quality.Info},
+				{Passed: false, Severity: quality.Warn},
+			},
+			want: quality.SeverityWarn,
+		},
+		{
+			name: "single error failure",
+			results: []quality.ValidatorResult{
+				{Passed: false, Severity: quality.Error},
+			},
+			want: quality.SeverityError,
+		},
+		{
+			name: "critical overrides warn",
+			results: []quality.ValidatorResult{
+				{Passed: false, Severity: quality.Warn},
+				{Passed: false, Severity: quality.Critical},
+			},
+			want: quality.SeverityCritical,
+		},
+		{
+			name: "error overrides info",
+			results: []quality.ValidatorResult{
+				{Passed: false, Severity: quality.Info},
+				{Passed: false, Severity: quality.Error},
+			},
+			want: quality.SeverityError,
+		},
+		{
+			name:     "empty results",
+			results:  []quality.ValidatorResult{},
+			want:     quality.SeverityInfo,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runtime.HighestFailedSeverity(tc.results)
+			if got != tc.want {
+				t.Errorf("highestFailedSeverity = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestIntegratedRunTask_PostGateNilActionWarnContinue verifies that a
+// Warn-severity gate failure with no FailureAction does NOT halt the task.
+func TestIntegratedRunTask_PostGateNilActionWarnContinue(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	irt, err := runtime.NewIntegratedRuntime(mem, runtime.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := injectPostGateValidator(irt, &warnFailValidator{}); err != nil {
+		t.Fatal(err)
+	}
+
+	sp := newSimplePlugin()
+	plugins.Register(sp)
+	task, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{Plugin: sp})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := irt.IntegratedRunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Task.Status != runtime.TaskStatusDone {
+		t.Fatalf("expected TaskStatusDone (Warn advisory continue), got %s", result.Task.Status)
+	}
+}
+
+// TestIntegratedRunTask_PostGateNilActionErrorFails verifies that an
+// Error-severity gate failure with no FailureAction DOES halt the task.
+func TestIntegratedRunTask_PostGateNilActionErrorFails(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	irt, err := runtime.NewIntegratedRuntime(mem, runtime.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := injectPostGateValidator(irt, &errorFailValidator{}); err != nil {
+		t.Fatal(err)
+	}
+
+	sp := newSimplePlugin()
+	plugins.Register(sp)
+	task, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{Plugin: sp})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := irt.IntegratedRunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Task.Status != runtime.TaskStatusFailed {
+		t.Fatalf("expected TaskStatusFailed (Error must halt), got %s", result.Task.Status)
+	}
+}
+
+// TestIntegratedRunTask_PostGateNilActionCriticalFails verifies that a
+// Critical-severity gate failure with no FailureAction DOES halt the task.
+func TestIntegratedRunTask_PostGateNilActionCriticalFails(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	irt, err := runtime.NewIntegratedRuntime(mem, runtime.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := injectPostGateValidator(irt, &criticalFailValidator{}); err != nil {
+		t.Fatal(err)
+	}
+
+	sp := newSimplePlugin()
+	plugins.Register(sp)
+	task, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{Plugin: sp})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := irt.IntegratedRunTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Task.Status != runtime.TaskStatusFailed {
+		t.Fatalf("expected TaskStatusFailed (Critical must halt), got %s", result.Task.Status)
+	}
+}
