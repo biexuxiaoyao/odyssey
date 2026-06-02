@@ -1325,10 +1325,7 @@ func (p *Plugin) qualityInputHash(report *FinalAuditReport, chapters []ChapterQu
 }
 
 func (p *Plugin) qualityChapterDefs() []ChapterDef {
-	if len(p.chaptersDef) > 0 {
-		return p.chaptersDef
-	}
-	return AllChapters
+	return p.chapterDefsOrFallback()
 }
 
 func normalizeDetails(details map[string]interface{}) map[string]interface{} {

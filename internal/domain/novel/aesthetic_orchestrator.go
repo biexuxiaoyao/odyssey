@@ -14,6 +14,7 @@ type AestheticReviewOrchestrator struct {
 	deltaDetector *AestheticDeltaDetector
 	taskBuilder   *IntentRevisionTaskBuilder
 	ironyEval     *DramaticIronyEvaluator
+	textureEval   *TextureQualityEvaluator
 }
 
 // NewAestheticReviewOrchestrator creates a fully wired orchestrator.
@@ -29,6 +30,7 @@ func NewAestheticReviewOrchestrator(contract *TextIntentContract) *AestheticRevi
 		deltaDetector: NewAestheticDeltaDetector(contract),
 		taskBuilder:   NewIntentRevisionTaskBuilder(contract),
 		ironyEval:     NewDramaticIronyEvaluator(contract),
+			textureEval:   NewTextureQualityEvaluator(contract),
 	}
 }
 
@@ -80,12 +82,24 @@ func (o *AestheticReviewOrchestrator) ReviewChapter(evidence StructuredEvidence)
 		CharacterConstraints: evidence.CharacterConstraints,
 		ProseSignals:         evidence.ProseSignals,
 	}
-	deltaResult := o.deltaDetector.Evaluate(deltaInput)
+		deltaResult := o.deltaDetector.Evaluate(deltaInput)
 
 	// Collect all findings
 	findings := make([]IntentFinding, 0)
 	strengths := make([]IntentStrength, 0)
 	debts := make([]IntentDebt, 0)
+	// Run texture evaluation
+		textureInput := TextureInput{
+			ChapterID:  evidence.ChapterID,
+			ChapterNum: chNum,
+			ProseText:  evidence.ProseFullText,
+		}
+		textureResult := o.textureEval.Evaluate(textureInput)
+
+		for _, tf := range textureResult.Findings {
+			findings = append(findings, tf)
+		}
+
 
 	if silenceResult.Finding != nil {
 		if silenceResult.AutoRepairAllowed {
@@ -404,6 +418,7 @@ func (p *Plugin) runAestheticReview() (*AestheticSummary, []IntentRevisionTask) 
 	for i := range p.chapters {
 		chID := fmt.Sprintf("ch%02d", i+1)
 		evidence := StructuredEvidence{ChapterID: chID}
+		evidence.ProseFullText = p.chapters[i]
 
 		if len(p.chaptersDef) > 0 && i < len(p.chaptersDef) {
 			def := p.chaptersDef[i]

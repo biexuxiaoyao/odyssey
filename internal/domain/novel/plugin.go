@@ -16,6 +16,7 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/quality"
+	"os"
 )
 
 const PluginID = "example.novel-writer"
@@ -90,6 +91,16 @@ type Config struct {
 	// P3Gate controls optional reader-panel release gate integration.
 	// Default zero value keeps EnableReaderGate=false for backward compatibility.
 	P3Gate P3GateConfig
+
+	// NovelDataDir is the path to setting-compiler output directory containing
+	// chapters.json and character_seed.json. When set, these JSON files are
+	// loaded at startup and override hardcoded AllChapters/seed functions.
+	// Empty string = use hardcoded defaults.
+	NovelDataDir string
+
+	// ProseDir is the directory containing chapter .txt files for revision loop.
+	// When set, the revision loop executes after the quality report is generated.
+	ProseDir string
 }
 
 // Plugin is the Odyssey novel writer plugin.
@@ -132,6 +143,11 @@ type Plugin struct {
 	// Auto-re-drive rounds limit (from Config.MaxReDriveRounds, default 2)
 	maxReDriveRounds int
 
+	// novelDataDir is the path to setting-compiler output with chapters.json etc.
+	novelDataDir string
+	// novelSeedData holds loaded character_seed.json (replaces hardcoded seeder.go)
+	novelSeedData *NovelSeedData
+
 	// EnableSemanticCheck enables Tier 2 LLM-based semantic forbidden fact
 	// detection (default false, experimental).
 	enableSemanticCheck bool
@@ -141,6 +157,8 @@ type Plugin struct {
 
 	// 品质门是否通过（由 executeEnhanced 设置，processChapterOutput 消费）
 	qualityGatePassed bool
+	// proseDir is the output directory for chapter files (read by revision loop)
+	proseDir string
 
 	// 上一次运行的任务 ID（供 ReDriveFlaggedChapters 使用）
 	lastTaskID string
@@ -228,6 +246,8 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		maxReDriveRounds:    cfg.MaxReDriveRounds,
 		enableSemanticCheck: cfg.EnableSemanticCheck,
 		p3Gate:              cfg.P3Gate,
+		novelDataDir:        cfg.NovelDataDir,
+		proseDir:            cfg.ProseDir,
 		keyDetailTracker:    NewCrossChapterKeyDetailTracker(),
 	}
 	// Resolve World Engine DB path to absolute for subprocess calls
@@ -250,6 +270,26 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout)
 	} else {
 		p.weProvider = &adapter.NoopWorldEngineProvider{}
+	}
+	// Load novel data from compiler output directory (if configured).
+	// JSON chapters and character_seed override hardcoded defaults.
+	if p.novelDataDir != "" {
+		loadedChapters, seedData, err := LoadNovelData(p.novelDataDir)
+		if err == nil {
+			if len(loadedChapters) > 0 {
+				if p.chapterCount > 0 && p.chapterCount < len(loadedChapters) {
+					p.chaptersDef = loadedChapters[:p.chapterCount]
+				} else {
+					p.chaptersDef = loadedChapters
+					p.chapterCount = len(loadedChapters)
+				}
+			}
+			if seedData != nil {
+				p.novelSeedData = seedData
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "⚠ novel data dir %s: %v\n", p.novelDataDir, err)
+		}
 	}
 	plugins.Register(p)
 	return p
@@ -955,6 +995,7 @@ func (p *Plugin) buildValidators() []quality.Validator {
 		&dramaticIronyValidator{p: p},
 		&nearMissValidator{p: p},
 		&echoValidator{p: p},
+		&proseTextureValidator{p: p},
 	}
 	if p.worldEngineDB != "" {
 		validators = append(validators,
@@ -1173,7 +1214,7 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 				if mgr != nil {
 					ver, err := mgr.GetLatestVersion(ctx, input.TaskID)
 					if err != nil || ver.ID == "" {
-						ver, err := SeedNovelKnowledge(ctx, mgr, input.TaskID)
+						ver, err := SeedNovelKnowledge(ctx, mgr, input.TaskID, p.novelSeedData)
 						if err != nil {
 							return fsm.HookOutput{}, fmt.Errorf("seed knowledge: %w", err)
 						}
@@ -1354,6 +1395,50 @@ func (p *Plugin) completedHook() fsm.Hook {
 			qualityReport := p.EvaluateNovelQuality(ctx, report)
 			qualitySummary := qualityReport.SummaryView()
 			report.Quality = &qualitySummary
+
+			// P4: Run revision loop if proseDir is configured.
+			// Generate revision packages and apply in direct-apply mode.
+			if p.proseDir != "" && qualityReport.RevisionLoop != nil && len(qualityReport.RevisionLoop.Items) > 0 {
+				packages, err := qualityReport.RevisionLoop.ExecuteRevisionLoop(ctx, qualityReport, p.proseDir)
+				if err != nil {
+					fmt.Printf("  ⚠ revision loop execution: %v\n", err)
+				} else if len(packages) > 0 {
+					fmt.Printf("  📋 revision loop: %d package(s) generated\n", len(packages))
+					for _, pkgPath := range packages {
+						pkgData, rErr := os.ReadFile(pkgPath)
+						if rErr == nil {
+							_ = p.storeArtifact(ctx, input.TaskID,
+								filepath.Base(pkgPath),
+								"revision/"+filepath.Base(pkgPath),
+								artifact.TypeDocument,
+								map[string]interface{}{"payload": string(pkgData)},
+							)
+						}
+					}
+					// Apply revision packages in direct-apply mode.
+					// Creates .bak backups, calls LLM, computes baseline diff.
+					if err := applyRevisionPackages(ctx, packages, p.proseDir, ModeDirectApply, qualityReport.RevisionLoop); err != nil {
+						fmt.Printf("  ⚠ revision direct-apply: %v\n", err)
+					} else {
+						fmt.Printf("  ✅ revision direct-apply: %d package(s) applied\n", len(packages))
+						// Rerun quality evaluator and compute baseline diff.
+						// Re-reads chapters, re-evaluates, compares against pre-revision baseline.
+						if diff, diffErr := qualityReport.RevisionLoop.RerunAndCompare(p.proseDir); diffErr != nil {
+							fmt.Printf("  ⚠ revision baseline diff: %v\n", diffErr)
+						} else if diff != nil {
+							diffDecision := revisionLoopDiffDecision(diff)
+							fmt.Printf("  📊 revision baseline diff: %s (score %.1f→%.1f, delta%+.1f)\n",
+								diffDecision,
+								diff.Before.OverallScore,
+								diff.TargetAfter.OverallScore,
+								diff.Deltas.OverallScore)
+							if diffDecision == "regressed" {
+								fmt.Printf("  ⚠ revision regressed — backups restored automatically\n")
+							}
+						}
+					}
+				}
+			}
 
 			// Store audit report as artifact.
 			if p.rt != nil {

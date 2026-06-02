@@ -36,10 +36,7 @@ type ChapterClosureReport struct {
 //   - 闭环分数 = 已推进线数 / 总活跃线数
 //   - 品质门是否通过
 func (p *Plugin) generateChapterClosure(ctx context.Context, chapterNum int, qualityGatePassed bool) ChapterClosureReport {
-	chapters := AllChapters
-	if len(p.chaptersDef) > 0 {
-		chapters = p.chaptersDef
-	}
+	chapters := p.chapterDefsOrFallback()
 
 	// 获取当前章节定义
 	var ch ChapterDef
@@ -232,10 +229,7 @@ func (p *Plugin) generateChapterClosure(ctx context.Context, chapterNum int, qua
 // closureChapters returns the chapter definition slice that backs the
 // closure source of truth.
 func (p *Plugin) closureChapters() []ChapterDef {
-	if len(p.chaptersDef) > 0 {
-		return p.chaptersDef
-	}
-	return AllChapters
+	return p.chapterDefsOrFallback()
 }
 
 // IsForeshadowingDeclaredResolved reports whether the foreshadowing item

@@ -179,13 +179,15 @@ var (
 func main() {
 	var addr string
 	var storeDir string
+	var pgConn string
 	var noAuth bool
 	flag.StringVar(&addr, "addr", ":8080", "HTTP listen address")
-	flag.StringVar(&storeDir, "store", ".odyssey-data", "path to Odyssey file store directory")
+	flag.StringVar(&storeDir, "store", ".odyssey-data", "path to Odyssey file store directory (used when -pg is empty)")
+	flag.StringVar(&pgConn, "pg", "", "PostgreSQL connection URI (e.g. postgres://user:pass@host/db?sslmode=disable)")
 	flag.BoolVar(&noAuth, "no-auth", false, "disable API key authentication (use for local-only development)")
 	flag.Parse()
 
-	srv, err := newAPIServer(storeDir, noAuth)
+	srv, err := newAPIServer(storeDir, pgConn, noAuth)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -199,13 +201,29 @@ func main() {
 	log.Fatal(httpServer.ListenAndServe())
 }
 
-func newAPIServer(storeDir string, noAuth bool) (*apiServer, error) {
-	if storeDir == "" {
-		return nil, errors.New("store dir is required")
-	}
-	fileStore, err := store.NewFileStore(storeDir)
-	if err != nil {
-		return nil, err
+func newAPIServer(storeDir string, pgConn string, noAuth bool) (*apiServer, error) {
+	var fileStore runtime.Store
+	var pgStore *store.PostgresStore
+
+	if pgConn != "" {
+		var err error
+		pgStore, err = store.NewPostgresStore(context.Background(), pgConn)
+		if err != nil {
+			return nil, fmt.Errorf("postgres store: %w", err)
+		}
+		fileStore = pgStore
+		log.Printf("store: using PostgreSQL")
+	} else {
+		if storeDir == "" {
+			return nil, errors.New("store dir is required when -pg is not set")
+		}
+		var err error
+		fs, err := store.NewFileStore(storeDir)
+		if err != nil {
+			return nil, err
+		}
+		fileStore = fs
+		log.Printf("store: using file store at %s", storeDir)
 	}
 	helloPlugin := hello.NewPlugin()
 	novelPlugin := novel.NewPlugin()

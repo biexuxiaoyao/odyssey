@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -24,13 +25,34 @@ func contractStores(t *testing.T) []struct {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []struct {
+	stores := []struct {
 		name  string
 		store taskCheckpointLeaseStore
 	}{
 		{name: "memory", store: NewMemoryStore()},
 		{name: "file", store: fileStore},
 	}
+
+	// Include PostgresStore if PG_TEST_DSN env var is set.
+	if pgDSN := os.Getenv("PG_TEST_DSN"); pgDSN != "" {
+		pgStore, err := NewPostgresStore(context.Background(), pgDSN)
+		if err != nil {
+			t.Fatalf("failed to connect postgres for tests: %v", err)
+		}
+		t.Cleanup(func() { pgStore.Close() })
+
+		// Clean all tables so each test run starts fresh.
+		if err := pgStore.ResetTestData(context.Background()); err != nil {
+			t.Fatalf("reset postgres test data: %v", err)
+		}
+
+		stores = append(stores, struct {
+			name  string
+			store taskCheckpointLeaseStore
+		}{name: "postgres", store: pgStore})
+	}
+
+	return stores
 }
 
 func TestStoresGetCheckpointByID(t *testing.T) {

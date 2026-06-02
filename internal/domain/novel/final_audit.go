@@ -464,7 +464,7 @@ func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
 	var knowledgeWrites []knowledge.Write
 
 	// ── 1. Foreshadowing: payoff ≤ 25 but status != resolved ──
-	foreshadowingGaps := collectForeshadowingGaps()
+	foreshadowingGaps := collectForeshadowingGaps(p.chaptersDef)
 	report.UnresolvedForeshadowing = foreshadowingGaps
 
 	// ── 2. Plot threads: resolved_chapter ≤ 25 but status != resolved ──
@@ -472,13 +472,13 @@ func (p *Plugin) runFinalAudit() (*FinalAuditReport, []knowledge.Write) {
 	report.UnresolvedThreads = threadGaps
 
 	// ── 3. Orphaned objects: trajectory_type = "伏笔回收" 且未闭合 ──
-	objectGaps := collectObjectGaps()
+	objectGaps := collectObjectGaps(p.chaptersDef)
 	report.OrphanedObjects = objectGaps
 
 	// ── 4. Narrative goal drift re-evaluation ──
 	goals := NarrativeGoals()
 	for _, goal := range goals {
-		gd, kw := evaluateGoalDrift(goal)
+		gd, kw := evaluateGoalDrift(goal, p.chaptersDef)
 		report.DriftedGoals = append(report.DriftedGoals, gd)
 		if kw.EntityType != "" {
 			knowledgeWrites = append(knowledgeWrites, kw)
@@ -625,10 +625,7 @@ func (p *Plugin) collectKeyDetailCoverageGaps() []KeyDetailCoverageGap {
 	if len(p.chapters) == 0 {
 		return nil
 	}
-	defs := p.chaptersDef
-	if len(defs) == 0 {
-		defs = AllChapters
-	}
+	defs := p.chapterDefsOrFallback()
 
 	var gaps []KeyDetailCoverageGap
 	for i, text := range p.chapters {
@@ -736,7 +733,7 @@ func (p *Plugin) finalAuditFallbackChapter() int {
 	if len(p.chapters) > 0 {
 		return len(p.chapters)
 	}
-	return len(AllChapters)
+	return len(p.chapterDefsOrFallback())
 }
 
 func missingKeyDetails(text string, details []string) []string {
@@ -751,7 +748,7 @@ func missingKeyDetails(text string, details []string) []string {
 
 // ── Gap collectors ──────────────────────────────────────────────
 
-func collectForeshadowingGaps() []ForeshadowingGap {
+func collectForeshadowingGaps(chapterDefs []ChapterDef) []ForeshadowingGap {
 	// Collect latest status per foreshadowing item across all chapters.
 	type entry struct {
 		planted int
@@ -760,7 +757,8 @@ func collectForeshadowingGaps() []ForeshadowingGap {
 		lastCh  int
 	}
 	fsMap := make(map[string]*entry)
-	for _, ch := range AllChapters {
+	chapters := chapterDefsOrAllChapters(chapterDefs)
+	for _, ch := range chapters {
 		for _, fs := range ch.Foreshadowing {
 			e, ok := fsMap[fs.Description]
 			if !ok {
@@ -799,7 +797,8 @@ func (p *Plugin) collectPlotThreadGaps() []PlotThreadGap {
 		lastCh     int
 	}
 	ptMap := make(map[string]*entry)
-	for _, ch := range AllChapters {
+	chapters := p.chapterDefsOrFallback()
+	for _, ch := range chapters {
 		for _, pt := range ch.PlotThreads {
 			e, ok := ptMap[pt.Title]
 			if !ok {
@@ -943,7 +942,7 @@ func setPlotThreadField(e *plotThreadYAMLEntry, kv string) {
 	}
 }
 
-func collectObjectGaps() []ObjectGap {
+func collectObjectGaps(chapterDefs []ChapterDef) []ObjectGap {
 	// Trajectory classification comes from the knowledge seeder.
 	objTrajectory := make(map[string]string)
 	objSeederStatus := make(map[string]string)
@@ -958,7 +957,8 @@ func collectObjectGaps() []ObjectGap {
 
 	// Track last-seen chapter per object.
 	objLastSeen := make(map[string]int)
-	for _, ch := range AllChapters {
+	chapters := chapterDefsOrAllChapters(chapterDefs)
+	for _, ch := range chapters {
 		for _, obj := range ch.Objects {
 			if ch.Number > objLastSeen[obj.Name] {
 				objLastSeen[obj.Name] = ch.Number
@@ -1106,13 +1106,14 @@ func (p *Plugin) collectProseVisibilityGaps(report *FinalAuditReport) ([]string,
 //
 // Counts cover foreshadowing + plot threads only (the two surfaces the
 // visibility check covers today).
-func (r *FinalAuditReport) VisibilityGapBreakdown() (declaredAndVisible, declaredButProseGap, undeclared int) {
+func (r *FinalAuditReport) VisibilityGapBreakdown(chapterDefs []ChapterDef) (declaredAndVisible, declaredButProseGap, undeclared int) {
 	declaredButProseGap = len(r.VisibilityGaps)
 	undeclared = len(r.UnresolvedForeshadowing) + len(r.UnresolvedThreads)
 
 	declaredResolvedFS := make(map[string]struct{})
 	declaredResolvedPT := make(map[string]struct{})
-	for _, ch := range AllChapters {
+	chapters := chapterDefsOrAllChapters(chapterDefs)
+	for _, ch := range chapters {
 		for _, fs := range ch.Foreshadowing {
 			if fs.Status == "resolved" {
 				declaredResolvedFS[fs.Description] = struct{}{}
@@ -1219,9 +1220,10 @@ func containsStringGeneric(slice []string, target string) bool {
 
 // ── Goal drift evaluation ───────────────────────────────────────
 
-func evaluateGoalDrift(goal NarrativeGoal) (GoalDrift, knowledge.Write) {
+func evaluateGoalDrift(goal NarrativeGoal, chapterDefs []ChapterDef) (GoalDrift, knowledge.Write) {
 	var scentLevels []float64
-	for _, ch := range AllChapters {
+	chapters := chapterDefsOrAllChapters(chapterDefs)
+	for _, ch := range chapters {
 		if ch.Number >= goal.TargetWindowStart && ch.Number <= goal.TargetWindowEnd {
 			scentLevels = append(scentLevels, ch.ScentLevel)
 		}

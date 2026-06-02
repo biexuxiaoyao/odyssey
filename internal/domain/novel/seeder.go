@@ -10,23 +10,31 @@ import (
 // SeedNovelKnowledge populates the knowledge manager with all initial entities
 // from 病怏怏的中药味 — characters, plot threads, objects, foreshadowing,
 // narrative goals, and world facts. Call once before chapter execution.
-func SeedNovelKnowledge(ctx context.Context, mgr *knowledge.Manager, taskID string) (*knowledge.Version, error) {
+//
+// When seedData is non-nil (loaded from character_seed.json), it replaces the
+// hardcoded seeder functions entirely. Pass nil to use hardcoded defaults.
+func SeedNovelKnowledge(ctx context.Context, mgr *knowledge.Manager, taskID string, seedData *NovelSeedData) (*knowledge.Version, error) {
 	var writes []knowledge.Write
 
-	// --- Characters ---
-	writes = append(writes, seedCharacters()...)
-	// --- Plot threads ---
-	writes = append(writes, seedPlotThreads()...)
-	// --- Objects ---
-	writes = append(writes, seedObjects()...)
-	// --- Foreshadowing ---
-	writes = append(writes, seedForeshadowing()...)
-	// --- Narrative goals ---
-	writes = append(writes, seedNarrativeGoals()...)
-	// --- Meta beliefs ---
-	writes = append(writes, seedMetaBeliefs()...)
-	// --- World facts ---
-	writes = append(writes, seedWorldFacts()...)
+	if seedData != nil {
+		// Use loaded JSON data — replaces all 7 hardcoded seeder.go functions
+		writes = append(writes, SeedCharactersFromData(seedData)...)
+		writes = append(writes, SeedPlotThreadsFromData(seedData)...)
+		writes = append(writes, SeedObjectsFromData(seedData)...)
+		writes = append(writes, SeedForeshadowingFromData(seedData)...)
+		writes = append(writes, SeedNarrativeGoalsFromData(seedData)...)
+		writes = append(writes, SeedMetaBeliefsFromData(seedData)...)
+		writes = append(writes, SeedWorldFactsFromData(seedData)...)
+	} else {
+		// Hardcoded defaults (backward compatibility for when novelDataDir is not set)
+		writes = append(writes, seedCharacters()...)
+		writes = append(writes, seedPlotThreads()...)
+		writes = append(writes, seedObjects()...)
+		writes = append(writes, seedForeshadowing()...)
+		writes = append(writes, seedNarrativeGoals()...)
+		writes = append(writes, seedMetaBeliefs()...)
+		writes = append(writes, seedWorldFacts()...)
+	}
 
 	req := knowledge.WriteRequest{
 		TaskID:         taskID,

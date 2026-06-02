@@ -31,7 +31,7 @@ func BuildRevisionPromptBundles(report NovelQualityReport) []RevisionPromptBundl
 	}
 	bundles := make([]RevisionPromptBundle, 0, len(report.WeakChapterRepairOrder.FirstBatch))
 	for _, item := range report.WeakChapterRepairOrder.FirstBatch {
-		chapter, _ := findChapterDef(item.Chapter)
+		chapter, _ := findChapterDef(item.Chapter, nil)
 		bundle := RevisionPromptBundle{
 			Version:             revisionPromptBundleVersion,
 			Order:               item.Order,
@@ -54,8 +54,8 @@ func BuildRevisionPromptBundles(report NovelQualityReport) []RevisionPromptBundl
 	return bundles
 }
 
-func findChapterDef(chapter int) (ChapterDef, bool) {
-	for _, def := range AllChapters {
+func findChapterDef(chapter int, chapterDefs []ChapterDef) (ChapterDef, bool) {
+	for _, def := range chapterDefsOrAllChapters(chapterDefs) {
 		if def.Number == chapter {
 			return def, true
 		}

@@ -1044,7 +1044,7 @@ func (v *worldRulesComplianceValidator) inlineWorldRulesCheck(ctx context.Contex
 	}
 
 	// ── GAP-001 Check 3: Causal References (+ temporal markers) ──
-	crIssues := checkCausalReferences(text, chapterNum)
+	crIssues := checkCausalReferences(text, chapterNum, v.p.chaptersDef)
 	for _, issue := range crIssues {
 		score -= 15
 		issues = append(issues, issue)
@@ -1410,12 +1410,16 @@ func countSecretCluster(contextWindow string, allSecrets []string, excludeSecret
 // GAP-001: Also checks for temporal markers that should reference prior events
 // ("正如之前", "和上次一样", "意料之中"). If these appear without a nearby prior
 // event reference, flags them as dangling causal references.
-func checkCausalReferences(text string, chapterNum int) []string {
+//
+// chapterDefs is the chapter definition slice to use (typically p.chaptersDef,
+// falling back to AllChapters when empty). This parameter avoids a direct
+// AllChapters dependency.
+func checkCausalReferences(text string, chapterNum int, chapterDefs []ChapterDef) []string {
 	var issues []string
-	if chapterNum < 1 || chapterNum > len(AllChapters) {
+	ch, ok := chapterDefOrAllChapters(chapterDefs, chapterNum)
+	if !ok {
 		return nil
 	}
-	ch := AllChapters[chapterNum-1]
 
 	// Check MustHitBeats / KeyDetails coverage
 	covered := countCoveredDetails(text, ch.KeyDetails)
@@ -1451,8 +1455,8 @@ func checkCausalReferences(text string, chapterNum int) []string {
 			}
 		}
 		// Also collect prior chapter KeyDetails as known prior events
-		if chapterNum-2 >= 0 && chapterNum-2 < len(AllChapters) {
-			for _, kd := range AllChapters[chapterNum-2].KeyDetails {
+		defs := chapterDefsOrAllChapters(chapterDefs); if chapterNum-2 >= 0 && chapterNum-2 < len(defs) {
+			for _, kd := range defs[chapterNum-2].KeyDetails {
 				priorEventTerms = append(priorEventTerms, kd)
 			}
 		}
@@ -3688,4 +3692,175 @@ func countFactsWithTensionMarkers(text string, readerOnlyFacts []string) int {
 		_ = found
 	}
 	return count
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// 9. proseTextureValidator (Q1 Prose Texture Gate)
+//
+// Checks mechanical prose quality that no existing validator covers:
+//   - Enumeration patterns ("落在X上落在Y上", "X的Y的Z的")
+//   - Confirmation loops ("又X了一下")
+//   - Defensive writing ("不是……是……")
+//   - Simile density ("像" comparisons)
+//   - Subject density (excessive "她"/"他" within paragraphs)
+//   - Paragraph length (max paragraph word count)
+//
+// This is a soft gate — output goes into NovelQualityReport as soft signal.
+// ═══════════════════════════════════════════════════════════════
+
+type proseTextureValidator struct{ p *Plugin }
+
+func (v *proseTextureValidator) Name() string { return "prose_texture" }
+
+func (v *proseTextureValidator) Validate(_ context.Context, _ quality.ValidationInput) (quality.ValidationOutput, error) {
+	text := v.p.chapterText
+	if text == "" {
+		return quality.ValidationOutput{
+			Passed: true, Score: 100, Weight: 0.5,
+			Message: "no chapter output yet", Severity: quality.Info,
+		}, nil
+	}
+	n := v.p.chapterNum
+
+	var issues []string
+	score := 100.0
+	runes := []rune(text)
+	textLen := len(runes)
+
+	// ── 1. Enumeration patterns ──
+	enumViolations := 0
+	enumClusterPats := []string{"落在", "洒在", "照在", "滴在", "飘在", "贴在"}
+	for _, pat := range enumClusterPats {
+		lastIdx := -1
+		for i := 0; i < textLen; i++ {
+			idx := strings.Index(text[lastIdx+1:], pat)
+			if idx < 0 {
+				break
+			}
+			absIdx := lastIdx + 1 + idx
+			if lastIdx > 0 && absIdx-lastIdx < 60 {
+				enumViolations++
+			}
+			lastIdx = absIdx
+		}
+	}
+	tripleAdj := 0
+	for i := 0; i < textLen-6; i++ {
+		chunk := string(runes[i : i+6])
+		if strings.Count(chunk, "的") >= 3 {
+			tripleAdj++
+		}
+	}
+	totalEnum := enumViolations + tripleAdj
+	if totalEnum > 1 {
+		score -= float64(totalEnum) * 10
+		issues = append(issues, fmt.Sprintf("enumeration patterns: %d violations (max 1 per chapter)", totalEnum))
+	}
+
+	// ── 2. Confirmation loops: "又X了一下" ──
+	confirmCount := 0
+	for i := 0; i < textLen-4; i++ {
+		if runes[i] == '又' && runes[i+2] == '了' && runes[i+3] == '一' && runes[i+4] == '下' {
+			confirmCount++
+		}
+	}
+	if confirmCount > 2 {
+		score -= float64(confirmCount-2) * 15
+		issues = append(issues, fmt.Sprintf("confirmation loops (又X了一下): %d occurrences (max 2 per chapter)", confirmCount))
+	}
+
+	// ── 3. Defensive writing: "不是……是……" ──
+	defensiveCount := 0
+	for i := 0; i < textLen-1; i++ {
+		if i+4 < textLen && runes[i] == '不' && runes[i+1] == '是' {
+			for j := i + 2; j < i+30 && j < textLen; j++ {
+				if runes[j] == '是' {
+					defensiveCount++
+					break
+				}
+			}
+		}
+	}
+	if defensiveCount > 2 {
+		score -= float64(defensiveCount-2) * 10
+		issues = append(issues, fmt.Sprintf("defensive writing (不是...是): %d occurrences (max 2 per chapter)", defensiveCount))
+	}
+
+	// ── 4. Simile density ("像" comparisons) ──
+	simileCount := strings.Count(text, "像")
+	if simileCount > 2 {
+		score -= float64(simileCount-2) * 10
+		issues = append(issues, fmt.Sprintf("simile density (像): %d occurrences (max 2 per chapter)", simileCount))
+	}
+
+	// ── 5. Subject density in paragraphs ──
+	paraSubjects := 0
+	paras := strings.Split(text, "\n\n")
+	if len(paras) < 2 {
+		paras = strings.Split(text, "\n")
+	}
+	for _, para := range paras {
+		paraRunes := []rune(para)
+		if len(paraRunes) < 10 {
+			continue
+		}
+		taCount := strings.Count(para, "她") + strings.Count(para, "他")
+		if float64(taCount)/float64(len(paraRunes))*100 > 30 {
+			paraSubjects++
+		}
+	}
+	if paraSubjects > 0 {
+		p := float64(paraSubjects)
+		if p > 3 {
+			p = 3
+		}
+		score -= p * 8
+		issues = append(issues, fmt.Sprintf("high subject density in %d paragraphs (她/他 >30%% of runes)", paraSubjects))
+	}
+
+	// ── 6. Paragraph length ──
+	longParas := 0
+	for _, para := range paras {
+		if len(wordSplit(para)) > 150 {
+			longParas++
+		}
+	}
+	if longParas > 0 {
+		score -= float64(longParas) * 5
+		issues = append(issues, fmt.Sprintf("overlong paragraphs: %d paragraphs exceed 150 words", longParas))
+	}
+
+	passed := len(issues) == 0
+	if score < 0 {
+		score = 0
+	}
+
+	details := map[string]interface{}{
+		"chapter":               n,
+		"enumeration_violations": totalEnum,
+		"confirm_loops":         confirmCount,
+		"defensive_writing":     defensiveCount,
+		"simile_count":          simileCount,
+		"high_subject_paras":    paraSubjects,
+		"long_paragraphs":       longParas,
+	}
+	if len(issues) > 0 {
+		details["issues"] = issues
+	}
+
+	severity := quality.Info
+	if !passed {
+		if score < 50 {
+			severity = quality.Error
+		} else {
+			severity = quality.Warn
+		}
+	}
+
+	return quality.ValidationOutput{
+		Passed: passed, Score: score, Weight: 0.5,
+		Message: fmt.Sprintf("prose texture: ch%02d — %d issues, score=%.1f", n, len(issues), score),
+		Details: details, Severity: severity,
+	}, nil
 }

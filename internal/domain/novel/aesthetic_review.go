@@ -13,6 +13,7 @@ const (
 	FindingDramaticIrony          IntentFindingType = "dramatic_irony"
 	FindingMechanismNoPayoff      IntentFindingType = "mechanism_present_but_no_payoff"
 	FindingEmotionNotCashedOut    IntentFindingType = "emotion_not_cashed_out"
+	FindingProseTexture           IntentFindingType = "prose_texture"
 )
 
 // IntentSeverity represents the severity of a finding.

@@ -111,7 +111,7 @@ func (p *Plugin) BuildChapterRepairBriefs(report NovelQualityReport, limit int) 
 }
 
 func (p *Plugin) buildChapterRepairBrief(report NovelQualityReport, chapter ChapterQualityReport) ChapterRepairBrief {
-	def := p.chapterDef(chapter.Chapter)
+	def, _ := p.chapterDef(chapter.Chapter)
 	tasks := chapterRepairTasks(report, chapter.Chapter)
 	criteria := chapterAcceptanceCriteria(chapter, tasks)
 	facts, motifs := preserveLists(def)
@@ -166,12 +166,9 @@ func BuildRevisionBaselineDiff(report NovelQualityReport) *RevisionBaselineDiff 
 	}
 }
 
-func (p *Plugin) chapterDef(chapter int) ChapterDef {
-	if chapter > 0 && chapter <= len(p.chaptersDef) {
-		return p.chaptersDef[chapter-1]
-	}
-	if chapter > 0 && chapter <= len(AllChapters) {
-		return AllChapters[chapter-1]
+func (p *Plugin) revisionChapterDef(chapter int) ChapterDef {
+	if ch, ok := p.chapterDef(chapter); ok {
+		return ch
 	}
 	return ChapterDef{Number: chapter, Title: fmt.Sprintf("第%d章", chapter)}
 }

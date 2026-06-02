@@ -230,6 +230,46 @@ func (p *Plugin) queryWorldStateSnapshot(ctx context.Context, chapterNum int) (*
 			}
 		}
 
+		// Convert PhysicsConstraints to constraint strings
+		physicsStrs := make([]string, 0, len(snap.PhysicsConstraints))
+		for _, pc := range snap.PhysicsConstraints {
+			physicsStrs = append(physicsStrs, fmt.Sprintf(
+				"【%s - %s】%s", pc.Rule, strings.ToUpper(pc.Priority), pc.Constraint,
+			))
+		}
+
+		// Convert HealthConstraints to constraint strings
+		healthStrs := make([]string, 0, len(snap.HealthConstraints))
+		for _, hc := range snap.HealthConstraints {
+			healthStrs = append(healthStrs, fmt.Sprintf(
+				"【%s - %s】%s", hc.Rule, strings.ToUpper(hc.Priority), hc.Constraint,
+			))
+		}
+
+		// Convert ScentConstraints to constraint strings
+		scentStrs := make([]string, 0, len(snap.ScentConstraints))
+		for _, sc := range snap.ScentConstraints {
+			scentStrs = append(scentStrs, fmt.Sprintf(
+				"【%s - %s】%s", sc.Rule, strings.ToUpper(sc.Priority), sc.Constraint,
+			))
+		}
+
+		// Convert SpatialConstraints to constraint strings
+		spatialStrs := make([]string, 0, len(snap.SpatialConstraints))
+		for _, sc := range snap.SpatialConstraints {
+			spatialStrs = append(spatialStrs, fmt.Sprintf(
+				"【%s - %s】%s", sc.Rule, strings.ToUpper(sc.Priority), sc.Constraint,
+			))
+		}
+
+		// Convert EconomyConstraints to constraint strings
+		econStrs := make([]string, 0, len(snap.EconomyConstraints))
+		for _, ec := range snap.EconomyConstraints {
+			econStrs = append(econStrs, fmt.Sprintf(
+				"【%s - %s】%s", ec.Rule, strings.ToUpper(ec.Priority), ec.Constraint,
+			))
+		}
+
 		result := &WorldStateSnapshot{
 			WorldID:              snap.WorldID,
 			Chapter:              snap.Chapter,
@@ -244,6 +284,11 @@ func (p *Plugin) queryWorldStateSnapshot(ctx context.Context, chapterNum int) (*
 			EventLogTail:         tail,
 			WorldInitialized:     snap.WorldInitialized,
 			InitializationIssues: snap.InitializationIssues,
+			PhysicsConstraints:   physicsStrs,
+			HealthConstraints:    healthStrs,
+			ScentConstraints:     scentStrs,
+			SpatialConstraints:   spatialStrs,
+			EconomyConstraints:   econStrs,
 		}
 		return result, nil
 	}

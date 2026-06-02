@@ -200,7 +200,7 @@ func (a *RevisionLoopArtifact) RerunAndCompare(proseDir string) (*RevisionBaseli
 	if err != nil {
 		return nil, err
 	}
-	p := NewPluginWithConfig(Config{Enhanced: true, ChapterCount: len(chapters), Chapters: AllChapters})
+	p := NewPluginWithConfig(Config{Enhanced: true, ChapterCount: len(chapters)})
 	p.LoadChaptersForQuality(chapters)
 	after := p.EvaluateLoadedNovelQuality(context.Background())
 	diff := ComputeBaselineDiff(before, after)
@@ -492,7 +492,6 @@ func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int
 	p := NewPluginWithConfig(Config{
 		Enhanced:      true,
 		ChapterCount:  len(chapters),
-		Chapters:      AllChapters,
 	})
 	p.LoadChaptersForQuality(chapters)
 	report := p.EvaluateLoadedNovelQuality(ctx)

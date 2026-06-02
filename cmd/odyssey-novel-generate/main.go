@@ -1,0 +1,243 @@
+// Odyssey Novel Generate — formal 25-chapter novel generation CLI.
+//
+// Usage:
+//
+//	go run ./cmd/odyssey-novel-generate
+//	go run ./cmd/odyssey-novel-generate -title "病怏怏的中药味" -chapters 25
+//
+// When --novel-data-dir is not set, the CLI auto-detects compiler output at:
+//   1. ../setting-compiler/output/<title>/
+//   2. <output-dir>/compiled/
+//
+// Falls back to hardcoded AllChapters/seed when no JSON is found.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/odyssey-ai/odyssey/examples/plugins/novel"
+	noveldomain "github.com/odyssey-ai/odyssey/internal/domain/novel"
+	"github.com/odyssey-ai/odyssey/internal/runtime"
+	"github.com/odyssey-ai/odyssey/internal/store"
+)
+
+func main() {
+	var (
+		outputDir         = flag.String("output-dir", ".odyssey-data/zhongyaowei", "output directory")
+		title             = flag.String("title", "病怏怏的中药味", "novel title")
+		author            = flag.String("author", "Odyssey Novel Engine", "author name")
+		chapters          = flag.Int("chapters", 25, "number of chapters")
+		worldEngineProject = flag.String("world-engine-project", os.ExpandEnv("$HOME/Projects/active/ai/world-engine"), "path to world-engine project root")
+		worldEngineDB     = flag.String("world-engine-db", "", "path to world-engine SQLite DB")
+		llmBackend        = flag.String("llm", "api", "LLM backend: api, claude")
+		novelDataDirFlag  = flag.String("novel-data-dir", "", "compiler output (auto-detected if empty)")
+		proseDirFlag      = flag.String("prose-dir", "", "chapter .txt files (default: <output-dir>/chapters)")
+	)
+	flag.Parse()
+
+	ctx := context.Background()
+
+	if *chapters <= 0 {
+		fmt.Fprintf(os.Stderr, "chapters must be >= 1 (got %d)\n", *chapters)
+		os.Exit(1)
+	}
+
+	// ── Resolve defaults ──
+	weDB := *worldEngineDB
+	if weDB == "" {
+		weDB = *outputDir + "/world_engine.db"
+	}
+
+	// Auto-detect novel data dir
+	novelDataDir := *novelDataDirFlag
+	if novelDataDir == "" {
+		candidates := []string{
+			filepath.Join("..", "novel-framework", "instances", "zhongyaowei", "compiled"),
+			filepath.Join("..", "setting-compiler", "output", "zhongyaowei"),
+			filepath.Join(*outputDir, "compiled"),
+		}
+		for _, c := range candidates {
+			chPath := filepath.Join(c, "chapters.json")
+			seedPath := filepath.Join(c, "character_seed.json")
+			if info, err := os.Stat(chPath); err == nil && !info.IsDir() && info.Size() > 0 {
+				if info2, err2 := os.Stat(seedPath); err2 == nil && !info2.IsDir() && info2.Size() > 0 {
+					novelDataDir = c
+					break
+				}
+			}
+		}
+	}
+
+	// Auto-detect prose dir
+	proseDir := *proseDirFlag
+	if proseDir == "" {
+		proseDir = *outputDir + "/chapters"
+	}
+
+	fmt.Println("╔══════════════════════════════════════════════════╗")
+	fmt.Println("║   Odyssey Novel Generate                       ║")
+	fmt.Printf("║   《%s》%d章                        ║\n", *title, *chapters)
+	fmt.Println("╚══════════════════════════════════════════════════╝")
+	fmt.Printf("  Output dir:       %s\n", *outputDir)
+	fmt.Printf("  LLM backend:      %s\n", *llmBackend)
+	fmt.Printf("  World Engine DB:  %s\n", weDB)
+	if novelDataDir != "" {
+		fmt.Printf("  Novel data dir:   %s\n", novelDataDir)
+	}
+	fmt.Printf("  Prose dir:        %s\n", proseDir)
+	fmt.Println()
+
+	// ── LLM backend ──
+	var llm noveldomain.LLM
+	switch *llmBackend {
+	case "claude":
+		llm = novel.NewClaudeCodeLLM()
+		fmt.Println("  Using Claude Code CLI backend")
+	case "api":
+		llm = noveldomain.NewAPILLM()
+		fmt.Println("  Using DeepSeek API backend")
+		case "file":
+			llm = noveldomain.NewFileLLM(*outputDir + "/chapters")
+			fmt.Println("  Using FileLLM (reads existing chapters)")
+		default:
+			fmt.Fprintf(os.Stderr, "unknown LLM backend: %q (valid: api, claude, file)\n", *llmBackend)
+		os.Exit(1)
+	}
+
+	// ── Store ──
+	os.MkdirAll(*outputDir, 0755)
+	fileStore, err := store.NewFileStore(*outputDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: create file store: %v\n", err)
+		os.Exit(1)
+	}
+
+	// ── Runtime ──
+	config := runtime.DefaultConfig()
+	config.EnableQualityGate = false
+	config.PreGateMinScore = 55
+	config.PreGateMinPassRate = 0.75
+	config.LeaseTTL = 7200 * time.Second
+
+	rt, err := runtime.NewIntegratedRuntime(fileStore, config)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: create integrated runtime: %v\n", err)
+		os.Exit(1)
+	}
+
+	// ── Novel Plugin ──
+	// When NovelDataDir is set, NewPluginWithConfig loads chapters from JSON
+	// and applies --chapters truncation internally. Only fall back to
+	// hardcoded AllChapters when no JSON data directory is available.
+	chapterDefs := novel.AllChapters
+	if *chapters > 0 && *chapters <= len(novel.AllChapters) {
+		chapterDefs = novel.AllChapters[:*chapters]
+	}
+
+	novelPlugin := novel.NewPluginWithConfig(novel.Config{
+		ChapterCount:       *chapters,
+		WordsPerBatch:      10000,
+		Enhanced:           true,
+		LLM:                llm,
+		Chapters:           chapterDefs,
+		WorldEngineDB:      weDB,
+		WorldEngineProject: *worldEngineProject,
+		NovelDataDir:      novelDataDir,
+		ProseDir:          proseDir,
+	})
+
+	// ── Create task ──
+	startTime := time.Now()
+	task, err := rt.CreateTask(ctx, runtime.CreateTaskRequest{
+		Plugin: novelPlugin,
+		Input: map[string]string{
+			"title":    *title,
+			"author":   *author,
+			"chapters": fmt.Sprintf("%d", *chapters),
+		},
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: create task: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("  Task created: %s\n", task.ID)
+
+	// ── WireUp ──
+	if err := novelPlugin.WireUp(rt); err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: wire up plugin: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("  Plugin wired: hooks + validators registered")
+
+	// ── Run ──
+	result, runErr := rt.IntegratedRunTask(ctx, task.ID)
+	elapsed := time.Since(startTime)
+
+	// ── Report ──
+	fmt.Println()
+	fmt.Println("━━━ Generation Complete ━━━")
+	fmt.Printf("  Duration:      %s\n", elapsed.Round(time.Millisecond))
+	if runErr != nil {
+		fmt.Fprintf(os.Stderr, "  ⚠ Run error: %v\n", runErr)
+	}
+	if result != nil {
+		fmt.Printf("  Status:        %s\n", result.Task.Status)
+		fmt.Printf("  Final state:   %s\n", result.Task.CurrentState)
+		fmt.Printf("  Attempts:      %d\n", result.Task.CurrentAttempt)
+		fmt.Printf("  Events:        %d\n", len(result.Events))
+		fmt.Printf("  Checkpoints:   %d\n", len(result.Checkpoints))
+		fmt.Printf("  DLQ items:     %d\n", len(result.DLQItems))
+		fmt.Printf("  Hook results:  %d\n", len(result.HookResults))
+	}
+	fmt.Printf("  Words written: %d\n", novelPlugin.WordCount())
+	fmt.Printf("  Chapters:      %d / %d\n", novelPlugin.ChapterCount(), *chapters)
+
+	// ── Save chapters ──
+	chapterDir := *outputDir + "/chapters"
+	saveChapters(novelPlugin, chapterDir, chapterDefs)
+
+	if runErr != nil {
+		os.Exit(1)
+	}
+	if result == nil || result.Task.Status != runtime.TaskStatusDone {
+		fmt.Printf("  ⚠ Task status: %s\n", "incomplete")
+		os.Exit(1)
+	}
+	fmt.Println("  ✓ Generation completed successfully")
+}
+
+func saveChapters(p *novel.Plugin, dir string, defs []noveldomain.ChapterDef) {
+	texts := p.ChapterTexts()
+	if len(texts) == 0 {
+		return
+	}
+	os.MkdirAll(dir, 0755)
+	saved := 0
+	for i, text := range texts {
+		chNum := i + 1
+		title := ""
+		if chNum <= len(defs) {
+			title = defs[chNum-1].Title
+		}
+		// chNN.txt — for revision loop and FileLLM (expects this exact format)
+		basePath := fmt.Sprintf("%s/ch%02d.txt", dir, chNum)
+		if err := os.WriteFile(basePath, []byte(text), 0644); err != nil {
+			fmt.Printf("  ⚠ Failed to save %s: %v\n", basePath, err)
+		}
+		saved++
+		// chNN_Title.txt — human-friendly naming
+		if title != "" {
+			namedPath := fmt.Sprintf("%s/ch%02d_%s.txt", dir, chNum, title)
+			if err := os.WriteFile(namedPath, []byte(text), 0644); err != nil {
+				fmt.Printf("  ⚠ Failed to save %s: %v\n", namedPath, err)
+			}
+			saved++
+		}
+	}
+	fmt.Printf("  Chapters saved to: %s/ (%d files)\n", dir, saved)
+}

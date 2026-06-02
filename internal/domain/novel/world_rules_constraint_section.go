@@ -211,6 +211,43 @@ func (p *Plugin) computeWorldRulesConstraints(chapterNum int, povIDs []string, s
 	}
 
 	snapshot.WorldRulesConstraints = constraints
+
+	// ═══════════════════════════════════════════════════
+	// P6: 物理世界规则（来自 World Engine physics_rules.py）
+	// ═══════════════════════════════════════════════════
+	for _, pc := range snapshot.PhysicsConstraints {
+		constraints = append(constraints, pc)
+	}
+
+	// ═══════════════════════════════════════════════════
+	// H1-H4: 健康约束（来自 World Engine health_tracker.py）
+	// ═══════════════════════════════════════════════════
+	for _, hc := range snapshot.HealthConstraints {
+		constraints = append(constraints, hc)
+	}
+
+	// ═══════════════════════════════════════════════════
+	// S1-S4: 气味事件约束（来自 World Engine scent_log.py）
+	// ═══════════════════════════════════════════════════
+	for _, sc := range snapshot.ScentConstraints {
+		constraints = append(constraints, sc)
+	}
+
+	// ═══════════════════════════════════════════════════
+	// ST1-ST4: 空间状态约束（来自 World Engine spatial_state.py）
+	// ═══════════════════════════════════════════════════
+	for _, sc := range snapshot.SpatialConstraints {
+		constraints = append(constraints, sc)
+	}
+
+	// ═══════════════════════════════════════════════════
+	// EC1-EC4: 经济状态约束（来自 World Engine economic_state.py）
+	// ═══════════════════════════════════════════════════
+	for _, ec := range snapshot.EconomyConstraints {
+		constraints = append(constraints, ec)
+	}
+
+	snapshot.WorldRulesConstraints = constraints
 }
 
 // activeRulesForChapter returns the world rule names active for a given chapter.

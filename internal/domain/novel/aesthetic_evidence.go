@@ -110,6 +110,7 @@ type StructuredEvidence struct {
 	ProseEvidence        []ProseEvidence           `json:"prose_evidence,omitempty"`
 	ProseSignals         ProseSignalStats          `json:"prose_signals,omitempty"`
 	ProseGroundedScore   float64                   `json:"prose_grounded_score"`
+		ProseFullText        string                    `json:"prose_full_text,omitempty"`
 }
 
 // computeProseGroundedScore compresses prose-derived evidence into a 0-100 score.
