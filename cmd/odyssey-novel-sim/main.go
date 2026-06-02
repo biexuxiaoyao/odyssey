@@ -2,31 +2,47 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/odyssey-ai/odyssey/examples/plugins/novel"
+	noveldomain "github.com/odyssey-ai/odyssey/internal/domain/novel"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
 )
 
+// novelDataDir is the path to setting-compiler output for loading chapter
+// definitions from JSON instead of the hardcoded AllChapters constant.
+var novelDataDir string
+
+func init() {
+	flag.StringVar(&novelDataDir, "novel-data-dir", "", "Path to setting-compiler JSON output directory (overrides hardcoded AllChapters)")
+}
+
 func main() {
+	flag.Parse()
 	ctx := context.Background()
+
+	// Load chapter definitions from the production data dir, falling back
+	// to hardcoded AllChapters when no JSON is available.
+	chapterDefs, sourceInfo := noveldomain.LoadChapterDefsFromDataDirOrFallback(novelDataDir, noveldomain.AllChapters)
 
 	fmt.Println("╔══════════════════════════════════════════════════╗")
 	fmt.Println("║   Odyssey — 病怏怏的中药味 Novel Simulation    ║")
 	fmt.Println("║   15万字 · 25章 · 三卷                          ║")
 	fmt.Println("╚══════════════════════════════════════════════════╝")
+	fmt.Printf("  Chapter source:   %s\n", sourceInfo.String())
 	fmt.Println()
 
 	// --- Phase 1: Full 25-Chapter Novel Run ---
 	fmt.Println("━━━ Phase 1: Full 25-Chapter Novel Run ━━━")
-	runFullNovel(ctx)
+	runFullNovel(ctx, chapterDefs)
 
 	fmt.Println()
 	fmt.Println("━━━ Phase 2: Crash Recovery at Chapter 12 ━━━")
-	runCrashRecovery(ctx)
+	runCrashRecovery(ctx, chapterDefs)
 
 	fmt.Println()
 	fmt.Println("═══ All phases complete ═══")
@@ -34,7 +50,7 @@ func main() {
 	fmt.Println("Output: .odyssey-data/zhongyaowei/")
 }
 
-func runFullNovel(ctx context.Context) {
+func runFullNovel(ctx context.Context, chapterDefs []noveldomain.ChapterDef) {
 	storeDir := ".odyssey-data/zhongyaowei"
 	// Don't remove — persistent output
 	os.MkdirAll(storeDir, 0755)
@@ -68,7 +84,7 @@ func runFullNovel(ctx context.Context) {
 		WordsPerBatch:      10000,
 		Enhanced:           true,
 		LLM:                novel.NewClaudeCodeLLM(),
-		Chapters:           novel.AllChapters,
+		Chapters:           chapterDefs,
 		WorldEngineDB:      storeDir + "/world_engine.db",
 		WorldEngineProject: os.ExpandEnv("$HOME/Projects/active/ai/world-engine"),
 	})
@@ -137,7 +153,7 @@ func runFullNovel(ctx context.Context) {
 			maxShow = chCount
 		}
 		for i := 0; i < maxShow; i++ {
-			fmt.Printf("    ch%02d %s\n", i+1, ch2Title(i+1))
+			fmt.Printf("    ch%02d %s\n", i+1, ch2Title(i+1, chapterDefs))
 		}
 		if chCount > maxShow {
 			fmt.Printf("    ... (%d more chapters)\n", chCount-maxShow)
@@ -157,10 +173,10 @@ func runFullNovel(ctx context.Context) {
 
 	// Save chapters to disk
 	chapterDir := storeDir + "/chapters"
-	saveChapters(novelPlugin, chapterDir)
+	saveChapters(novelPlugin, chapterDir, chapterDefs)
 }
 
-func runCrashRecovery(ctx context.Context) {
+func runCrashRecovery(ctx context.Context, chapterDefs []noveldomain.ChapterDef) {
 	storeDir := ".odyssey-data/zhongyaowei-recovery"
 	os.RemoveAll(storeDir)
 	defer os.RemoveAll(storeDir)
@@ -191,7 +207,7 @@ func runCrashRecovery(ctx context.Context) {
 		WordsPerBatch:      10000,
 		Enhanced:           true,
 		LLM:                novel.NewClaudeCodeLLM(),
-		Chapters:           novel.AllChapters,
+		Chapters:           chapterDefs,
 		WorldEngineDB:      storeDir + "/world_engine.db",
 		WorldEngineProject: os.ExpandEnv("$HOME/Projects/active/ai/world-engine"),
 	})
@@ -295,17 +311,17 @@ func runCrashRecovery(ctx context.Context) {
 
 	// Save recovered chapters
 	chapterDir := storeDir + "/chapters"
-	saveChapters(novelPlugin, chapterDir)
+	saveChapters(novelPlugin, chapterDir, chapterDefs)
 }
 
-func ch2Title(n int) string {
-	if n > 0 && n <= len(novel.AllChapters) {
-		return novel.AllChapters[n-1].Title
+func ch2Title(n int, defs []noveldomain.ChapterDef) string {
+	if n > 0 && n <= len(defs) {
+		return defs[n-1].Title
 	}
 	return ""
 }
 
-func saveChapters(p *novel.Plugin, dir string) {
+func saveChapters(p *novel.Plugin, dir string, defs []noveldomain.ChapterDef) {
 	texts := p.ChapterTexts()
 	if len(texts) == 0 {
 		return
@@ -313,7 +329,7 @@ func saveChapters(p *novel.Plugin, dir string) {
 	os.MkdirAll(dir, 0755)
 	for i, text := range texts {
 		chNum := i + 1
-		title := ch2Title(chNum)
+		title := ch2Title(chNum, defs)
 		filename := fmt.Sprintf("%s/ch%02d_%s.txt", dir, chNum, title)
 		if err := os.WriteFile(filename, []byte(text), 0644); err != nil {
 			fmt.Printf("  ⚠ Failed to save %s: %v\n", filename, err)

@@ -227,6 +227,72 @@ func TestLoadNovelData_MissingSeedDegrades(t *testing.T) {
 	t.Logf("✅ missing seed degrades gracefully: chapters loaded, seed nil")
 }
 
+func TestLoadChapterDefsFromDataDirOrFallback_EmptyDataDir(t *testing.T) {
+	defs, info := LoadChapterDefsFromDataDirOrFallback("", nil)
+	if info.Source != "fallback_all_chapters" {
+		t.Fatalf("expected fallback source, got %s", info.Source)
+	}
+	if defs != nil {
+		t.Fatal("expected nil defs when fallback is nil")
+	}
+	t.Logf("✅ empty data dir: %s", info.String())
+}
+
+func TestLoadChapterDefsFromDataDirOrFallback_FallbackUsed(t *testing.T) {
+	defs, info := LoadChapterDefsFromDataDirOrFallback(t.TempDir(), AllChapters[:2])
+	if info.Source != "fallback_all_chapters" {
+		t.Fatalf("expected fallback source, got %s", info.Source)
+	}
+	if len(defs) != 2 {
+		t.Fatalf("expected 2 fallback chapters, got %d", len(defs))
+	}
+	t.Logf("✅ missing chapters: %s", info.String())
+}
+
+func TestLoadChapterDefsFromDataDirOrFallback_LegacyFlat(t *testing.T) {
+	dir := t.TempDir()
+	chaptersJSON := `[{"number":1,"title":"test","pov":"p1","word_target":1000,"key_details":["d1"],"constraints":["c1"],"beat_type":"opening"}]`
+	if err := os.WriteFile(filepath.Join(dir, "chapters.json"), []byte(chaptersJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	defs, info := LoadChapterDefsFromDataDirOrFallback(dir, AllChapters)
+	if info.Source != "legacy_flat" {
+		t.Fatalf("expected legacy_flat source, got %s", info.Source)
+	}
+	if len(defs) != 1 {
+		t.Fatalf("expected 1 chapter, got %d", len(defs))
+	}
+	if defs[0].Title != "test" {
+		t.Fatalf("expected title 'test', got %s", defs[0].Title)
+	}
+	t.Logf("✅ legacy flat: %s", info.String())
+}
+
+func TestLoadChapterDefsFromDataDirOrFallback_V2Packs(t *testing.T) {
+	dir := t.TempDir()
+	packsDir := filepath.Join(dir, "packs", "novel")
+	if err := os.MkdirAll(packsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	chaptersJSON := `[{"number":1,"title":"v2_title","pov":"v2","word_target":6000,"key_details":["kd1"],"constraints":["c1"],"beat_type":"opening"}]`
+	if err := os.WriteFile(filepath.Join(packsDir, "chapters.json"), []byte(chaptersJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	defs, info := LoadChapterDefsFromDataDirOrFallback(dir, AllChapters)
+	if info.Source != "v2_packs_novel" {
+		t.Fatalf("expected v2_packs_novel source, got %s", info.Source)
+	}
+	if len(defs) != 1 {
+		t.Fatalf("expected 1 chapter, got %d", len(defs))
+	}
+	if defs[0].Title != "v2_title" {
+		t.Fatalf("expected title 'v2_title', got %s", defs[0].Title)
+	}
+	t.Logf("✅ v2 packs: %s", info.String())
+}
+
 func TestSeedWorldFactsFromData(t *testing.T) {
 	data, _ := os.ReadFile("/tmp/novel-test-output/character_seed.json")
 	var seed NovelSeedData

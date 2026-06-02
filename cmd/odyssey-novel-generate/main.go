@@ -9,7 +9,10 @@
 //   1. ../setting-compiler/output/<title>/
 //   2. <output-dir>/compiled/
 //
-// Falls back to hardcoded AllChapters/seed when no JSON is found.
+// Chapter definitions are loaded via LoadChapterDefsFromDataDirOrFallback:
+// the helper tries packs/novel/chapters.json first, then legacy
+// chapters.json, and only falls back to the hardcoded AllChapters
+// constant when no JSON data is available.
 package main
 
 import (
@@ -131,13 +134,14 @@ func main() {
 	}
 
 	// ── Novel Plugin ──
-	// When NovelDataDir is set, NewPluginWithConfig loads chapters from JSON
-	// and applies --chapters truncation internally. Only fall back to
-	// hardcoded AllChapters when no JSON data directory is available.
-	chapterDefs := novel.AllChapters
-	if *chapters > 0 && *chapters <= len(novel.AllChapters) {
-		chapterDefs = novel.AllChapters[:*chapters]
+	// Load chapter definitions via the canonical helper. It tries
+	// packs/novel/chapters.json first, then legacy flat chapters.json,
+	// and falls back to hardcoded AllChapters only as last resort.
+	chapterDefs, sourceInfo := noveldomain.LoadChapterDefsFromDataDirOrFallback(novelDataDir, noveldomain.AllChapters)
+	if *chapters > 0 && *chapters < len(chapterDefs) {
+		chapterDefs = chapterDefs[:*chapters]
 	}
+	fmt.Printf("  Chapter source:   %s\n", sourceInfo.String())
 
 	novelPlugin := novel.NewPluginWithConfig(novel.Config{
 		ChapterCount:       *chapters,

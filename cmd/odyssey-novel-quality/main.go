@@ -34,10 +34,16 @@ func run(ctx context.Context, args []string) error {
 	languageDetail := flags.Bool("language-detail", false, "append per-chapter language signal table")
 	qualityReport := flags.String("quality-report", "", "existing novel_quality_report.json for calibration-report; when empty, evaluate chapters")
 	calibrationArtifactDir := flags.String("calibration-artifact-dir", "", "directory to additionally write calibration artifacts")
+	novelDataDir := flags.String("novel-data-dir", "", "directory containing chapters.json (v2 packs/novel or legacy flat); loads chapter definitions from JSON instead of hardcoded AllChapters")
 	referenceProfile := flags.String("reference-profile", "zhongyaowei", "reference calibration profile")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+
+	// Load chapter definitions from novel-data-dir, falling back to AllChapters.
+	chapterDefs, sourceInfo := domainnovel.LoadChapterDefsFromDataDirOrFallback(*novelDataDir, domainnovel.AllChapters)
+	fmt.Fprintf(os.Stderr, "  Chapter source:   %s\n", sourceInfo.String())
+
 	if *format == "baseline-diff" {
 		before, after, err := readBaselineDiffReports(*beforePath, *afterPath)
 		if err != nil {
@@ -63,7 +69,7 @@ func run(ctx context.Context, args []string) error {
 		p := novel.NewPluginWithConfig(novel.Config{
 			Enhanced:     true,
 			ChapterCount: len(chapters),
-			Chapters:     novel.AllChapters,
+			Chapters:     chapterDefs,
 		})
 		p.LoadChaptersForQuality(chapters)
 		report = p.EvaluateLoadedNovelQuality(ctx)
@@ -94,7 +100,7 @@ func run(ctx context.Context, args []string) error {
 	case "reader-panel":
 		data = []byte(formatReaderPanel(report))
 	case "reader-panel-llm":
-		llmPanel, err := runReaderPanelLLM(ctx, *chaptersDir)
+		llmPanel, err := runReaderPanelLLM(ctx, *chaptersDir, chapterDefs)
 		if err != nil {
 			return err
 		}
@@ -1075,11 +1081,15 @@ func affectiveChapterScore(report novel.AudienceAffectiveReport) float64 {
 }
 
 func readChapters(dir string) ([]string, error) {
-	chapters := make([]string, 0, len(novel.AllChapters))
-	for i := 1; i <= len(novel.AllChapters); i++ {
-		data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("ch%02d.txt", i)))
+	var chapters []string
+	for i := 1; i <= 100; i++ {
+		path := filepath.Join(dir, fmt.Sprintf("ch%02d.txt", i))
+		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("read ch%02d: %w", i, err)
+			if i == 1 {
+				return nil, fmt.Errorf("read ch%02d: %w", i, err)
+			}
+			break // stop when chapters run out
 		}
 		chapters = append(chapters, string(data))
 	}
@@ -1171,13 +1181,13 @@ func firstNIntentTasks(tasks []domainnovel.IntentRevisionTask, n int) []domainno
 	return tasks[:n]
 }
 
-func runReaderPanelLLM(ctx context.Context, chaptersDir string) (*domainnovel.ReaderPanelReview, error) {
+func runReaderPanelLLM(ctx context.Context, chaptersDir string, defs []domainnovel.ChapterDef) (*domainnovel.ReaderPanelReview, error) {
 	llm := domainnovel.NewAPILLM()
 	chapters, err := readChapters(chaptersDir)
 	if err != nil {
 		return nil, fmt.Errorf("read chapters: %w", err)
 	}
-	return domainnovel.RunReaderPanelLLM(ctx, llm, domainnovel.AllChapters, chapters)
+	return domainnovel.RunReaderPanelLLM(ctx, llm, defs, chapters)
 }
 
 func firstNRevisionLoopItems(items []domainnovel.RevisionLoopItem, n int) []domainnovel.RevisionLoopItem {
