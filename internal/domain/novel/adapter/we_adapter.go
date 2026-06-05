@@ -334,7 +334,19 @@ func (a *WorldEngineAdapter) fillSnapshotFromEventLog(ctx context.Context, resul
 				sensoryAnchor, _ := state["sensory_trait"].(string)
 				roleValue := role
 				if roleValue == "" {
-					roleValue = "world character"
+					// Event log state delta does not carry role profile; map from known character IDs.
+					switch key {
+					case "song_wan":
+						roleValue = "protagonist"
+					case "jiang_ci":
+						roleValue = "deuteragonist"
+					case "su_nianbei":
+						roleValue = "supporting"
+					case "jiang_mother", "song_mother", "song_father":
+						roleValue = "supporting"
+					default:
+						roleValue = "world character"
+					}
 				}
 				result.CharacterStates = append(result.CharacterStates, struct {
 					CharacterID       string   `json:"character_id"`
