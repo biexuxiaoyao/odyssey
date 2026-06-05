@@ -101,6 +101,32 @@ type Config struct {
 	// ProseDir is the directory containing chapter .txt files for revision loop.
 	// When set, the revision loop executes after the quality report is generated.
 	ProseDir string
+
+	// ProseStyle holds the loaded prose_style.json data (global_rules,
+	// chapter_forbidden, character_voices). When nil, the plugin will
+	// attempt to load from NovelDataDir at startup.
+	ProseStyle *NovelProseStyle
+
+	// QualityContract holds the loaded quality_contract.json data.
+	// When nil, the plugin will attempt to load from NovelDataDir at startup.
+	QualityContract *NovelQualityContract
+
+	// PromisePlan holds the loaded promise_plan.json data (narrative promises and force arcs).
+	// When nil, the plugin will attempt to load from NovelDataDir at startup.
+	PromisePlan *NovelPromisePlan
+
+	// StrictWorldTruth constrains canonical world truth to World Engine only.
+	// When true, world fact snapshots must come exclusively from the World Engine;
+	// Odyssey built-in fallbacks (charactersForChapter, openPlotThreadsForChapter,
+	// objectsForChapter, openConsequencesForChapter, loadWorldSnapshots,
+	// computeWorldRulesConstraints) are disabled. Failure to obtain a valid
+	// WE snapshot blocks generation with a hard error.
+	//
+	// This flag only constrains canonical world truth. It does NOT affect:
+	//   - PackSpec expression (chapter structure, POV, beat, word target, prose style)
+	//   - QualityContract validation rules
+	//   - Odyssey orchestration (hooks, validators, artifacts)
+	StrictWorldTruth bool
 }
 
 // Plugin is the Odyssey novel writer plugin.
@@ -123,11 +149,11 @@ type Plugin struct {
 	wordCount int
 
 	// Enhanced state: bridge between hooks and Execute
-	prompt        string
-	chapterText   string
-	chapterNum    int
-	knowledgeVer  string
-	rt            NovelRuntime
+	prompt       string
+	chapterText  string
+	chapterNum   int
+	knowledgeVer string
+	rt           NovelRuntime
 
 	// Pipeline gap fixes
 	chapterSummaries     []string // summaries of previous chapters (up to last 3)
@@ -147,6 +173,13 @@ type Plugin struct {
 	novelDataDir string
 	// novelSeedData holds loaded character_seed.json (replaces hardcoded seeder.go)
 	novelSeedData *NovelSeedData
+	// proseStyle holds loaded prose_style.json (global_rules, chapter_forbidden, character_voices)
+	proseStyle *NovelProseStyle
+	// qualityContract holds loaded quality_contract.json (quality rules for validation mapping)
+	qualityContract *NovelQualityContract
+
+	// promisePlan holds loaded promise_plan.json (narrative promises and force arcs)
+	promisePlan *NovelPromisePlan
 
 	// EnableSemanticCheck enables Tier 2 LLM-based semantic forbidden fact
 	// detection (default false, experimental).
@@ -165,6 +198,9 @@ type Plugin struct {
 
 	// P5: aesthetic artifact bundle stashed by runAestheticReview, consumed by EvaluateNovelQuality.
 	aestheticArtifactBundle *AestheticArtifactBundle
+
+	// strictWorldTruth enables fail-closed World Engine world truth mode.
+	strictWorldTruth bool
 
 	// A3: 跨章 KeyDetails 追踪
 	keyDetailTracker *CrossChapterKeyDetailTracker
@@ -249,6 +285,7 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		novelDataDir:        cfg.NovelDataDir,
 		proseDir:            cfg.ProseDir,
 		keyDetailTracker:    NewCrossChapterKeyDetailTracker(),
+		strictWorldTruth:    cfg.StrictWorldTruth,
 	}
 	// Resolve World Engine DB path to absolute for subprocess calls
 	// that change working directory (quality gates, adapter CLIs).
@@ -267,7 +304,7 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 	}
 	// Initialize World Engine adapter if configured
 	if p.worldEngineDB != "" && p.worldEngineProject != "" {
-		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout)
+		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout, p.novelDataDir)
 	} else {
 		p.weProvider = &adapter.NoopWorldEngineProvider{}
 	}
@@ -290,6 +327,29 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		} else {
 			fmt.Fprintf(os.Stderr, "⚠ novel data dir %s: %v\n", p.novelDataDir, err)
 		}
+	}
+	// Load prose_style.json from config or data directory.
+	// Graceful degradation when file is missing.
+	if p.proseStyle == nil {
+		if ps := cfg.ProseStyle; ps != nil {
+			p.proseStyle = ps
+		} else if p.novelDataDir != "" {
+			p.proseStyle = LoadProseStyle(p.novelDataDir)
+		}
+	}
+	// Load quality_contract.json from config or data directory.
+	// Graceful degradation when file is missing.
+	if qc := cfg.QualityContract; qc != nil {
+		p.qualityContract = qc
+	} else if p.novelDataDir != "" {
+		p.qualityContract = LoadQualityContract(p.novelDataDir)
+	}
+	// Load promise_plan.json from config or data directory.
+	// Graceful degradation when file is missing.
+	if pp := cfg.PromisePlan; pp != nil {
+		p.promisePlan = pp
+	} else if p.novelDataDir != "" {
+		p.promisePlan = LoadPromisePlan(p.novelDataDir)
 	}
 	plugins.Register(p)
 	return p
@@ -498,6 +558,8 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	var basePrompt string
 	if p.renderPackage != nil {
 		basePrompt = p.renderPackage.Prompt()
+	} else if p.strictWorldTruth {
+		return fmt.Errorf("strict_world_truth: missing_render_package — renderPackage is nil at chapter %d (enter hook must assemble WE snapshot before execute)", n)
 	} else {
 		// 恢复场景 fallback：renderPackage 未组装时从 chaptersDef 构建
 		summaries := p.buildSummariesString()
@@ -591,7 +653,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 
 			// P2: 生成修正指令并注入到下一轮 prompt（只最近一轮，不累积历史）
 			lastFailedCount = countFailedResults(validationResults)
-			fbPkg := BuildFeedbackPackage(validationResults, text, n)
+			fbPkg := BuildFeedbackPackageWithPromisePlan(validationResults, text, n, p.promisePlan)
 			if fbPkg != nil {
 				// Inject feedback into render package for the next prompt build
 				if p.renderPackage != nil {
@@ -614,7 +676,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	} else {
 		// 分段生成：逐段调用 LLM 后合并
 		var sb strings.Builder
-		p.segmentTexts = nil // reset for current chapter
+		p.segmentTexts = nil         // reset for current chapter
 		var prevSegmentEnding string // last ~200 chars of previous segment as anchor
 		for seg := 1; seg <= segments; seg++ {
 			segPrompt := p.renderPackage.BuildSegmentPrompt(basePrompt, seg, segments, wordsPerSeg[seg-1], prevSegmentEnding)
@@ -664,7 +726,7 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 			// P2: 生成修正指令并重试一次（整章重写，不再分段）
 			// 附加上下文段落摘要供 LLM 聚焦重写范围
 			lastFailedCount = countFailedResults(validationResults)
-			fbPkg := BuildFeedbackPackage(validationResults, text, n)
+			fbPkg := BuildFeedbackPackageWithPromisePlan(validationResults, text, n, p.promisePlan)
 			if fbPkg != nil {
 				if p.renderPackage != nil {
 					p.renderPackage.FeedbackPrompt = fbPkg.RewritePrompt
@@ -789,8 +851,6 @@ func (p *Plugin) getArtifactByID(ctx context.Context, id string) (artifact.Artif
 	return p.rt.GetArtifactByID(ctx, id)
 }
 
-
-
 // saveStateToContext persists the plugin's internal state into the execution
 // context so that the runtime can sync it back to Task.Context and checkpoints.
 func (p *Plugin) saveStateToContext(ctx map[string]interface{}) {
@@ -817,7 +877,14 @@ func (p *Plugin) saveStateToContext(ctx map[string]interface{}) {
 }
 
 func (p *Plugin) buildPromptForChapter(n int, summaries string) string {
-	pkg := p.buildChapterRenderPackage(n, summaries)
+	pkg, err := p.buildChapterRenderPackageWithError(context.Background(), n, summaries)
+	if err != nil {
+		if p.strictWorldTruth {
+			return fmt.Sprintf("strict_world_truth: %v", err)
+		}
+		// Fallback for non-strict mode: build without error propagation
+		pkg = p.buildChapterRenderPackage(n, summaries)
+	}
 	base := pkg.Prompt()
 
 	// Fix 1: KeyDetails prompt reinforcement
@@ -979,13 +1046,13 @@ func (p *Plugin) ChapterTexts() []string { return p.chapters }
 func (p *Plugin) buildValidators() []quality.Validator {
 	validators := []quality.Validator{
 		&ChapterValidator{p: p},
-		&structuralComplianceValidator{p: p},
+		&contractAwareValidator{inner: &structuralComplianceValidator{p: p}, p: p},
 		&characterConsistencyValidator{p: p},
 		&continuityValidator{p: p},
 		&sensorialConsistencyValidator{p: p},
 		&semanticOverlapValidator{p: p},
-		&worldRulesComplianceValidator{p: p},
-		&beatTypeValidator{p: p},
+		&contractAwareValidator{inner: &worldRulesComplianceValidator{p: p}, p: p},
+		&contractAwareValidator{inner: &beatTypeValidator{p: p}, p: p},
 		&relationshipValidator{p: p},
 		&readerKnowledgeValidator{p: p},
 		&somaticMarkerConsistencyValidator{p: p},
@@ -999,8 +1066,8 @@ func (p *Plugin) buildValidators() []quality.Validator {
 	}
 	if p.worldEngineDB != "" {
 		validators = append(validators,
-			&epistemicValidator{p: p},
-			&causalChainValidator{p: p},
+			&contractAwareValidator{inner: &epistemicValidator{p: p}, p: p},
+			&contractAwareValidator{inner: &causalChainValidator{p: p}, p: p},
 		)
 	}
 	return validators
@@ -1015,7 +1082,7 @@ func (p *Plugin) WireUp(rt NovelRuntime) error {
 
 	// Initialize World Engine provider adapter
 	if p.worldEngineDB != "" && p.worldEngineProject != "" {
-		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout)
+		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout, p.novelDataDir)
 	} else {
 		p.weProvider = &adapter.NoopWorldEngineProvider{}
 	}
@@ -1261,7 +1328,10 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 
 			// ── 组装 ChapterRenderPackage ──
 			summaries := p.buildSummariesString()
-			pkg := p.buildChapterRenderPackage(n, summaries)
+			pkg, err := p.buildChapterRenderPackageWithError(ctx, n, summaries)
+			if err != nil {
+				return fsm.HookOutput{}, fmt.Errorf("chapter render package: %w", err)
+			}
 			pkg.FlashbackCandidates = flashbackCandidates
 			pkg.DreamContext = dreamContext
 			p.renderPackage = &pkg

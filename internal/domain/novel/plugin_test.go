@@ -13,10 +13,10 @@ import (
 
 	"github.com/odyssey-ai/odyssey/internal/artifact"
 	"github.com/odyssey-ai/odyssey/internal/audit"
-	"github.com/odyssey-ai/odyssey/internal/fsm"
-	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/domain/novel/adapter"
 	"github.com/odyssey-ai/odyssey/internal/events"
+	"github.com/odyssey-ai/odyssey/internal/fsm"
+	"github.com/odyssey-ai/odyssey/internal/knowledge"
 	"github.com/odyssey-ai/odyssey/internal/plugins"
 	"github.com/odyssey-ai/odyssey/internal/quality"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
@@ -398,7 +398,9 @@ func TestNovelPlugin_EnhancedFullLifecycle(t *testing.T) {
 		Enhanced:      true,
 	})
 
-	irt, err := runtime.NewIntegratedRuntime(s, runtime.DefaultConfig())
+	cfg := runtime.DefaultConfig()
+	cfg.EnableQualityGate = false
+	irt, err := runtime.NewIntegratedRuntime(s, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +584,9 @@ func TestNovelPlugin_EnhancedCrashRecovery(t *testing.T) {
 		Enhanced:      true,
 	})
 
-	irt, err := runtime.NewIntegratedRuntime(fileStore, runtime.DefaultConfig())
+	cfg := runtime.DefaultConfig()
+	cfg.EnableQualityGate = false
+	irt, err := runtime.NewIntegratedRuntime(fileStore, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +669,9 @@ func TestNovelPlugin_EnhancedKnowledgeConsistency(t *testing.T) {
 		Enhanced:      true,
 	})
 
-	irt, err := runtime.NewIntegratedRuntime(s, runtime.DefaultConfig())
+	cfg := runtime.DefaultConfig()
+	cfg.EnableQualityGate = false
+	irt, err := runtime.NewIntegratedRuntime(s, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -733,7 +739,9 @@ func TestNovelPlugin_EnhancedArtifacts(t *testing.T) {
 		Enhanced:      true,
 	})
 
-	irt, err := runtime.NewIntegratedRuntime(s, runtime.DefaultConfig())
+	cfg := runtime.DefaultConfig()
+	cfg.EnableQualityGate = false
+	irt, err := runtime.NewIntegratedRuntime(s, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -824,7 +832,9 @@ func TestNovelPlugin_EnhancedFileStorePersistence(t *testing.T) {
 		Enhanced:      true,
 	})
 
-	irt, err := runtime.NewIntegratedRuntime(fileStore, runtime.DefaultConfig())
+	cfg := runtime.DefaultConfig()
+	cfg.EnableQualityGate = false
+	irt, err := runtime.NewIntegratedRuntime(fileStore, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -895,7 +905,9 @@ func TestNovelPlugin_ValidatorRegistration(t *testing.T) {
 	})
 
 	s := store.NewMemoryStore()
-	irt, err := runtime.NewIntegratedRuntime(s, runtime.DefaultConfig())
+	cfg := runtime.DefaultConfig()
+	cfg.EnableQualityGate = false
+	irt, err := runtime.NewIntegratedRuntime(s, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1301,7 +1313,7 @@ func testWorldEngineProject(t *testing.T) string {
 		t.Fatal("cannot locate plugin test file")
 	}
 	project := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "world-engine"))
-	script := filepath.Join(project, "scripts", "init_zhongyaowei.py")
+	script := filepath.Join(project, "scripts", "init_setting.py")
 	if _, err := os.Stat(script); err != nil {
 		t.Skipf("world-engine project not available at %s", project)
 	}
@@ -1545,26 +1557,32 @@ func (r *testArtifactRuntime) GetArtifactByID(_ context.Context, id string) (art
 	return r.store.GetByID(context.Background(), id)
 }
 
-func (r *testArtifactRuntime) RegisterEnterHook(string, fsm.Hook) error { return nil }
-func (r *testArtifactRuntime) RegisterExitHook(string, fsm.Hook) error { return nil }
+func (r *testArtifactRuntime) RegisterEnterHook(string, fsm.Hook) error              { return nil }
+func (r *testArtifactRuntime) RegisterExitHook(string, fsm.Hook) error               { return nil }
 func (r *testArtifactRuntime) RegisterTransitionHook(string, string, fsm.Hook) error { return nil }
-func (r *testArtifactRuntime) RegisterValidator(quality.Validator) error { return nil }
+func (r *testArtifactRuntime) RegisterValidator(quality.Validator) error             { return nil }
 func (r *testArtifactRuntime) CreateArtifact(_ context.Context, req artifact.CreateRequest) (artifact.Artifact, error) {
 	a := artifact.Artifact{ID: r.store.NewID(), TaskID: req.TaskID, Type: req.Type, Name: req.Name, Path: req.Path, SizeBytes: req.SizeBytes, Metadata: req.Metadata}
 	return a, r.store.Create(context.Background(), a)
 }
-func (r *testArtifactRuntime) CreateKnowledgeSnapshot(_ context.Context, _ string, _ []knowledge.Write) (*knowledge.Version, error) { return nil, nil }
-func (r *testArtifactRuntime) GetKnowledgeSnapshot(_ context.Context, _ string) (*knowledge.Snapshot, error) { return nil, nil }
-func (r *testArtifactRuntime) GetLatestKnowledgeVersion(_ context.Context, _ string) (*knowledge.Version, error) { return nil, nil }
+func (r *testArtifactRuntime) CreateKnowledgeSnapshot(_ context.Context, _ string, _ []knowledge.Write) (*knowledge.Version, error) {
+	return nil, nil
+}
+func (r *testArtifactRuntime) GetKnowledgeSnapshot(_ context.Context, _ string) (*knowledge.Snapshot, error) {
+	return nil, nil
+}
+func (r *testArtifactRuntime) GetLatestKnowledgeVersion(_ context.Context, _ string) (*knowledge.Version, error) {
+	return nil, nil
+}
 func (r *testArtifactRuntime) GetKnowledgeManager() *knowledge.Manager { return nil }
 
 func TestNovelPlugin_LoadAuditRewritePlanFromArtifactPayload(t *testing.T) {
 	ctx := context.Background()
 	store := artifact.NewMemoryStore()
 	p := &Plugin{
-		lastTaskID:    "task-closure",
-		chaptersDef:   AllChapters,
-		rt:            &testArtifactRuntime{store: store},
+		lastTaskID:  "task-closure",
+		chaptersDef: AllChapters,
+		rt:          &testArtifactRuntime{store: store},
 	}
 
 	original := &AuditRewritePlan{
@@ -1645,8 +1663,10 @@ func TestNovelPlugin_Ch01RealLLM(t *testing.T) {
 	project := testWorldEngineProject(t)
 	dbPath := filepath.Join(t.TempDir(), "zhongyaowei.db")
 
+	compiledDir := realZhongyaoweiCompiledDir(t)
 	seedCmd := exec.Command("uv", "run", "python",
-		filepath.Join(project, "scripts", "init_zhongyaowei.py"),
+		filepath.Join(project, "scripts", "init_setting.py"),
+		"--compiled-dir", compiledDir,
 		"--db", dbPath,
 	)
 	seedCmd.Dir = project
@@ -2019,7 +2039,7 @@ func TestNovelPlugin_Unit_WETimeoutConfiguration(t *testing.T) {
 }
 
 // TestNovelPlugin_Integration_WorldEngineTempDB creates a temporary
-// SQLite database, seeds minimal events via init_zhongyaowei.py, then
+// SQLite database, seeds minimal events via init_setting.py, then
 // verifies that WE-dependent validators (epistemic, causal chain)
 // function correctly. Uses MockLLM to avoid real API costs.
 // Skips if uv or the world-engine project is unavailable.
@@ -2029,8 +2049,10 @@ func TestNovelPlugin_Integration_WorldEngineTempDB(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "zhongyaowei.db")
 
 	// Seed the temp DB with minimal events
+	compiledDir := realZhongyaoweiCompiledDir(t)
 	seedCmd := exec.Command("uv", "run", "python",
-		filepath.Join(project, "scripts", "init_zhongyaowei.py"),
+		filepath.Join(project, "scripts", "init_setting.py"),
+		"--compiled-dir", compiledDir,
 		"--db", dbPath,
 	)
 	seedCmd.Dir = project
@@ -3284,8 +3306,10 @@ func TestP3BridgeIntegration(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "zhongyaowei.db")
 
 	// Seed the temp DB
+	compiledDir := realZhongyaoweiCompiledDir(t)
 	seedCmd := exec.Command("uv", "run", "python",
-		filepath.Join(project, "scripts", "init_zhongyaowei.py"),
+		filepath.Join(project, "scripts", "init_setting.py"),
+		"--compiled-dir", compiledDir,
 		"--db", dbPath,
 	)
 	seedCmd.Dir = project

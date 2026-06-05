@@ -194,7 +194,7 @@ func TestRunFull25_Ch01_FSM_Pipeline(t *testing.T) {
 	if _, err := os.Stat(realDB); err != nil {
 		t.Skipf("real WE DB not found at %s", realDB)
 	}
-	if _, err := os.Stat(filepath.Join(project, "scripts", "init_zhongyaowei.py")); err != nil {
+	if _, err := os.Stat(filepath.Join(project, "scripts", "init_setting.py")); err != nil {
 		t.Skipf("world-engine not found at %s", project)
 	}
 

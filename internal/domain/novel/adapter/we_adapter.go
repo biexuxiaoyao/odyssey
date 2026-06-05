@@ -23,9 +23,10 @@ type WorldEngineAdapter struct {
 	ProjectPath string
 	Timeout     time.Duration
 	UVCacheDir  string // optional; falls back to ProjectPath/.cache/uv
+	CompiledDir string // optional; points to the compiled setting dir for init/query compatibility
 }
 
-func NewWorldEngineAdapter(dbPath, projectPath string, timeout time.Duration) *WorldEngineAdapter {
+func NewWorldEngineAdapter(dbPath, projectPath string, timeout time.Duration, compiledDir string) *WorldEngineAdapter {
 	// Resolve DB path to absolute so it works after configureCommand
 	// changes the working directory to projectPath.
 	if dbPath != "" && !strings.HasPrefix(dbPath, "/") {
@@ -37,6 +38,7 @@ func NewWorldEngineAdapter(dbPath, projectPath string, timeout time.Duration) *W
 		DBPath:      dbPath,
 		ProjectPath: projectPath,
 		Timeout:     timeout,
+		CompiledDir: compiledDir,
 	}
 }
 
@@ -66,6 +68,13 @@ func (a *WorldEngineAdapter) dbDir() string {
 		return "."
 	}
 	return a.DBPath[:idx]
+}
+
+func (a *WorldEngineAdapter) resolvedCompiledDir() string {
+	if a.CompiledDir != "" {
+		return a.CompiledDir
+	}
+	return filepath.Join(a.ProjectPath, "..", "setting-compiler", "output", "zhongyaowei")
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -114,7 +123,7 @@ func (a *WorldEngineAdapter) runInit(ctx context.Context, checkOnly bool) (*Worl
 	// init_setting.py replaces deleted init_zhongyaowei.py.
 	// Uses compiled JSON from setting-compiler instead of hand-written YAML.
 	script := a.ProjectPath + "/scripts/init_setting.py"
-	compiledDir := filepath.Join(a.ProjectPath, "..", "setting-compiler", "output", "zhongyaowei")
+	compiledDir := a.resolvedCompiledDir()
 	args := []string{"run", "python", script, "--compiled-dir", compiledDir, "--db", a.DBPath}
 	if checkOnly {
 		args = append(args, "--check-only")
@@ -246,7 +255,234 @@ func (a *WorldEngineAdapter) QueryWorldSnapshot(ctx context.Context, chapterNum 
 		return nil, nil
 	}
 
+	a.hydrateWorldSnapshot(ctx, &result, chapterNum, povIDs)
+
 	return &result, nil
+}
+
+func (a *WorldEngineAdapter) hydrateWorldSnapshot(ctx context.Context, result *WorldSnapshot, chapterNum int, povIDs []string) {
+	if result == nil {
+		return
+	}
+	if result.WorldID == "" {
+		result.WorldID = zhongyaoweiWorldID
+	}
+	if result.Chapter == 0 {
+		result.Chapter = chapterNum
+	}
+	if len(result.POVCharacterIDs) == 0 {
+		result.POVCharacterIDs = append([]string(nil), povIDs...)
+	}
+	if len(result.ForbiddenFacts) == 0 && len(povIDs) > 0 {
+		if forbidden, err := a.QueryForbiddenFacts(context.Background(), povIDs); err == nil {
+			result.ForbiddenFacts = make([]struct {
+				FactID      string `json:"fact_id"`
+				Statement   string `json:"statement"`
+				Sensitivity string `json:"sensitivity"`
+				ActorID     string `json:"actor_id"`
+			}, 0, len(forbidden))
+			for _, fb := range forbidden {
+				result.ForbiddenFacts = append(result.ForbiddenFacts, struct {
+					FactID      string `json:"fact_id"`
+					Statement   string `json:"statement"`
+					Sensitivity string `json:"sensitivity"`
+					ActorID     string `json:"actor_id"`
+				}{
+					FactID:      fb.FactID,
+					Statement:   fb.Statement,
+					Sensitivity: fb.Sensitivity,
+					ActorID:     fb.ActorID,
+				})
+			}
+		}
+	}
+	if !result.WorldInitialized {
+		hasConstraints := len(result.PhysicsConstraints)+len(result.HealthConstraints)+len(result.ScentConstraints)+len(result.SpatialConstraints)+len(result.EconomyConstraints) > 0
+		if hasConstraints {
+			result.WorldInitialized = true
+		}
+	}
+	if len(result.CharacterStates) == 0 || len(result.RelevantObjects) == 0 {
+		a.fillSnapshotFromEventLog(ctx, result, chapterNum)
+	}
+}
+
+func (a *WorldEngineAdapter) fillSnapshotFromEventLog(ctx context.Context, result *WorldSnapshot, chapterNum int) {
+	events, err := a.queryEvents(ctx, 0, chapterToTick(chapterNum))
+	if err != nil {
+		return
+	}
+
+	if len(result.CharacterStates) == 0 {
+		seen := map[string]bool{}
+		for _, event := range events {
+			for key, raw := range event.Payload.StateDelta {
+				state, ok := raw.(map[string]interface{})
+				if !ok || key == "objects" {
+					continue
+				}
+				if seen[key] {
+					continue
+				}
+				name := characterIDToChineseName(key)
+				if name == "" {
+					continue
+				}
+				role, _ := state["role"].(string)
+				mood, _ := state["mood"].(string)
+				medicalCondition, _ := state["medical_condition"].(string)
+				sensoryAnchor, _ := state["sensory_trait"].(string)
+				roleValue := role
+				if roleValue == "" {
+					roleValue = "world character"
+				}
+				result.CharacterStates = append(result.CharacterStates, struct {
+					CharacterID       string   `json:"character_id"`
+					Name              string   `json:"name"`
+					Role              string   `json:"role"`
+					KnownFactCount    int      `json:"known_fact_count"`
+					LastActiveTick    int      `json:"last_active_tick"`
+					MedicalCondition  string   `json:"medical_condition"`
+					MedicalStatus     string   `json:"medical_status"`
+					SensoryAnchor     string   `json:"sensory_anchor"`
+					CoreBeliefs       []string `json:"core_beliefs"`
+					PersonalityTraits []string `json:"personality_traits"`
+				}{
+					CharacterID:      key,
+					Name:             name,
+					Role:             roleValue,
+					LastActiveTick:   event.Tick,
+					MedicalCondition: medicalCondition,
+					MedicalStatus:    medicalCondition,
+					SensoryAnchor:    sensoryAnchor,
+					KnownFactCount:   0,
+				})
+				if mood != "" {
+					// Mood is not part of adapter.CharacterStates, but last_active_tick is.
+				}
+				seen[key] = true
+			}
+		}
+	}
+
+	if len(result.RelevantObjects) == 0 {
+		seen := map[string]bool{}
+		for _, event := range events {
+			objectsRaw, ok := event.Payload.StateDelta["objects"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for objID, raw := range objectsRaw {
+				if seen[objID] {
+					continue
+				}
+				objMap, ok := raw.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				name, _ := objMap["name"].(string)
+				if name == "" {
+					name = objID
+				}
+				firstTick, _ := objMap["first_tick"].(float64)
+				result.RelevantObjects = append(result.RelevantObjects, struct {
+					Name                 string `json:"name"`
+					Description          string `json:"description"`
+					TrajectoryType       string `json:"trajectory_type"`
+					CurrentHolder        string `json:"current_holder"`
+					FirstAppearedChapter int    `json:"first_appeared_chapter"`
+					LastSeenChapter      int    `json:"last_seen_chapter"`
+					Status               string `json:"status"`
+					Significance         string `json:"significance"`
+				}{
+					Name:                 name,
+					Description:          fmt.Sprintf("WE object seed: %s", objID),
+					TrajectoryType:       "world_seed",
+					CurrentHolder:        "",
+					FirstAppearedChapter: int(firstTick),
+					LastSeenChapter:      int(firstTick),
+					Status:               "active",
+					Significance:         "world object",
+				})
+				seen[objID] = true
+			}
+		}
+	}
+}
+
+type queryEventRecord struct {
+	EventID string `json:"event_id"`
+	Tick    int    `json:"tick"`
+	Payload struct {
+		Summary    string                 `json:"summary"`
+		StateDelta map[string]interface{} `json:"state_delta"`
+	} `json:"payload"`
+}
+
+func (a *WorldEngineAdapter) queryEvents(ctx context.Context, tickFrom, tickTo int) ([]queryEventRecord, error) {
+	if a.DBPath == "" || a.ProjectPath == "" {
+		return nil, nil
+	}
+
+	ctxWithTimeout, cancel := a.withTimeout(ctx)
+	defer cancel()
+
+	script := a.ProjectPath + "/scripts/query_events.py"
+	cmd := exec.CommandContext(ctxWithTimeout, "uv", "run", "python", script,
+		"--db", a.DBPath,
+		"--world", zhongyaoweiWorldID,
+		"--tick-from", fmt.Sprintf("%d", tickFrom),
+		"--tick-to", fmt.Sprintf("%d", tickTo),
+	)
+	a.configureCommand(cmd)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("query_events: %v\nstderr: %s", err, stderr.String())
+	}
+
+	var result []queryEventRecord
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		return nil, fmt.Errorf("parse query_events output: %w", err)
+	}
+	return result, nil
+}
+
+func characterIDToChineseName(id string) string {
+	switch id {
+	case "song_wan":
+		return "宋晚"
+	case "jiang_ci":
+		return "江辞"
+	case "su_nianbei":
+		return "苏念北"
+	case "jiang_mother":
+		return "江辞母亲"
+	case "song_mother":
+		return "李素云"
+	case "song_father":
+		return "宋远志"
+	case "chen_lin":
+		return "陈凛"
+	case "zhou_yun":
+		return "周昀"
+	case "wang_hai":
+		return "王海"
+	case "lin_xiao":
+		return "林晓"
+	default:
+		return ""
+	}
+}
+
+func chapterToTick(chapterNum int) int {
+	if chapterNum <= 1 {
+		return 1
+	}
+	return (chapterNum - 1) * 3
 }
 
 // ═══════════════════════════════════════════════════════════════

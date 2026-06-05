@@ -21,7 +21,7 @@ func testWorldEngineProject(t *testing.T) string {
 		t.Fatal("cannot locate adapter test file")
 	}
 	project := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "..", "world-engine"))
-	script := filepath.Join(project, "scripts", "init_zhongyaowei.py")
+	script := filepath.Join(project, "scripts", "init_setting.py")
 	if _, err := os.Stat(script); err != nil {
 		t.Skipf("world-engine project not available at %s", project)
 	}
@@ -35,13 +35,15 @@ func testUVCacheDir(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "uv-cache")
 }
 
-// seedTempDB creates a temporary SQLite database with seed events via init_zhongyaowei.py.
+// seedTempDB creates a temporary SQLite database with seed events via init_setting.py.
 func seedTempDB(t *testing.T, project string) string {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "zhongyaowei.db")
+	compiledDir := filepath.Clean(filepath.Join(project, "..", "novel-framework", "instances", "zhongyaowei", "compiled"))
 
 	cmd := exec.Command("uv", "run", "python",
-		filepath.Join(project, "scripts", "init_zhongyaowei.py"),
+		filepath.Join(project, "scripts", "init_setting.py"),
+		"--compiled-dir", compiledDir,
 		"--db", dbPath,
 	)
 	cmd.Dir = project
