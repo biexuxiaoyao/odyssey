@@ -111,7 +111,7 @@ func (v *relationshipStateValidator) Validate(_ context.Context, _ quality.Valid
 
 	sev := quality.Warn
 	if hasMustNotViolation {
-		sev = quality.Critical
+		sev = quality.Error
 	} else if !passed {
 		sev = quality.Error
 	}

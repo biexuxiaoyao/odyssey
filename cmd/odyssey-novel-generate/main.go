@@ -38,7 +38,8 @@ func main() {
 		chapters           = flag.Int("chapters", 25, "number of chapters")
 		worldEngineProject = flag.String("world-engine-project", os.ExpandEnv("$HOME/Projects/active/ai/world-engine"), "path to world-engine project root")
 		worldEngineDB      = flag.String("world-engine-db", "", "path to world-engine SQLite DB")
-		llmBackend         = flag.String("llm", "api", "LLM backend: api, claude")
+		worldEngineMode    = flag.String("world-engine-mode", "", "WE mode (empty=V1/V2, tick-lite=EventLog only)")
+		llmBackend         = flag.String("llm", "api", "LLM backend: api, claude, file")
 		novelDataDirFlag   = flag.String("novel-data-dir", "", "compiler output (auto-detected if empty)")
 		proseDirFlag       = flag.String("prose-dir", "", "chapter .txt files (default: <output-dir>/chapters)")
 	)
@@ -156,6 +157,7 @@ func main() {
 		WorldEngineDB:      weDB,
 		WorldEngineProject: *worldEngineProject,
 		NovelDataDir:       novelDataDir,
+  WorldEngineMode:    *worldEngineMode,
 		ProseDir:           proseDir,
 	})
 

@@ -66,6 +66,11 @@ type Config struct {
 	WorldEngineDB      string // path to SQLite DB (empty = disabled)
 	WorldEngineProject string // path to world-engine project root (for uv run python ...)
 
+	// WorldEngineMode selects the WE integration strategy:
+	//   "" (default) — V1/V2 adapter with Python CLI scripts, LLM-assisted
+	//   "tick-lite"  — read-only query from pre-populated WorldTickEngine EventLog
+	WorldEngineMode string
+
 	// Quality gate thresholds (0 = use Odyssey built-in defaults)
 	PreGateMinScore     float64
 	PreGateMinPassRate  float64
@@ -312,7 +317,20 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 	}
 	// Initialize World Engine adapter if configured
 	if p.worldEngineDB != "" && p.worldEngineProject != "" {
-		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout, p.novelDataDir)
+		switch cfg.WorldEngineMode {
+		case "tick-lite":
+			compiledDir := p.novelDataDir
+			if compiledDir == "" {
+				compiledDir = filepath.Join(p.worldEngineProject, "fixtures", "world_seed_v2")
+			}
+			p.weProvider = adapter.NewTickLiteAdapter(
+				p.worldEngineDB, p.worldEngineProject, compiledDir, p.weTimeout,
+			)
+		default:
+			p.weProvider = adapter.NewWorldEngineAdapter(
+				p.worldEngineDB, p.worldEngineProject, p.weTimeout, p.novelDataDir,
+			)
+		}
 	} else {
 		p.weProvider = &adapter.NoopWorldEngineProvider{}
 	}
@@ -1150,11 +1168,13 @@ func (p *Plugin) WireUp(rt NovelRuntime) error {
 
 	p.rt = rt
 
-	// Initialize World Engine provider adapter
-	if p.worldEngineDB != "" && p.worldEngineProject != "" {
-		p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout, p.novelDataDir)
-	} else {
-		p.weProvider = &adapter.NoopWorldEngineProvider{}
+	// Initialize World Engine provider adapter (preserve if already set by WireUpBefore)
+	if p.weProvider == nil {
+		if p.worldEngineDB != "" && p.worldEngineProject != "" {
+			p.weProvider = adapter.NewWorldEngineAdapter(p.worldEngineDB, p.worldEngineProject, p.weTimeout, p.novelDataDir)
+		} else {
+			p.weProvider = &adapter.NoopWorldEngineProvider{}
+		}
 	}
 
 	// Seed initial knowledge if chapters are defined
@@ -1441,6 +1461,9 @@ func (p *Plugin) completedHook() fsm.Hook {
 					return fsm.HookOutput{}, err
 				}
 				knowledgeWrites = append(knowledgeWrites, out.KnowledgeWrites...)
+				// Clear chapterText so re-entry (via re-drive cycle) won't
+				// double-process the same chapter body.
+				p.chapterText = ""
 			}
 
 			if p.isPartialRun() {
