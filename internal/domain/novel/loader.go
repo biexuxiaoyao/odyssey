@@ -283,6 +283,7 @@ func mapToChapterDef(m map[string]any) ChapterDef {
 		POV:             strFromMap(m, "pov", ""),
 		WordTarget:      intFromMap(m, "word_target", 6000),
 		EmotionalTarget: strFromMap(m, "emotional_target", ""),
+		Purpose:         strFromMap(m, "purpose", ""),
 		BeatType:        strFromMap(m, "beat_type", ""),
 		MonoNoAware:     strFromMap(m, "mono_no_aware", ""),
 		JayChouSong:     strFromMap(m, "jay_chou_song", ""),

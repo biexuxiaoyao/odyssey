@@ -71,6 +71,7 @@ type StoryContract struct {
 	Mainline         string
 	VolumeGoal       string
 	ChapterGoal      string
+	Purpose          string
 	WordTarget       int
 	MustHitBeats     []string
 	ForbiddenMoves   []string
@@ -206,6 +207,7 @@ func BuildStoryContract(ch ChapterDef) StoryContract {
 		Title:          "病怏怏的中药味",
 		Mainline:       "药味联结 -> 退缩 -> 错过 -> 回响 -> 闭合",
 		ChapterGoal:    ch.EmotionalTarget,
+		Purpose:         ch.Purpose,
 		WordTarget:     ch.WordTarget,
 		MustHitBeats:   append([]string(nil), ch.KeyDetails...),
 		ForbiddenMoves: append([]string(nil), ch.Constraints...),
@@ -724,6 +726,9 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	}
 	if pkg.Contract.ChapterGoal != "" {
 		contractBuilder.WriteString(fmt.Sprintf("- 本章目标：%s\n", pkg.Contract.ChapterGoal))
+	}
+	if pkg.Contract.Purpose != "" {
+		contractBuilder.WriteString(fmt.Sprintf("- 叙事任务：%s\n", pkg.Contract.Purpose))
 	}
 	writeBulletSection(&contractBuilder, "世界规则", pkg.Contract.WorldRules)
 	writeBulletSection(&contractBuilder, "永不揭示", pkg.Contract.NeverRevealFacts)

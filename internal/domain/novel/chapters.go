@@ -13,6 +13,7 @@ type ChapterDef struct {
 
 	// Writing guidance
 	EmotionalTarget string
+	Purpose         string   // 本章叙事任务：这章必须发生什么
 	KeyDetails      []string // bullet points from outline
 	Constraints     []string // forbidden sentences / traps
 	JayChouSong     string   // song name, empty if none
