@@ -169,6 +169,9 @@ func (r *IntegratedRuntime) IntegratedRunTask(ctx context.Context, taskID string
 		qualityGateResults = append(qualityGateResults, transResult.QualityResult)
 
 		if err := r.executePlugin(ctx, task, plugin, ec); err != nil && !errors.Is(err, ErrYield) {
+			task.Context = cloneTaskContext(ec.TaskContext)
+			task.UpdatedAt = r.clock.Now()
+			_ = r.tasks.UpdateTaskWithLease(ctx, task, lease.LeaseToken)
 			item := dlq.New(r.ids.NewID("dlq"), task.ID, task.CurrentState, err).
 				WithRetryCount(task.CurrentAttempt).
 				WithOwner("operator").
@@ -199,13 +202,13 @@ func (r *IntegratedRuntime) IntegratedRunTask(ctx context.Context, taskID string
 			postGateResult, postErr := r.EvaluatePostTransition(ctx, task.ID, task.CurrentState)
 			if postErr != nil {
 				item := dlq.New(r.ids.NewID("dlq"), task.ID, task.CurrentState, postErr).
-				WithRetryCount(task.CurrentAttempt).
-				WithOwner("operator").
-				WithSuggestedActions([]dlq.SuggestedAction{
-					{Action: dlq.ActionRetry, Label: "Retry", Description: "Retry the task from current state"},
-					{Action: dlq.ActionRestore, Label: "Restore", Description: "Restore from last checkpoint"},
-					{Action: dlq.ActionCancel, Label: "Cancel", Description: "Cancel the task"},
-				})
+					WithRetryCount(task.CurrentAttempt).
+					WithOwner("operator").
+					WithSuggestedActions([]dlq.SuggestedAction{
+						{Action: dlq.ActionRetry, Label: "Retry", Description: "Retry the task from current state"},
+						{Action: dlq.ActionRestore, Label: "Restore", Description: "Restore from last checkpoint"},
+						{Action: dlq.ActionCancel, Label: "Cancel", Description: "Cancel the task"},
+					})
 				_ = r.checkpoints.EnqueueDLQ(ctx, item)
 				task.Status = TaskStatusFailed
 				task.UpdatedAt = r.clock.Now()
@@ -247,7 +250,7 @@ func (r *IntegratedRuntime) IntegratedRunTask(ctx context.Context, taskID string
 					} else if r.config.RetryDelay > 0 {
 						retryDelay = r.config.RetryDelay
 					}
-					retryLoop:
+				retryLoop:
 					for retry := 0; retry < maxRetries; retry++ {
 						if retryDelay > 0 {
 							select {
@@ -299,13 +302,13 @@ func (r *IntegratedRuntime) IntegratedRunTask(ctx context.Context, taskID string
 					}
 					item := dlq.New(r.ids.NewID("dlq"), task.ID, task.CurrentState,
 						fmt.Errorf(errMsg)).
-					WithRetryCount(task.CurrentAttempt).
-					WithOwner("operator").
-					WithSuggestedActions([]dlq.SuggestedAction{
-						{Action: dlq.ActionRetry, Label: "Retry", Description: "Retry the task from current state"},
-						{Action: dlq.ActionRestore, Label: "Restore", Description: "Restore from last checkpoint"},
-						{Action: dlq.ActionCancel, Label: "Cancel", Description: "Cancel the task"},
-					})
+						WithRetryCount(task.CurrentAttempt).
+						WithOwner("operator").
+						WithSuggestedActions([]dlq.SuggestedAction{
+							{Action: dlq.ActionRetry, Label: "Retry", Description: "Retry the task from current state"},
+							{Action: dlq.ActionRestore, Label: "Restore", Description: "Restore from last checkpoint"},
+							{Action: dlq.ActionCancel, Label: "Cancel", Description: "Cancel the task"},
+						})
 					_ = r.checkpoints.EnqueueDLQ(ctx, item)
 					task.Status = TaskStatusFailed
 					task.UpdatedAt = r.clock.Now()

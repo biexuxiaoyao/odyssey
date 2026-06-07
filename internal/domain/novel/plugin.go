@@ -52,12 +52,13 @@ type NovelRuntime interface {
 
 // Config controls the novel plugin behavior.
 type Config struct {
-	BatchCount    int
-	WordsPerBatch int
-	ChapterCount  int // number of chapters; when set, FSM uses ch01..chNN states
-	Enhanced      bool
-	LLM           LLM
-	Chapters      []ChapterDef // chapter definitions for knowledge-aware generation
+	BatchCount       int
+	WordsPerBatch    int
+	ChapterCount     int // number of chapters; when set, FSM uses ch01..chNN states
+	FullChapterCount int // total compiled chapter count before any CLI truncation
+	Enhanced         bool
+	LLM              LLM
+	Chapters         []ChapterDef // chapter definitions for knowledge-aware generation
 
 	// World Engine integration (optional)
 	// When set, cognitive context is injected pre-generation and
@@ -131,12 +132,14 @@ type Config struct {
 
 // Plugin is the Odyssey novel writer plugin.
 type Plugin struct {
-	batchCount    int
-	WordsPerBatch int
-	chapterCount  int
-	enhanced      bool
-	llm           LLM
-	chaptersDef   []ChapterDef
+	batchCount            int
+	WordsPerBatch         int
+	chapterCount          int
+	requestedChapterCount int
+	fullChapterCount      int
+	enhanced              bool
+	llm                   LLM
+	chaptersDef           []ChapterDef
 
 	// World Engine integration state
 	worldEngineDB      string
@@ -271,21 +274,23 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		llm = NewMockLLM()
 	}
 	p := &Plugin{
-		batchCount:          cfg.BatchCount,
-		WordsPerBatch:       cfg.WordsPerBatch,
-		chapterCount:        cfg.ChapterCount,
-		enhanced:            cfg.Enhanced,
-		llm:                 llm,
-		chaptersDef:         cfg.Chapters,
-		worldEngineDB:       cfg.WorldEngineDB,
-		worldEngineProject:  cfg.WorldEngineProject,
-		maxReDriveRounds:    cfg.MaxReDriveRounds,
-		enableSemanticCheck: cfg.EnableSemanticCheck,
-		p3Gate:              cfg.P3Gate,
-		novelDataDir:        cfg.NovelDataDir,
-		proseDir:            cfg.ProseDir,
-		keyDetailTracker:    NewCrossChapterKeyDetailTracker(),
-		strictWorldTruth:    cfg.StrictWorldTruth,
+		batchCount:            cfg.BatchCount,
+		WordsPerBatch:         cfg.WordsPerBatch,
+		chapterCount:          cfg.ChapterCount,
+		requestedChapterCount: cfg.ChapterCount,
+		fullChapterCount:      cfg.FullChapterCount,
+		enhanced:              cfg.Enhanced,
+		llm:                   llm,
+		chaptersDef:           cfg.Chapters,
+		worldEngineDB:         cfg.WorldEngineDB,
+		worldEngineProject:    cfg.WorldEngineProject,
+		maxReDriveRounds:      cfg.MaxReDriveRounds,
+		enableSemanticCheck:   cfg.EnableSemanticCheck,
+		p3Gate:                cfg.P3Gate,
+		novelDataDir:          cfg.NovelDataDir,
+		proseDir:              cfg.ProseDir,
+		keyDetailTracker:      NewCrossChapterKeyDetailTracker(),
+		strictWorldTruth:      cfg.StrictWorldTruth,
 	}
 	// Resolve World Engine DB path to absolute for subprocess calls
 	// that change working directory (quality gates, adapter CLIs).
@@ -296,6 +301,9 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 	}
 	if p.maxReDriveRounds <= 0 {
 		p.maxReDriveRounds = DefaultMaxReDriveRounds
+	}
+	if p.fullChapterCount <= 0 {
+		p.fullChapterCount = len(cfg.Chapters)
 	}
 	if cfg.WeTimeout <= 0 {
 		p.weTimeout = 120 * time.Second
@@ -313,6 +321,9 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 	if p.novelDataDir != "" {
 		loadedChapters, seedData, err := LoadNovelData(p.novelDataDir)
 		if err == nil {
+			if p.fullChapterCount <= 0 {
+				p.fullChapterCount = len(loadedChapters)
+			}
 			if len(loadedChapters) > 0 {
 				if p.chapterCount > 0 && p.chapterCount < len(loadedChapters) {
 					p.chaptersDef = loadedChapters[:p.chapterCount]
@@ -608,6 +619,10 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 	var err error
 	var gatePassed bool
 	var lastFailedCount int // P2: track for warn on exhaustion
+	var validators []quality.Validator
+	var bestSafeText string
+	var bestSafeSegmentTexts []string
+	var lastValidationResults []quality.ValidationOutput
 
 	if segments == 1 {
 		// 单段生成（原始路径）
@@ -622,21 +637,23 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 			p.chapterText = text
 			p.chapterNum = n
 
-			// 最后一轮不检查，直接使用
-			if attempt >= maxAttempts-1 {
-				break
-			}
+			// 每轮均运行校验器（Critical/Blocker 将被 fail-closed 拦截）
 
 			// ── 品质门自检：运行所有已注册的校验器 ──
 			var validationResults []quality.ValidationOutput
 
-			validators := p.buildValidators()
+			validators = p.buildValidators()
 
 			for _, v := range validators {
 				result, err := v.Validate(ctx, quality.ValidationInput{})
 				if err == nil {
 					validationResults = append(validationResults, result)
 				}
+			}
+			lastValidationResults = validationResults
+			if !hasCriticalOrBlocker(validationResults) {
+				bestSafeText = text
+				bestSafeSegmentTexts = nil
 			}
 
 			allPassed := true
@@ -670,8 +687,20 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 		}
 		// P2: retries exhausted — warn, don't silently discard
 		if !gatePassed {
-			fmt.Printf("  ⚠ ch%02d: maxRetries (%d) exhausted, %d validators failed on last attempt — accepting as-is\n",
-				n, p.maxRetries, lastFailedCount)
+			fmt.Printf("  🔴 ch%02d: maxRetries (%d) exhausted, %d validators failed\n", n, p.maxRetries, lastFailedCount)
+			if hasCriticalOrBlocker(lastValidationResults) {
+				writeBlockerDiagnostics(ec.TaskContext, n, lastValidationResults, bestSafeText)
+				logBlockerResults(n, lastValidationResults)
+				if bestSafeText != "" {
+					text = bestSafeText
+					p.chapterText = text
+					p.segmentTexts = bestSafeSegmentTexts
+					fmt.Printf("  ↩ ch%02d: falling back to last non-blocking draft after blocker regression\n", n)
+				} else {
+					return fmt.Errorf("ch%02d: fail-closed: blocker violation", n)
+				}
+			}
+			fmt.Printf("  ⚠ ch%02d: max retries exhausted, accepting as-is (no blocker)\n", n)
 		}
 	} else {
 		// 分段生成：逐段调用 LLM 后合并
@@ -705,12 +734,17 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 
 		// 分段生成后运行品质门自检
 		var validationResults []quality.ValidationOutput
-		validators := p.buildValidators()
+		validators = p.buildValidators()
 		for _, v := range validators {
 			result, err := v.Validate(ctx, quality.ValidationInput{})
 			if err == nil {
 				validationResults = append(validationResults, result)
 			}
+		}
+		lastValidationResults = validationResults
+		if !hasCriticalOrBlocker(validationResults) {
+			bestSafeText = text
+			bestSafeSegmentTexts = append([]string(nil), p.segmentTexts...)
 		}
 
 		allPassed := true
@@ -741,17 +775,37 @@ func (p *Plugin) executeEnhanced(ctx context.Context, ec plugins.ExecutionContex
 					text = retryText
 					p.chapterText = text
 					// 再次检查
+					var retryValidationResults []quality.ValidationOutput
 					allPassed2 := true
 					for _, v := range validators {
 						result, err := v.Validate(ctx, quality.ValidationInput{})
-						if err == nil && !result.Passed && isBlockingSeverity(result.Severity) {
-							allPassed2 = false
-							break
+						if err == nil {
+							retryValidationResults = append(retryValidationResults, result)
+							if !result.Passed && isBlockingSeverity(result.Severity) {
+								allPassed2 = false
+							}
 						}
+					}
+					lastValidationResults = retryValidationResults
+					if !hasCriticalOrBlocker(retryValidationResults) {
+						bestSafeText = text
+						bestSafeSegmentTexts = nil
 					}
 					gatePassed = allPassed2
 					if !gatePassed {
-						fmt.Printf("  ⚠ ch%02d: segmented retry still failed — accepting as-is\n", n)
+						if hasCriticalOrBlocker(lastValidationResults) {
+							writeBlockerDiagnostics(ec.TaskContext, n, lastValidationResults, bestSafeText)
+							logBlockerResults(n, lastValidationResults)
+							if bestSafeText != "" {
+								text = bestSafeText
+								p.chapterText = text
+								p.segmentTexts = bestSafeSegmentTexts
+								fmt.Printf("  ↩ ch%02d: falling back to last non-blocking draft after segmented blocker regression\n", n)
+							} else {
+								return fmt.Errorf("ch%02d: fail-closed: segmented retry blocker", n)
+							}
+						}
+						fmt.Printf("  ⚠ ch%02d: segmented retry failed (non-blocking)\n", n)
 					}
 				}
 				fmt.Printf("  🔄 ch%02d: quality gate failed after segmented generation, retrying as single pass, types=%v\n",
@@ -1063,6 +1117,8 @@ func (p *Plugin) buildValidators() []quality.Validator {
 		&nearMissValidator{p: p},
 		&echoValidator{p: p},
 		&proseTextureValidator{p: p},
+		&chapterAnchorConflictValidator{p: p},
+		&relationshipStateValidator{p: p},
 	}
 	if p.worldEngineDB != "" {
 		validators = append(validators,
@@ -1071,6 +1127,20 @@ func (p *Plugin) buildValidators() []quality.Validator {
 		)
 	}
 	return validators
+}
+
+func (p *Plugin) isPartialRun() bool {
+	if p.requestedChapterCount <= 0 {
+		return false
+	}
+	total := p.fullChapterCount
+	if total <= 0 {
+		total = len(p.chaptersDef)
+	}
+	if total == 0 {
+		return false
+	}
+	return p.requestedChapterCount < total
 }
 
 func (p *Plugin) WireUp(rt NovelRuntime) error {
@@ -1371,6 +1441,19 @@ func (p *Plugin) completedHook() fsm.Hook {
 					return fsm.HookOutput{}, err
 				}
 				knowledgeWrites = append(knowledgeWrites, out.KnowledgeWrites...)
+			}
+
+			if p.isPartialRun() {
+				total := p.fullChapterCount
+				if total <= 0 {
+					total = len(p.chaptersDef)
+				}
+				fmt.Printf("  ⏭ partial run detected (%d/%d chapters) — skipping full novel closure/final audit/re-drive\n",
+					p.requestedChapterCount, total)
+				return fsm.HookOutput{
+					Success:         true,
+					KnowledgeWrites: knowledgeWrites,
+				}, nil
 			}
 
 			// P0: run novel closure check via World Engine (if available)
@@ -1850,7 +1933,7 @@ func wordSplit(s string) []string {
 // quality.Warn and quality.Info are advisory — they are recorded in
 // quality reports and revision plans but do not block chapter generation.
 func isBlockingSeverity(s quality.ValidationSeverity) bool {
-	return s == quality.Error
+	return s == quality.Error || s == quality.Critical || s == quality.Blocker
 }
 
 func countFailedResults(results []quality.ValidationOutput) int {
@@ -1861,6 +1944,50 @@ func countFailedResults(results []quality.ValidationOutput) int {
 		}
 	}
 	return count
+}
+
+func hasCriticalOrBlocker(results []quality.ValidationOutput) bool {
+	for _, r := range results {
+		if !r.Passed && (r.Severity == quality.Critical || r.Severity == quality.Blocker) {
+			return true
+		}
+	}
+	return false
+}
+
+func criticalOrBlockerResults(results []quality.ValidationOutput) []quality.ValidationOutput {
+	var filtered []quality.ValidationOutput
+	for _, r := range results {
+		if !r.Passed && (r.Severity == quality.Critical || r.Severity == quality.Blocker) {
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered
+}
+
+func logBlockerResults(chapterNum int, results []quality.ValidationOutput) {
+	for _, r := range criticalOrBlockerResults(results) {
+		fmt.Printf("  ⛔ ch%02d blocker: severity=%s message=%s details=%v\n",
+			chapterNum, r.Severity.String(), r.Message, r.Details)
+	}
+}
+
+func writeBlockerDiagnostics(ctx map[string]interface{}, chapterNum int, results []quality.ValidationOutput, bestSafeText string) {
+	if ctx == nil {
+		return
+	}
+	blockers := criticalOrBlockerResults(results)
+	if len(blockers) == 0 {
+		return
+	}
+	ctx["novel_blocker_chapter"] = chapterNum
+	ctx["novel_blocker_best_safe_available"] = bestSafeText != ""
+	if bestSafeText != "" {
+		ctx["novel_blocker_best_safe_text"] = bestSafeText
+	}
+	if b, err := json.Marshal(blockers); err == nil {
+		ctx["novel_blocker_results_json"] = string(b)
+	}
 }
 
 func mergeContext(base map[string]interface{}, add map[string]interface{}) map[string]interface{} {

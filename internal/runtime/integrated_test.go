@@ -26,6 +26,10 @@ type simplePlugin struct {
 	def  fsm.Definition
 }
 
+type failingContextPlugin struct {
+	simplePlugin
+}
+
 func newSimplePlugin() *simplePlugin {
 	return &simplePlugin{
 		name: "test.simple",
@@ -51,6 +55,36 @@ func (p *simplePlugin) Definition() fsm.Definition {
 
 func (p *simplePlugin) Execute(ctx context.Context, ec plugins.ExecutionContext) error {
 	return nil // Immediate completion
+}
+
+func newFailingContextPlugin() *failingContextPlugin {
+	return &failingContextPlugin{
+		simplePlugin: simplePlugin{
+			name: "test.failing-context",
+			def: fsm.Definition{
+				InitialState: "created",
+				States:       []string{"created", "running"},
+				Transitions: []fsm.Transition{
+					{From: "created", To: "running", Trigger: "start"},
+				},
+				Version: "1.0.0",
+			},
+		},
+	}
+}
+
+func (p *failingContextPlugin) Manifest() plugins.Manifest {
+	return plugins.Manifest{ID: p.name, Name: p.name, Version: "1.0.0"}
+}
+
+func (p *failingContextPlugin) Definition() fsm.Definition {
+	return p.def
+}
+
+func (p *failingContextPlugin) Execute(ctx context.Context, ec plugins.ExecutionContext) error {
+	ec.TaskContext["failed_after_write"] = true
+	ec.TaskContext["failure_note"] = "plugin exploded after writing context"
+	return fmt.Errorf("plugin exploded")
 }
 
 // === BLOCK-3: IntegratedRuntime Tests ===
@@ -551,7 +585,6 @@ func (v *failValidator) Validate(ctx context.Context, input quality.ValidationIn
 	return quality.ValidationOutput{Passed: false, Score: 0, Weight: 1.0, Severity: quality.Critical}, nil
 }
 
-
 // ── Round 3 Convergence: Full-Link Integration ──
 
 // workflowPlugin is a test plugin that:
@@ -682,15 +715,14 @@ func TestFullLinkIntegration_EndToEnd(t *testing.T) {
 		"version": 1,
 	}
 	task, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{
-		Plugin:  wfPlugin,
-		Input:   map[string]string{"style": "epic"},
-		Context: initialCtx,
+		Plugin:     wfPlugin,
+		Input:      map[string]string{"style": "epic"},
+		Context:    initialCtx,
 		WorkflowID: "wf-full-link-test",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-
 
 	// Create an artifact for this task to prove the ArtifactClient is wired.
 	artStore := irt.GetArtifactStore()
@@ -794,9 +826,9 @@ func TestFullLinkIntegration_EndToEnd(t *testing.T) {
 
 	// Create a second task that remains pending, with a review_blocks edge.
 	secondTask, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{
-		Plugin:     wfPlugin,
-		Input:      map[string]string{"stage": "review-me"},
-		Context:    map[string]interface{}{},
+		Plugin:  wfPlugin,
+		Input:   map[string]string{"stage": "review-me"},
+		Context: map[string]interface{}{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -858,6 +890,7 @@ func TestFullLinkIntegration_EndToEnd(t *testing.T) {
 
 	t.Log("Full-link integration test passed: durable context, checkpoints, artifacts, reviews, workflow gate all verified.")
 }
+
 /* ------------------------------------------------------------------ */
 // ── Post-gate nil-action severity regression tests ──
 //
@@ -916,12 +949,149 @@ func injectPostGateValidator(irt *runtime.IntegratedRuntime, v quality.Validator
 	return qrt.UpsertGate(postGate)
 }
 
+func TestIntegratedRuntime_QualityRuntime_CanRemoveWarnManualReview(t *testing.T) {
+	mem := store.NewMemoryStore()
+	irt, err := runtime.NewIntegratedRuntime(mem, runtime.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	qrt := irt.QualityRuntime()
+	if qrt == nil {
+		t.Fatal("expected quality runtime")
+	}
+	postGate, ok := qrt.GetGate("post_transition")
+	if !ok {
+		t.Fatal("expected post_transition gate")
+	}
+
+	foundWarnManualReview := false
+	filtered := make([]quality.FailureAction, 0, len(postGate.FailureActions))
+	for _, action := range postGate.FailureActions {
+		if action.OnSeverity == quality.SeverityWarn && action.Action == quality.ActionManualReview {
+			foundWarnManualReview = true
+			continue
+		}
+		filtered = append(filtered, action)
+	}
+	if !foundWarnManualReview {
+		t.Fatal("expected default warn->manual_review action")
+	}
+	postGate.FailureActions = filtered
+	if err := qrt.UpsertGate(postGate); err != nil {
+		t.Fatalf("upsert gate: %v", err)
+	}
+
+	updated, ok := qrt.GetGate("post_transition")
+	if !ok {
+		t.Fatal("expected updated post_transition gate")
+	}
+	for _, action := range updated.FailureActions {
+		if action.OnSeverity == quality.SeverityWarn && action.Action == quality.ActionManualReview {
+			t.Fatal("warn->manual_review should have been removed")
+		}
+	}
+}
+
+func TestIntegratedRuntime_QualityRuntime_CanCustomizeNovelGeneratePostGate(t *testing.T) {
+	mem := store.NewMemoryStore()
+	irt, err := runtime.NewIntegratedRuntime(mem, runtime.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	qrt := irt.QualityRuntime()
+	if qrt == nil {
+		t.Fatal("expected quality runtime")
+	}
+
+	postGate, ok := qrt.GetGate("post_transition")
+	if !ok {
+		t.Fatal("expected post_transition gate")
+	}
+
+	postGate.Thresholds.MinPassRate = 0
+	filtered := make([]quality.FailureAction, 0, len(postGate.FailureActions))
+	for _, action := range postGate.FailureActions {
+		if action.OnSeverity == quality.SeverityWarn && action.Action == quality.ActionManualReview {
+			continue
+		}
+		if action.OnSeverity == quality.SeverityError && action.Action == quality.ActionRetry {
+			continue
+		}
+		filtered = append(filtered, action)
+	}
+	postGate.FailureActions = filtered
+	if err := qrt.UpsertGate(postGate); err != nil {
+		t.Fatalf("upsert post gate: %v", err)
+	}
+
+	updated, ok := qrt.GetGate("post_transition")
+	if !ok {
+		t.Fatal("expected updated post_transition gate")
+	}
+	if updated.Thresholds.MinPassRate != 0 {
+		t.Fatalf("expected MinPassRate=0, got %v", updated.Thresholds.MinPassRate)
+	}
+	for _, action := range updated.FailureActions {
+		if action.OnSeverity == quality.SeverityWarn && action.Action == quality.ActionManualReview {
+			t.Fatal("warn->manual_review should have been removed")
+		}
+		if action.OnSeverity == quality.SeverityError && action.Action == quality.ActionRetry {
+			t.Fatal("error->retry should have been removed")
+		}
+	}
+}
+
+func TestIntegratedRuntime_QualityRuntime_CanDisableNovelGeneratePreGate(t *testing.T) {
+	mem := store.NewMemoryStore()
+	irt, err := runtime.NewIntegratedRuntime(mem, runtime.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	qrt := irt.QualityRuntime()
+	if qrt == nil {
+		t.Fatal("expected quality runtime")
+	}
+
+	preGate, ok := qrt.GetGate("pre_transition")
+	if !ok {
+		t.Fatal("expected pre_transition gate")
+	}
+
+	preGate.Validators = nil
+	preGate.Thresholds.MinScore = 0
+	preGate.Thresholds.MinPassRate = 0
+	preGate.Thresholds.CriticalFailureAllowed = true
+	if err := qrt.UpsertGate(preGate); err != nil {
+		t.Fatalf("upsert pre gate: %v", err)
+	}
+
+	updated, ok := qrt.GetGate("pre_transition")
+	if !ok {
+		t.Fatal("expected updated pre_transition gate")
+	}
+	if len(updated.Validators) != 0 {
+		t.Fatalf("expected no validators on pre gate, got %d", len(updated.Validators))
+	}
+	if updated.Thresholds.MinScore != 0 {
+		t.Fatalf("expected MinScore=0, got %v", updated.Thresholds.MinScore)
+	}
+	if updated.Thresholds.MinPassRate != 0 {
+		t.Fatalf("expected MinPassRate=0, got %v", updated.Thresholds.MinPassRate)
+	}
+	if !updated.Thresholds.CriticalFailureAllowed {
+		t.Fatal("expected CriticalFailureAllowed=true")
+	}
+}
+
 // TestHighestFailedSeverity validates the helper directly.
 func TestHighestFailedSeverity(t *testing.T) {
 	tests := []struct {
-		name     string
-		results  []quality.ValidatorResult
-		want     quality.ValidationSeverity
+		name    string
+		results []quality.ValidatorResult
+		want    quality.ValidationSeverity
 	}{
 		{
 			name: "no failures",
@@ -963,9 +1133,9 @@ func TestHighestFailedSeverity(t *testing.T) {
 			want: quality.SeverityError,
 		},
 		{
-			name:     "empty results",
-			results:  []quality.ValidatorResult{},
-			want:     quality.SeverityInfo,
+			name:    "empty results",
+			results: []quality.ValidatorResult{},
+			want:    quality.SeverityInfo,
 		},
 	}
 
@@ -1066,5 +1236,49 @@ func TestIntegratedRunTask_PostGateNilActionCriticalFails(t *testing.T) {
 	}
 	if result.Task.Status != runtime.TaskStatusFailed {
 		t.Fatalf("expected TaskStatusFailed (Critical must halt), got %s", result.Task.Status)
+	}
+}
+
+func TestIntegratedRunTask_PersistsContextOnPluginFailure(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore()
+	cfg := runtime.DefaultConfig()
+	cfg.EnableQualityGate = false
+
+	irt, err := runtime.NewIntegratedRuntime(mem, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := newFailingContextPlugin()
+	plugins.Register(p)
+	task, err := irt.CreateTask(ctx, runtime.CreateTaskRequest{Plugin: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, runErr := irt.IntegratedRunTask(ctx, task.ID)
+	if runErr != nil {
+		t.Fatalf("IntegratedRunTask returned unexpected error: %v", runErr)
+	}
+	if result == nil {
+		t.Fatal("expected non-nil result")
+	}
+	if result.Task.Status != runtime.TaskStatusFailed {
+		t.Fatalf("expected failed task, got %s", result.Task.Status)
+	}
+	if len(result.DLQItems) == 0 {
+		t.Fatal("expected DLQ item for plugin failure")
+	}
+
+	storedTask, err := mem.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := storedTask.Context["failed_after_write"].(bool); !ok || !got {
+		t.Fatalf("expected failed_after_write=true in durable context, got %#v", storedTask.Context["failed_after_write"])
+	}
+	if got := storedTask.Context["failure_note"]; got != "plugin exploded after writing context" {
+		t.Fatalf("unexpected failure_note in durable context: %#v", got)
 	}
 }

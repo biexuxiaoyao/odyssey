@@ -158,6 +158,14 @@ func resolveCharIDToName(id string) string {
 // message. For [keyword] violations it's the keyword; for [semantic] it's
 // the full statement; for never-reveal facts it's the leaked keyword/fact.
 func extractForbiddenFact(violation string) string {
+	// generic forbidden term: forbidden term "七班"
+	if idx := strings.Index(violation, "forbidden term \""); idx >= 0 {
+		rest := violation[idx+len("forbidden term \""):]
+		if end := strings.Index(rest, "\""); end >= 0 {
+			return rest[:end]
+		}
+	}
+
 	// [keyword] '感冒药' — ...
 	if idx := strings.Index(violation, "[keyword]"); idx >= 0 {
 		rest := violation[idx+len("[keyword]"):]
@@ -258,6 +266,21 @@ func extractContextSnippet(violation string) string {
 // composeRewriteAction produces a concrete rewrite action instruction based
 // on the violation type and associated details.
 func composeRewriteAction(violation string, details map[string]interface{}) string {
+	if strings.Contains(violation, "forbidden term \"") {
+		fact := extractForbiddenFact(violation)
+		chapterNum := 0
+		if ch, ok := details["chapter"].(int); ok {
+			chapterNum = ch
+		}
+		if ch, ok := details["chapter"].(float64); ok {
+			chapterNum = int(ch)
+		}
+		if chapterNum == 6 {
+			return fmt.Sprintf("彻底删除“%s”及其对应的高中/分班语义，改回初中毕业当下的信件场景，只能写毕业、信、意大利、初中这一时间层", fact)
+		}
+		return fmt.Sprintf("彻底删除“%s”及其对应的违规语义，改写为符合本章时间线和关系状态的场景", fact)
+	}
+
 	// ── Epistemic violations ──
 	if strings.Contains(violation, "[keyword]") {
 		return "重写时移除或改写包含该禁止事实关键词的句子，确保非POV角色的秘密不通过正文泄露"
@@ -463,13 +486,51 @@ func BuildFeedbackPackage(results []quality.ValidationOutput, chapterText string
 
 	prompt := buildRetryFeedback(results)
 	violationTypes := collectViolationTypes(failures)
-	targetSegment := buildTargetContextSummary(chapterText, chapterNum)
+	targetSegment := buildTargetContextSummary(chapterText, chapterNum, collectForbiddenTerms(failures))
 
 	return &FeedbackPackage{
 		RewritePrompt:  prompt,
 		TargetSegment:  targetSegment,
 		ViolationTypes: violationTypes,
 	}
+}
+
+// BuildFeedbackPackageWithPromisePlan wraps BuildFeedbackPackage and appends
+// promise_plan revision hints for the given chapter when the plan is available.
+// When promisePlan is nil, the behavior is identical to BuildFeedbackPackage.
+// The hints are appended to the RewritePrompt as a "承诺/力场修订提示" section.
+func BuildFeedbackPackageWithPromisePlan(results []quality.ValidationOutput, chapterText string, chapterNum int, promisePlan *NovelPromisePlan) *FeedbackPackage {
+	pkg := BuildFeedbackPackage(results, chapterText, chapterNum)
+	if pkg == nil {
+		return nil
+	}
+
+	hardRules := buildChapterHardRulesSection(chapterNum)
+	if hardRules != "" {
+		var b strings.Builder
+		b.WriteString(pkg.RewritePrompt)
+		b.WriteString("\n\n=== 本轮重写必须遵守的硬规则 ===\n")
+		b.WriteString(strings.TrimSpace(hardRules))
+		b.WriteString("\n")
+		pkg.RewritePrompt = b.String()
+	}
+
+	if promisePlan == nil {
+		return pkg
+	}
+	hints := BuildChapterPromiseHints(promisePlan, chapterNum)
+	if len(hints) == 0 {
+		return pkg
+	}
+	var b strings.Builder
+	b.WriteString(pkg.RewritePrompt)
+	b.WriteString("\n\n=== 承诺/力场修订提示 ===\n")
+	for _, h := range hints {
+		b.WriteString(fmt.Sprintf("- %s\n", h))
+	}
+	b.WriteString("\n请参考以上叙事承诺和力场提示，确保修订不削弱已有的 promise 力和 force arc 张力。\n")
+	pkg.RewritePrompt = b.String()
+	return pkg
 }
 
 // collectViolationTypes extracts distinct violation category labels from
@@ -547,7 +608,7 @@ func collectViolationTypes(failures []quality.ValidationOutput) []string {
 
 // buildTargetContextSummary extracts key context paragraphs from the failed
 // chapter text, providing the LLM with a focused window to rewrite.
-func buildTargetContextSummary(chapterText string, chapterNum int) string {
+func buildTargetContextSummary(chapterText string, chapterNum int, focusTerms []string) string {
 	if chapterText == "" {
 		return fmt.Sprintf("第%d章（无已有正文）", chapterNum)
 	}
@@ -583,7 +644,95 @@ func buildTargetContextSummary(chapterText string, chapterNum int) string {
 		parts = append(parts, fmt.Sprintf("【章末】%s", string(runes[closeStart:])))
 	}
 
+	for _, window := range buildFocusTermWindows(chapterText, focusTerms) {
+		parts = append(parts, window)
+	}
+
 	return fmt.Sprintf("第%d章正文摘要（供重写参考）：\n%s", chapterNum, strings.Join(parts, "\n"))
+}
+
+func collectForbiddenTerms(failures []quality.ValidationOutput) []string {
+	seen := make(map[string]bool)
+	var terms []string
+	for _, f := range failures {
+		if f.Details == nil {
+			continue
+		}
+		for _, key := range []string{"violations", "warnings", "issues"} {
+			values, ok := f.Details[key].([]string)
+			if !ok {
+				continue
+			}
+			for _, value := range values {
+				term := extractForbiddenFact(value)
+				if term != "" && !seen[term] {
+					seen[term] = true
+					terms = append(terms, term)
+				}
+			}
+		}
+	}
+	return terms
+}
+
+func buildFocusTermWindows(chapterText string, focusTerms []string) []string {
+	if chapterText == "" || len(focusTerms) == 0 {
+		return nil
+	}
+
+	seen := make(map[string]bool)
+	var windows []string
+	for _, term := range focusTerms {
+		term = strings.TrimSpace(term)
+		if term == "" {
+			continue
+		}
+		for _, window := range contextWindowsForTerm(chapterText, term, 70) {
+			if !seen[window] {
+				seen[window] = true
+				windows = append(windows, fmt.Sprintf("【命中禁词：%s】%s", term, window))
+			}
+		}
+	}
+	return windows
+}
+
+func contextWindowsForTerm(text, term string, radius int) []string {
+	if text == "" || term == "" {
+		return nil
+	}
+
+	textRunes := []rune(text)
+	termRunes := []rune(term)
+	if len(termRunes) == 0 {
+		return nil
+	}
+
+	var windows []string
+	for start := 0; start <= len(textRunes)-len(termRunes); start++ {
+		matched := true
+		for j := range termRunes {
+			if textRunes[start+j] != termRunes[j] {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+
+		windowStart := start - radius
+		if windowStart < 0 {
+			windowStart = 0
+		}
+		windowEnd := start + len(termRunes) + radius
+		if windowEnd > len(textRunes) {
+			windowEnd = len(textRunes)
+		}
+		windows = append(windows, strings.TrimSpace(string(textRunes[windowStart:windowEnd])))
+		start += len(termRunes) - 1
+	}
+	return windows
 }
 
 // containsFold is a simple case-insensitive contains for ASCII; for Chinese
@@ -770,6 +919,11 @@ func collectSpecifics(f quality.ValidationOutput) []string {
 				}
 			}
 		}
+	}
+
+	// Append contract violation feedback when contract rules are attached
+	if contractFB := BuildContractViolationFeedback(f); contractFB != "" {
+		specifics = append(specifics, contractFB)
 	}
 
 	return specifics

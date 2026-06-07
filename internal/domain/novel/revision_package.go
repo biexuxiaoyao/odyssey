@@ -20,6 +20,7 @@ type RevisionRepairPackage struct {
 	AcceptanceCriteria []string       `json:"acceptance_criteria"`
 	PromptBundleText   string         `json:"prompt_bundle_text"`
 	RecheckHints       []string       `json:"recheck_hints"`
+	PromisePlanHints   []string       `json:"promise_plan_hints,omitempty"`
 }
 
 func BuildTopRiskRevisionPackages(report NovelQualityReport) []RevisionRepairPackage {
@@ -90,6 +91,39 @@ func BuildTopRiskRevisionPackages(report NovelQualityReport) []RevisionRepairPac
 		}
 	}
 	return packages
+}
+
+// BuildTopRiskRevisionPackagesWithPlan creates revision packages with promise_plan
+// hints. When promisePlan is nil, delegates to BuildTopRiskRevisionPackages.
+func BuildTopRiskRevisionPackagesWithPlan(report NovelQualityReport, promisePlan *NovelPromisePlan) []RevisionRepairPackage {
+	packages := BuildTopRiskRevisionPackages(report)
+	if promisePlan == nil || len(packages) == 0 {
+		return packages
+	}
+	// Enrich each package with promise plan hints aggregated across target chapters.
+	for i, pkg := range packages {
+		hintsSet := make(map[string]bool)
+		for _, ch := range pkg.TargetChapters {
+			for _, h := range BuildChapterPromiseHints(promisePlan, ch) {
+				hintsSet[h] = true
+			}
+		}
+		if len(hintsSet) > 0 {
+			hints := make([]string, 0, len(hintsSet))
+			for h := range hintsSet {
+				hints = append(hints, h)
+			}
+			packages[i].PromisePlanHints = hints
+			packages[i].PromptBundleText = buildRevisionPackagePrompt(packages[i])
+		}
+	}
+	return packages
+}
+
+// PluginBuildTopRiskRevisionPackages is the Plugin method that builds packages
+// using the plugin's own promisePlan if available.
+func (p *Plugin) PluginBuildTopRiskRevisionPackages(report NovelQualityReport) []RevisionRepairPackage {
+	return BuildTopRiskRevisionPackagesWithPlan(report, p.promisePlan)
 }
 
 func hasRevisionPackageCategory(packages []RevisionRepairPackage, category string) bool {
@@ -319,6 +353,9 @@ func buildRevisionPackagePrompt(pkg RevisionRepairPackage) string {
 	writeTasks(&b, pkg.RequiredTasks)
 	writeBullets(&b, "验收标准", pkg.AcceptanceCriteria)
 	writeBullets(&b, "复验提示", pkg.RecheckHints)
+	if len(pkg.PromisePlanHints) > 0 {
+		writeBullets(&b, "承诺/力场修订提示", pkg.PromisePlanHints)
+	}
 	b.WriteString("\n执行约束：只输出可交给外部写作工具的修订任务；不改变 FSM、retry、re-drive 或 FinalAuditReport.Passed 语义；保持 soft gate；保留中文正文、人物状态、物件归属、伏笔回收章节与已定义认知边界。\n")
 	return b.String()
 }

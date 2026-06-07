@@ -70,6 +70,7 @@ func run(ctx context.Context, args []string) error {
 			Enhanced:     true,
 			ChapterCount: len(chapters),
 			Chapters:     chapterDefs,
+			NovelDataDir: *novelDataDir,
 		})
 		p.LoadChaptersForQuality(chapters)
 		report = p.EvaluateLoadedNovelQuality(ctx)

@@ -84,6 +84,29 @@ func BuildChapterPrompt(ch ChapterDef) string {
 		b.WriteString(fmt.Sprintf("歌曲：《%s》\n用法：%s\n", ch.JayChouSong, ch.JayChouUsage))
 	}
 
+	// Scene density directive (from WRITING_BRIEF.md)
+	if len(ch.SceneDensity) > 0 {
+		b.WriteString("\n=== 每场景字数分配 ===\n")
+		b.WriteString("以下每个场景按其重要程度分配字数。请严格遵循：\n")
+		b.WriteString("  amplify       = 核心场景，充分展开（用足字数）\n")
+		b.WriteString("  compress      = 过渡场景，一笔带过\n")
+		b.WriteString("  omit / deny   = 不要写具体内容，只写一句话结果或不写\n\n")
+		for _, sd := range ch.SceneDensity {
+			labelCN := map[string]string{
+				"amplify":         "🔴 放大",
+				"compress":        "🟢 压缩",
+				"omit":            "⚪ 省略",
+				"deny":            "⚫ 不写",
+				"amplify_if_used": "🔴 如果使用则放大",
+			}
+			lc := labelCN[sd.Label]
+			if lc == "" {
+				lc = sd.Label
+			}
+			b.WriteString(fmt.Sprintf("- 【%s】%s：≤%d字（理由：%s）\n", lc, sd.Scene, sd.TargetWords, sd.Reason))
+		}
+	}
+
 	// Writing constraints
 	if len(ch.Constraints) > 0 {
 		b.WriteString("\n=== 写作约束 ===\n")

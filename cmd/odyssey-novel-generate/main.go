@@ -6,8 +6,8 @@
 //	go run ./cmd/odyssey-novel-generate -title "病怏怏的中药味" -chapters 25
 //
 // When --novel-data-dir is not set, the CLI auto-detects compiler output at:
-//   1. ../setting-compiler/output/<title>/
-//   2. <output-dir>/compiled/
+//  1. ../setting-compiler/output/<title>/
+//  2. <output-dir>/compiled/
 //
 // Chapter definitions are loaded via LoadChapterDefsFromDataDirOrFallback:
 // the helper tries packs/novel/chapters.json first, then legacy
@@ -25,21 +25,22 @@ import (
 
 	"github.com/odyssey-ai/odyssey/examples/plugins/novel"
 	noveldomain "github.com/odyssey-ai/odyssey/internal/domain/novel"
+	"github.com/odyssey-ai/odyssey/internal/quality"
 	"github.com/odyssey-ai/odyssey/internal/runtime"
 	"github.com/odyssey-ai/odyssey/internal/store"
 )
 
 func main() {
 	var (
-		outputDir         = flag.String("output-dir", ".odyssey-data/zhongyaowei", "output directory")
-		title             = flag.String("title", "病怏怏的中药味", "novel title")
-		author            = flag.String("author", "Odyssey Novel Engine", "author name")
-		chapters          = flag.Int("chapters", 25, "number of chapters")
+		outputDir          = flag.String("output-dir", ".odyssey-data/zhongyaowei", "output directory")
+		title              = flag.String("title", "病怏怏的中药味", "novel title")
+		author             = flag.String("author", "Odyssey Novel Engine", "author name")
+		chapters           = flag.Int("chapters", 25, "number of chapters")
 		worldEngineProject = flag.String("world-engine-project", os.ExpandEnv("$HOME/Projects/active/ai/world-engine"), "path to world-engine project root")
-		worldEngineDB     = flag.String("world-engine-db", "", "path to world-engine SQLite DB")
-		llmBackend        = flag.String("llm", "api", "LLM backend: api, claude")
-		novelDataDirFlag  = flag.String("novel-data-dir", "", "compiler output (auto-detected if empty)")
-		proseDirFlag      = flag.String("prose-dir", "", "chapter .txt files (default: <output-dir>/chapters)")
+		worldEngineDB      = flag.String("world-engine-db", "", "path to world-engine SQLite DB")
+		llmBackend         = flag.String("llm", "api", "LLM backend: api, claude")
+		novelDataDirFlag   = flag.String("novel-data-dir", "", "compiler output (auto-detected if empty)")
+		proseDirFlag       = flag.String("prose-dir", "", "chapter .txt files (default: <output-dir>/chapters)")
 	)
 	flag.Parse()
 
@@ -104,11 +105,11 @@ func main() {
 	case "api":
 		llm = noveldomain.NewAPILLM()
 		fmt.Println("  Using DeepSeek API backend")
-		case "file":
-			llm = noveldomain.NewFileLLM(*outputDir + "/chapters")
-			fmt.Println("  Using FileLLM (reads existing chapters)")
-		default:
-			fmt.Fprintf(os.Stderr, "unknown LLM backend: %q (valid: api, claude, file)\n", *llmBackend)
+	case "file":
+		llm = noveldomain.NewFileLLM(*outputDir + "/chapters")
+		fmt.Println("  Using FileLLM (reads existing chapters)")
+	default:
+		fmt.Fprintf(os.Stderr, "unknown LLM backend: %q (valid: api, claude, file)\n", *llmBackend)
 		os.Exit(1)
 	}
 
@@ -122,7 +123,8 @@ func main() {
 
 	// ── Runtime ──
 	config := runtime.DefaultConfig()
-	config.EnableQualityGate = false
+	// EnableQualityGate: runtime 对注册 validator 做最终裁决，阻止 blocking 级落盘
+	config.EnableQualityGate = true
 	config.PreGateMinScore = 55
 	config.PreGateMinPassRate = 0.75
 	config.LeaseTTL = 7200 * time.Second
@@ -138,6 +140,7 @@ func main() {
 	// packs/novel/chapters.json first, then legacy flat chapters.json,
 	// and falls back to hardcoded AllChapters only as last resort.
 	chapterDefs, sourceInfo := noveldomain.LoadChapterDefsFromDataDirOrFallback(novelDataDir, noveldomain.AllChapters)
+	fullChapterCount := len(chapterDefs)
 	if *chapters > 0 && *chapters < len(chapterDefs) {
 		chapterDefs = chapterDefs[:*chapters]
 	}
@@ -145,14 +148,15 @@ func main() {
 
 	novelPlugin := novel.NewPluginWithConfig(novel.Config{
 		ChapterCount:       *chapters,
+		FullChapterCount:   fullChapterCount,
 		WordsPerBatch:      10000,
 		Enhanced:           true,
 		LLM:                llm,
 		Chapters:           chapterDefs,
 		WorldEngineDB:      weDB,
 		WorldEngineProject: *worldEngineProject,
-		NovelDataDir:      novelDataDir,
-		ProseDir:          proseDir,
+		NovelDataDir:       novelDataDir,
+		ProseDir:           proseDir,
 	})
 
 	// ── Create task ──
@@ -176,6 +180,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "FAIL: wire up plugin: %v\n", err)
 		os.Exit(1)
 	}
+	customizeNovelGenerateQualityGates(rt, config)
 	fmt.Println("  Plugin wired: hooks + validators registered")
 
 	// ── Run ──
@@ -203,7 +208,10 @@ func main() {
 
 	// ── Save chapters ──
 	chapterDir := *outputDir + "/chapters"
-	saveChapters(novelPlugin, chapterDir, chapterDefs)
+	saveChapters(novelPlugin, chapterDir, chapterDefs, task.ID, *llmBackend)
+	// Write provenance metadata alongside chapter files
+	// Write aggregated provenance summary
+	noveldomain.WriteChapterProvenanceSummary(chapterDir, task.ID, *llmBackend)
 
 	if runErr != nil {
 		os.Exit(1)
@@ -215,7 +223,44 @@ func main() {
 	fmt.Println("  ✓ Generation completed successfully")
 }
 
-func saveChapters(p *novel.Plugin, dir string, defs []noveldomain.ChapterDef) {
+func customizeNovelGenerateQualityGates(rt *runtime.IntegratedRuntime, config *runtime.Config) {
+	qrt := rt.QualityRuntime()
+	if qrt == nil {
+		return
+	}
+
+	// Formal novel generation validates chapter output after generation inside the
+	// plugin and again at runtime post-gate. The pre-transition gate evaluates the
+	// next chapter before any text exists, so it must be a no-op here.
+	if gate, ok := qrt.GetGate(config.PreTransitionGate); ok {
+		gate.Validators = nil
+		gate.Thresholds.MinScore = 0
+		gate.Thresholds.MinPassRate = 0
+		gate.Thresholds.CriticalFailureAllowed = true
+		_ = qrt.UpsertGate(gate)
+	}
+
+	// For unattended novel generation, Warn-level post-gate findings should not
+	// pause the task, and Error-level retries are already handled by the plugin's
+	// own rewrite loop. Runtime post-gate remains the final critical fail-closed.
+	if gate, ok := qrt.GetGate(config.PostTransitionGate); ok {
+		gate.Thresholds.MinPassRate = 0
+		var actions []quality.FailureAction
+		for _, action := range gate.FailureActions {
+			if action.OnSeverity == quality.SeverityWarn && action.Action == quality.ActionManualReview {
+				continue
+			}
+			if action.OnSeverity == quality.SeverityError && action.Action == quality.ActionRetry {
+				continue
+			}
+			actions = append(actions, action)
+		}
+		gate.FailureActions = actions
+		_ = qrt.UpsertGate(gate)
+	}
+}
+
+func saveChapters(p *novel.Plugin, dir string, defs []noveldomain.ChapterDef, taskID string, llmBackend string) {
 	texts := p.ChapterTexts()
 	if len(texts) == 0 {
 		return
@@ -228,13 +273,10 @@ func saveChapters(p *novel.Plugin, dir string, defs []noveldomain.ChapterDef) {
 		if chNum <= len(defs) {
 			title = defs[chNum-1].Title
 		}
-		// chNN.txt — for revision loop and FileLLM (expects this exact format)
-		basePath := fmt.Sprintf("%s/ch%02d.txt", dir, chNum)
-		if err := os.WriteFile(basePath, []byte(text), 0644); err != nil {
-			fmt.Printf("  ⚠ Failed to save %s: %v\n", basePath, err)
+		if err := noveldomain.WriteChapterWithMeta(dir, chNum, title, text, noveldomain.SourceRuntimeGenerate, taskID, llmBackend, 0); err != nil {
+			fmt.Printf("  ⚠ Failed to save ch%02d: %v\n", chNum, err)
 		}
 		saved++
-		// chNN_Title.txt — human-friendly naming
 		if title != "" {
 			namedPath := fmt.Sprintf("%s/ch%02d_%s.txt", dir, chNum, title)
 			if err := os.WriteFile(namedPath, []byte(text), 0644); err != nil {

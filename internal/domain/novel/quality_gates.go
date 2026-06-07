@@ -12,7 +12,6 @@ import (
 	"github.com/odyssey-ai/odyssey/internal/quality"
 )
 
-
 // P3GateConfig controls optional release-gate enforcement for LLM reader-panel signals.
 // The zero value is backward-compatible: reader signals are reported but never block.
 type P3GateConfig struct {
@@ -81,6 +80,13 @@ func (v *structuralComplianceValidator) Validate(_ context.Context, _ quality.Va
 
 	var issues []string
 	score := 100.0
+
+	// ── Chapter identity / heading coherence ──
+	// Fail fast when the body advertises itself as another chapter or title.
+	if mismatch := detectChapterIdentityMismatch(text, ch, v.p.chaptersDef); mismatch != "" {
+		score -= 80
+		issues = append(issues, mismatch)
+	}
 
 	// ── MustHitBeats ──
 	if len(contract.MustHitBeats) > 0 {
@@ -157,6 +163,47 @@ func (v *structuralComplianceValidator) Validate(_ context.Context, _ quality.Va
 		Details:  details,
 		Severity: severity,
 	}, nil
+}
+
+func detectChapterIdentityMismatch(text string, ch ChapterDef, defs []ChapterDef) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+
+	lines := strings.Split(trimmed, "\n")
+	header := strings.TrimSpace(lines[0])
+	if strings.HasPrefix(header, "#") {
+		header = strings.TrimSpace(strings.TrimLeft(header, "#"))
+	}
+
+	if header == "" {
+		return ""
+	}
+
+	expectedNum := fmt.Sprintf("第%d章", ch.Number)
+	expectedTitle := ch.Title
+
+	// If a chapter-style heading is present, it must match the current chapter.
+	if strings.Contains(header, "第") && strings.Contains(header, "章") {
+		if !strings.Contains(header, expectedNum) {
+			return fmt.Sprintf("chapter identity mismatch: heading %q does not match expected %s", header, expectedNum)
+		}
+		if expectedTitle != "" && !strings.Contains(header, expectedTitle) {
+			return fmt.Sprintf("chapter identity mismatch: heading %q does not contain expected title %q", header, expectedTitle)
+		}
+	}
+
+	// Strong drift signal: the current title is absent while the immediate next
+	// chapter title is explicitly present in the heading/body lead.
+	if expectedTitle != "" && !strings.Contains(trimmed, expectedTitle) {
+		next, ok := chapterDefOrAllChapters(defs, ch.Number+1)
+		if ok && next.Title != "" && strings.Contains(trimmed, next.Title) {
+			return fmt.Sprintf("chapter identity drift: expected title %q missing while next chapter title %q is present", expectedTitle, next.Title)
+		}
+	}
+
+	return ""
 }
 
 // goalPresenceCheck does a lightweight keyword-based check that the chapter
@@ -1455,7 +1502,8 @@ func checkCausalReferences(text string, chapterNum int, chapterDefs []ChapterDef
 			}
 		}
 		// Also collect prior chapter KeyDetails as known prior events
-		defs := chapterDefsOrAllChapters(chapterDefs); if chapterNum-2 >= 0 && chapterNum-2 < len(defs) {
+		defs := chapterDefsOrAllChapters(chapterDefs)
+		if chapterNum-2 >= 0 && chapterNum-2 < len(defs) {
 			for _, kd := range defs[chapterNum-2].KeyDetails {
 				priorEventTerms = append(priorEventTerms, kd)
 			}
@@ -3694,7 +3742,6 @@ func countFactsWithTensionMarkers(text string, readerOnlyFacts []string) int {
 	return count
 }
 
-
 // ═══════════════════════════════════════════════════════════════
 // 9. proseTextureValidator (Q1 Prose Texture Gate)
 //
@@ -3837,13 +3884,13 @@ func (v *proseTextureValidator) Validate(_ context.Context, _ quality.Validation
 	}
 
 	details := map[string]interface{}{
-		"chapter":               n,
+		"chapter":                n,
 		"enumeration_violations": totalEnum,
-		"confirm_loops":         confirmCount,
-		"defensive_writing":     defensiveCount,
-		"simile_count":          simileCount,
-		"high_subject_paras":    paraSubjects,
-		"long_paragraphs":       longParas,
+		"confirm_loops":          confirmCount,
+		"defensive_writing":      defensiveCount,
+		"simile_count":           simileCount,
+		"high_subject_paras":     paraSubjects,
+		"long_paragraphs":        longParas,
 	}
 	if len(issues) > 0 {
 		details["issues"] = issues

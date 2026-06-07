@@ -15,6 +15,7 @@ const (
 	SeverityWarn                               // Warn: warning, may affect gate result based on thresholds
 	SeverityError                              // Error: error, typically causes gate failure
 	SeverityCritical                           // Critical: critical failure, always causes gate failure unless explicitly allowed
+	SeverityBlocker                            // Blocker: highest severity; blocks the pipeline unconditionally
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 	Warn     = SeverityWarn
 	Error    = SeverityError
 	Critical = SeverityCritical
+	Blocker  = SeverityBlocker
 )
 
 func (s ValidationSeverity) String() string {
@@ -34,6 +36,8 @@ func (s ValidationSeverity) String() string {
 		return "Error"
 	case SeverityCritical:
 		return "Critical"
+	case SeverityBlocker:
+		return "Blocker"
 	default:
 		return "Unknown"
 	}

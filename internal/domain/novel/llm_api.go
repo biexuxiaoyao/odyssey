@@ -51,7 +51,7 @@ func NewAPILLM() *APILLM {
 		baseURL = "https://api.deepseek.com/v1"
 	}
 	if model == "" {
-		model = "deepseek-chat"
+		model = "deepseek-v4-pro"
 	}
 	// Ensure baseURL ends with /chat/completions
 	baseURL = strings.TrimRight(baseURL, "/")
@@ -67,7 +67,7 @@ func NewAPILLM() *APILLM {
 		baseURL: baseURL,
 		model:   model,
 		client: &http.Client{
-			Timeout: 300 * time.Second, // 5min for long generation segments
+			Timeout: 900 * time.Second, // 5min for long generation segments
 		},
 	}
 }

@@ -68,6 +68,8 @@ type NovelQualityReport struct {
 	Chapters                 []ChapterQualityReport            `json:"chapters"`
 	Recommendations          []QualityRecommendation           `json:"recommendations"`
 	Summary                  string                            `json:"summary"`
+	QualityContractSummary   *QualityContractSummary           `json:"quality_contract_summary,omitempty"`
+	PromisePlanSummary       *PromisePlanSummary               `json:"promise_plan_summary,omitempty"`
 }
 
 type LanguageChapterSignals struct {
@@ -108,7 +110,7 @@ type ChapterQualityReport struct {
 	WeightedValidatorScore float64                  `json:"weighted_validator_score"`
 	QualityGatePassed      bool                     `json:"quality_gate_passed"`
 	ClosureScore           float64                  `json:"closure_score"`
-	ProseClosureScore     float64                  `json:"prose_closure_score"`
+	ProseClosureScore      float64                  `json:"prose_closure_score"`
 	StalledThreadCount     int                      `json:"stalled_thread_count"`
 	WarningsCount          int                      `json:"warnings_count"`
 	ValidatorResults       []ValidatorQualityMetric `json:"validator_results"`
@@ -157,7 +159,7 @@ type FinalAuditIssueCounts struct {
 	WorldEngineWarning      int `json:"world_engine_warning"`
 
 	// Prose-visible closure (v0.5.1-P1-2)
-	VisibilityGaps       int `json:"visibility_gaps"`
+	VisibilityGaps        int `json:"visibility_gaps"`
 	BookkeepingOnlyIssues int `json:"bookkeeping_only_issues"`
 
 	ForeshadowingDetails     []ForeshadowingGap       `json:"foreshadowing_details,omitempty"`
@@ -497,15 +499,33 @@ func (p *Plugin) EvaluateNovelQuality(ctx context.Context, report *FinalAuditRep
 	qualityReport.RevisionRepairQueue = BuildRevisionRepairQueue(qualityReport)
 	qualityReport.BaselineDiff = BuildRevisionBaselineDiff(qualityReport)
 	qualityReport.RevisionLoop = BuildRevisionLoopArtifact(qualityReport)
-	qualityReport.TopRiskPackages = BuildTopRiskRevisionPackages(qualityReport)
+	qualityReport.TopRiskPackages = p.PluginBuildTopRiskRevisionPackages(qualityReport)
 	qualityReport.ChapterRepairBriefs = p.BuildChapterRepairBriefs(qualityReport, 5)
 	qualityReport.WeakChapterRepairOrder = BuildWeakChapterRepairOrder(qualityReport)
-	qualityReport.RevisionPromptBundles = BuildRevisionPromptBundles(qualityReport)
+	qualityReport.RevisionPromptBundles = p.PluginBuildRevisionPromptBundles(qualityReport)
 	qualityReport.SoftGateTargets = BuildSoftGateTargets(qualityReport)
 	qualityReport.Recommendations = append(qualityReport.Recommendations, buildRevisionPlanRecommendations(qualityReport.RevisionPlan)...)
 	qualityReport.Charts = buildQualityCharts(qualityReport)
 	qualityReport.MetricLayers = buildQualityMetricLayers(qualityReport)
 	qualityReport.InputHash = p.qualityInputHash(report, chapters)
+	// Populate quality contract summary from validator results
+	if p.qualityContract != nil {
+		var allResults []quality.ValidationOutput
+		for _, ch := range chapters {
+			for _, vm := range ch.ValidatorResults {
+				allResults = append(allResults, quality.ValidationOutput{
+					Passed:  vm.Passed,
+					Message: vm.Message,
+					Details: vm.Details,
+				})
+			}
+		}
+		qualityReport.QualityContractSummary = p.BuildQualityContractSummary(allResults)
+	}
+	// Populate promise plan summary (non-blocking reporting only)
+	if p.promisePlan != nil {
+		qualityReport.PromisePlanSummary = p.BuildPromisePlanSummary()
+	}
 	qualityReport.Summary = fmt.Sprintf("Novel quality: %.1f/100 across %d chapters, validator pass %.0f%%, affective %.1f, stage %s, final audit issues %d",
 		qualityReport.OverallScore, qualityReport.ChapterCount, qualityReport.ValidatorPassRate*100, qualityReport.AffectiveQuality.OverallScore, qualityReport.ReleaseReadiness.Stage, qualityReport.FinalAuditIssueCounts.total())
 	return qualityReport
@@ -764,7 +784,6 @@ func novelQualityScore(report NovelQualityReport, chapterScoreSum float64, langu
 	return avgChapter*0.05 + report.WeightedValidatorScore*0.15 + finalAuditScore*0.15 + report.WorldEngineMetrics.HealthOverallScore*100*0.15 + languageScore*0.1 + readerScore*0.10 + aestheticScore*0.10 + arcScore*0.07 + structureScore*0.07 + payoffScore*0.06
 }
 
-
 func buildQualityCharts(report NovelQualityReport) QualityCharts {
 	charts := QualityCharts{
 		ChapterScoreTrend:      make([]ChapterScorePoint, 0, len(report.Chapters)),
@@ -793,8 +812,8 @@ func buildQualityCharts(report NovelQualityReport) QualityCharts {
 			Ratio:   chapter.KeyDetailCoverage,
 		})
 		charts.ClosureTimeline = append(charts.ClosureTimeline, ChapterClosurePoint{
-			Chapter:       chapter.Chapter,
-			ClosureScore:  chapter.ClosureScore,
+			Chapter:           chapter.Chapter,
+			ClosureScore:      chapter.ClosureScore,
 			ProseClosureScore: chapter.ProseClosureScore,
 			StalledThread:     chapter.StalledThreadCount,
 		})
@@ -1195,7 +1214,7 @@ func countFinalAuditIssues(report *FinalAuditReport) FinalAuditIssueCounts {
 		BlockingClosureFindings: countBlockingNovelClosureFindings(report.NovelClosureFindings),
 
 		// Prose-visible closure (v0.5.1-P1-2)
-		VisibilityGaps:       len(report.VisibilityGaps),
+		VisibilityGaps:        len(report.VisibilityGaps),
 		BookkeepingOnlyIssues: report.BookkeepingOnlyIssues,
 
 		ForeshadowingDetails:     append([]ForeshadowingGap(nil), report.UnresolvedForeshadowing...),

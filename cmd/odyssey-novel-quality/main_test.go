@@ -418,3 +418,278 @@ func TestRun_CalibrationReport_WritesArtifacts(t *testing.T) {
 		}
 	}
 }
+
+func TestRun_WithNovelDataDir_LoadsQualityContractSummary(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	// Write at least one chapter file
+	chaptersDir := filepath.Join(tmpDir, "chapters")
+	if err := os.MkdirAll(chaptersDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chaptersDir, "ch01.txt"), []byte("ch01 保温杯 test content"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create novel-data-dir with quality/quality_contract.json
+	novelDataDir := filepath.Join(tmpDir, "novel-data")
+	qualityDir := filepath.Join(novelDataDir, "quality")
+	if err := os.MkdirAll(qualityDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	qc := domainnovel.NovelQualityContract{
+		SchemaVersion: "test_v1",
+		WorldID:       "zhongyaowei",
+		ProfileID:     "test",
+		WorldDepth:    "v2",
+		Rules: []domainnovel.NovelQualityContractRule{
+			{
+				RuleID:       "novel_key_details_coverage",
+				Owner:        "novel",
+				RuleType:     "compliance",
+				Severity:     "blocker",
+				ProfileScope: "zhongyaowei",
+				Description:  "考察关键细节（KeyDetails）是否在章节正文中全部体现",
+				Source:       "chapter_validator",
+				LegacyRef:    "key_details",
+			},
+			{
+				RuleID:       "novel_constraint_compliance",
+				Owner:        "novel",
+				RuleType:     "compliance",
+				Severity:     "blocker",
+				ProfileScope: "zhongyaowei",
+				Description:  "考察约束条件（Constraints/ForbiddenMoves）是否在正文中被遵守",
+				Source:       "structural_compliance",
+				LegacyRef:    "forbidden_moves",
+			},
+		},
+	}
+	qcData, err := json.MarshalIndent(qc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(qualityDir, "quality_contract.json"), qcData, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	outPath := filepath.Join(tmpDir, "output.json")
+	if err := run(context.Background(), []string{
+		"-chapters", chaptersDir,
+		"-novel-data-dir", novelDataDir,
+		"-format", "json",
+		"-out", outPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outData, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var report novel.NovelQualityReport
+	if err := json.Unmarshal(outData, &report); err != nil {
+		t.Fatal(err)
+	}
+
+	if report.QualityContractSummary == nil {
+		t.Fatal("expected quality_contract_summary in JSON output when -novel-data-dir is set, got nil")
+	}
+	if !report.QualityContractSummary.Loaded {
+		t.Fatal("expected quality_contract_summary.loaded == true")
+	}
+	if report.QualityContractSummary.RuleCount <= 0 {
+		t.Fatalf("expected quality_contract_summary.rule_count > 0, got %d", report.QualityContractSummary.RuleCount)
+	}
+	if report.QualityContractSummary.SchemaVersion != "test_v1" {
+		t.Fatalf("expected schema_version test_v1, got %q", report.QualityContractSummary.SchemaVersion)
+	}
+	t.Logf("✅ quality_contract_summary loaded=%v schema_version=%s rule_count=%d mapped_failure_count=%d",
+		report.QualityContractSummary.Loaded,
+		report.QualityContractSummary.SchemaVersion,
+		report.QualityContractSummary.RuleCount,
+		report.QualityContractSummary.MappedFailureCount,
+	)
+}
+
+func TestRun_WithoutNovelDataDir_DoesNotRequireQualityContract(t *testing.T) {
+	// Regression: existing behaviour without -novel-data-dir must not crash.
+	tmpDir := t.TempDir()
+	chaptersDir := filepath.Join(tmpDir, "chapters")
+	if err := os.MkdirAll(chaptersDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chaptersDir, "ch01.txt"), []byte("ch01 test content"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	outPath := filepath.Join(tmpDir, "output.json")
+	if err := run(context.Background(), []string{
+		"-chapters", chaptersDir,
+		"-format", "json",
+		"-out", outPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outData, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var report novel.NovelQualityReport
+	if err := json.Unmarshal(outData, &report); err != nil {
+		t.Fatal(err)
+	}
+
+	// Must not panic; quality_contract_summary is optional without -novel-data-dir.
+	if report.QualityContractSummary != nil {
+		t.Logf("quality_contract_summary present (not required without -novel-data-dir): loaded=%v", report.QualityContractSummary.Loaded)
+	}
+}
+
+func TestRun_WithNovelDataDir_LoadsPromisePlanSummary(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	// Write at least one chapter file
+	chaptersDir := filepath.Join(tmpDir, "chapters")
+	if err := os.MkdirAll(chaptersDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chaptersDir, "ch01.txt"), []byte("ch01 保温杯 中药味 test content"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create novel-data-dir with packs/novel/promise_plan.json
+	novelDataDir := filepath.Join(tmpDir, "novel-data")
+	packsDir := filepath.Join(novelDataDir, "packs", "novel")
+	if err := os.MkdirAll(packsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	planJSON := `{
+		"promises": [
+			{
+				"promise_id": "italy",
+				"description": "信上说等我病好了跟你去意大利",
+				"created_chapter": 6,
+				"expected_resolution": 23,
+				"promise_type": "plot",
+				"weight": 0.85,
+				"referents": ["信", "意大利"]
+			},
+			{
+				"promise_id": "scent_milan",
+				"description": "药味核心感官",
+				"created_chapter": 1,
+				"expected_resolution": 22,
+				"promise_type": "emotional",
+				"weight": 1.0,
+				"referents": ["药味", "米兰"]
+			}
+		],
+		"force_arcs": [
+			{
+				"force_id": "jiang_ci_fear",
+				"name": "江辞的负担恐惧",
+				"description": "核心信念",
+				"owner": "jiang_ci",
+				"direction": "pulling",
+				"resolution_chapter": 21,
+				"resolve_type": "exhaust",
+				"behaviors": [
+					{"chapter": 8, "description": "退出她的生活"}
+				]
+			}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(packsDir, "promise_plan.json"), []byte(planJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	outPath := filepath.Join(tmpDir, "output.json")
+	if err := run(context.Background(), []string{
+		"-chapters", chaptersDir,
+		"-novel-data-dir", novelDataDir,
+		"-format", "json",
+		"-out", outPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outData, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var report novel.NovelQualityReport
+	if err := json.Unmarshal(outData, &report); err != nil {
+		t.Fatal(err)
+	}
+
+	if report.PromisePlanSummary == nil {
+		t.Fatal("expected promise_plan_summary in JSON output when -novel-data-dir has promise_plan.json, got nil")
+	}
+	if !report.PromisePlanSummary.Loaded {
+		t.Fatal("expected promise_plan_summary.loaded == true")
+	}
+	if report.PromisePlanSummary.PromiseCount <= 0 {
+		t.Fatalf("expected promise_plan_summary.promise_count > 0, got %d", report.PromisePlanSummary.PromiseCount)
+	}
+	if report.PromisePlanSummary.PromiseCount != 2 {
+		t.Fatalf("expected 2 promises, got %d", report.PromisePlanSummary.PromiseCount)
+	}
+	if report.PromisePlanSummary.ForceArcCount != 1 {
+		t.Fatalf("expected 1 force_arc, got %d", report.PromisePlanSummary.ForceArcCount)
+	}
+	if report.PromisePlanSummary.HighWeightPromiseCount <= 0 {
+		t.Fatalf("expected high_weight_promise_count > 0, got %d", report.PromisePlanSummary.HighWeightPromiseCount)
+	}
+	if len(report.PromisePlanSummary.ResolutionChapters) == 0 {
+		t.Fatal("expected non-empty resolution_chapters")
+	}
+	t.Logf("✅ promise_plan_summary loaded=%v promises=%d force_arcs=%d high_weight=%d resolution_chapters=%v",
+		report.PromisePlanSummary.Loaded,
+		report.PromisePlanSummary.PromiseCount,
+		report.PromisePlanSummary.ForceArcCount,
+		report.PromisePlanSummary.HighWeightPromiseCount,
+		report.PromisePlanSummary.ResolutionChapters)
+}
+
+func TestRun_WithoutNovelDataDir_PromisePlanSummaryNotRequired(t *testing.T) {
+	// Regression: existing behaviour without -novel-data-dir must not crash.
+	tmpDir := t.TempDir()
+	chaptersDir := filepath.Join(tmpDir, "chapters")
+	if err := os.MkdirAll(chaptersDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chaptersDir, "ch01.txt"), []byte("ch01 test content"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	outPath := filepath.Join(tmpDir, "output.json")
+	if err := run(context.Background(), []string{
+		"-chapters", chaptersDir,
+		"-format", "json",
+		"-out", outPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outData, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var report novel.NovelQualityReport
+	if err := json.Unmarshal(outData, &report); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without -novel-data-dir, promise_plan_summary must be nil (omitted from JSON).
+	if report.PromisePlanSummary != nil {
+		t.Fatalf("expected nil promise_plan_summary without -novel-data-dir, got loaded=%v", report.PromisePlanSummary.Loaded)
+	}
+}

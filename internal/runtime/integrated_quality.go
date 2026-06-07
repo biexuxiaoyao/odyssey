@@ -58,6 +58,12 @@ func (r *IntegratedRuntime) ListValidators() []string {
 	return r.quality.ListValidators()
 }
 
+// QualityRuntime returns the underlying quality runtime for targeted gate
+// customization by production entrypoints that need non-default policies.
+func (r *IntegratedRuntime) QualityRuntime() *quality.MemoryQualityRuntime {
+	return r.quality
+}
+
 // EvaluatePreTransition evaluates the pre-transition quality gate
 func (r *IntegratedRuntime) EvaluatePreTransition(ctx context.Context, taskID, state string) (quality.GateResult, error) {
 	if !r.config.EnableQualityGate {

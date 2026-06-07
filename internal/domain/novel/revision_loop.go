@@ -490,8 +490,8 @@ func AutoRunRevisionPipeline(ctx context.Context, proseDir string, maxRounds int
 	}
 
 	p := NewPluginWithConfig(Config{
-		Enhanced:      true,
-		ChapterCount:  len(chapters),
+		Enhanced:     true,
+		ChapterCount: len(chapters),
 	})
 	p.LoadChaptersForQuality(chapters)
 	report := p.EvaluateLoadedNovelQuality(ctx)
@@ -697,16 +697,20 @@ func applyRevisionPackages(ctx context.Context, packages []string, proseDir stri
 				continue
 			}
 
-			// Write the revised text back to the chapter file.
-			if writeErr := os.WriteFile(chapterPath, []byte(revisedText), 0644); writeErr != nil {
-				failed = append(failed, pkgPath)
-				// Immediately restore from backup to prevent data loss from a
-				// partially written chapter file. Only restore if the backup
-				// exists (it may not for a later package in the same batch
-				// that inherited the backup from an earlier package).
-				if _, bakStat := os.Stat(bakPath); bakStat == nil {
-					_ = os.Rename(bakPath, chapterPath)
+			// Write the revised text back to the chapter file, with meta.
+			chNum := 0
+			if n, err := fmt.Sscanf(pkg.TargetChapter, "ch%02d", &chNum); err == nil && n == 1 {
+				if writeErr := WriteChapterWithMeta(proseDir, chNum, "", string(revisedText), SourceRevisionDirect, "", "", 1); writeErr != nil {
+					failed = append(failed, pkgPath)
+					log.Printf("  ⚠ revision write ch%02d: %v", chNum, writeErr)
+					if _, bakStat := os.Stat(bakPath); bakStat == nil {
+						_ = os.Rename(bakPath, chapterPath)
+					}
 				}
+			} else {
+				// 章节号解析失败：不写无 provenance 的正文
+				failed = append(failed, pkgPath)
+				log.Printf("  ❌ revision: cannot parse chapter from %q, skip (no un-tracked file written)", pkg.TargetChapter)
 			}
 
 		case ModeExternalWriter:

@@ -1454,6 +1454,64 @@ func TestNovelPlugin_FinalAudit(t *testing.T) {
 	t.Logf("knowledge writes from audit: %d", len(writes))
 }
 
+func TestNovelPlugin_IsPartialRun(t *testing.T) {
+	p := &Plugin{
+		requestedChapterCount: 8,
+		fullChapterCount:      len(AllChapters),
+		chaptersDef:           AllChapters,
+	}
+	if !p.isPartialRun() {
+		t.Fatal("expected 8/25 to be treated as partial run")
+	}
+
+	full := &Plugin{
+		requestedChapterCount: len(AllChapters),
+		fullChapterCount:      len(AllChapters),
+		chaptersDef:           AllChapters,
+	}
+	if full.isPartialRun() {
+		t.Fatal("expected full run not to be treated as partial")
+	}
+
+	truncated := &Plugin{
+		requestedChapterCount: 1,
+		fullChapterCount:      len(AllChapters),
+		chaptersDef:           AllChapters[:1],
+	}
+	if !truncated.isPartialRun() {
+		t.Fatal("expected truncated 1/25 run to be treated as partial")
+	}
+}
+
+func TestNovelPlugin_CompletedHook_PartialRunSkipsFullAudit(t *testing.T) {
+	p := &Plugin{
+		requestedChapterCount: 1,
+		fullChapterCount:      len(AllChapters),
+		chaptersDef:           AllChapters[:1],
+		chapterCount:          1,
+		chapterNum:            1,
+		chapterText:           "宋晚把保温杯放在桌角，药气很苦。",
+		llm:                   NewMockLLM(),
+		weProvider:            &adapter.NoopWorldEngineProvider{},
+	}
+
+	hook := p.completedHook()
+	out, err := hook.Execute(context.Background(), fsm.HookInput{
+		TaskID:    "task_partial",
+		FromState: "ch01",
+		ToState:   "completed",
+	})
+	if err != nil {
+		t.Fatalf("completedHook: %v", err)
+	}
+	if !out.Success {
+		t.Fatal("expected success for partial completed hook")
+	}
+	if len(out.KnowledgeWrites) == 0 {
+		t.Fatal("expected chapter-level knowledge writes to be preserved")
+	}
+}
+
 func TestNovelPlugin_FinalAuditFlagsKeyDetailCoverageGaps(t *testing.T) {
 	p := &Plugin{
 		chaptersDef: AllChapters,
@@ -3635,6 +3693,17 @@ func TestBuildSegmentPrompt_AnchorInjection(t *testing.T) {
 	})
 }
 
+func TestBuildChapterHardRulesSection_Ch06AddsBoundaryWarning(t *testing.T) {
+	t.Parallel()
+
+	out := buildChapterHardRulesSection(6)
+	for _, want := range []string{"初中毕业当下", "高一分班", "七班", "宿舍", "食堂"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected ch06 hard rules to contain %q, got:\n%s", want, out)
+		}
+	}
+}
+
 // TestIsBlockingSeverity verifies that isBlockingSeverity correctly
 // distinguishes blocking (Error) from advisory (Warn, Info) severity levels.
 // This is the core gate logic change: only Error triggers generation retry.
@@ -3660,8 +3729,8 @@ func TestIsBlockingSeverity(t *testing.T) {
 	})
 
 	t.Run("Critical is not blocking", func(t *testing.T) {
-		if isBlockingSeverity(quality.Critical) {
-			t.Error("quality.Critical should NOT be blocking (only Error is)")
+		if !isBlockingSeverity(quality.Critical) {
+			t.Error("quality.Critical SHOULD be blocking (now Error+Critical+Blocker)")
 		}
 	})
 }

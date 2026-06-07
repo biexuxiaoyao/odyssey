@@ -85,6 +85,7 @@ type StoryContract struct {
 // through the Odyssey pipeline as a first-class input.
 type WorldStateSnapshot struct {
 	WorldID              string
+	WorldTruthSource     string `json:"world_truth_source,omitempty"`
 	Chapter              int
 	POVCharacterIDs      []string
 	KnownFacts           []string
@@ -115,32 +116,32 @@ type WorldStateSnapshot struct {
 	ReaderKnowledge *ReaderKnowledgeSnapshot
 	// T5: Expanded world state (from WORLD_STATE_SNAPSHOTS.md + WORLD_ENGINE_LEDGERS.md)
 	// Populated via JSON fallback when World Engine is not available.
-	EpistemicState  *EpistemicStateSnapshot  `json:"epistemic_state,omitempty"`
-	HealthState     *HealthStateTracker      `json:"health_state,omitempty"`
-	EconomicState   *EconomicStateTracker    `json:"economic_state,omitempty"`
-	ScentState      *ScentStateSnapshot      `json:"scent_state,omitempty"`
+	EpistemicState *EpistemicStateSnapshot `json:"epistemic_state,omitempty"`
+	HealthState    *HealthStateTracker     `json:"health_state,omitempty"`
+	EconomicState  *EconomicStateTracker   `json:"economic_state,omitempty"`
+	ScentState     *ScentStateSnapshot     `json:"scent_state,omitempty"`
 }
 
 // EpistemicStateSnapshot tracks what each character knows/doesn't know at this chapter.
 type EpistemicStateSnapshot struct {
-	Chapter      int                         `json:"chapter"`
-	FactMatrix   []EpistemicFactEntry        `json:"fact_matrix"`
-	Constraints  []string                    `json:"constraints"`
+	Chapter     int                  `json:"chapter"`
+	FactMatrix  []EpistemicFactEntry `json:"fact_matrix"`
+	Constraints []string             `json:"constraints"`
 }
 
 type EpistemicFactEntry struct {
-	Fact        string `json:"fact"`
-	SongWan     string `json:"song_wan"`     // "knows" / "not_know" / "guessed"
-	JiangCi     string `json:"jiang_ci"`
-	SuNianBei   string `json:"su_nian_bei"`
-	Reader      string `json:"reader"`
+	Fact      string `json:"fact"`
+	SongWan   string `json:"song_wan"` // "knows" / "not_know" / "guessed"
+	JiangCi   string `json:"jiang_ci"`
+	SuNianBei string `json:"su_nian_bei"`
+	Reader    string `json:"reader"`
 }
 
 // HealthStateTracker covers both Song Wan and Jiang Ci health timelines.
 type HealthStateTracker struct {
-	Chapter int               `json:"chapter"`
-	SongWan *CharacterHealth  `json:"song_wan,omitempty"`
-	JiangCi *CharacterHealth  `json:"jiang_ci,omitempty"`
+	Chapter int              `json:"chapter"`
+	SongWan *CharacterHealth `json:"song_wan,omitempty"`
+	JiangCi *CharacterHealth `json:"jiang_ci,omitempty"`
 }
 
 type CharacterHealth struct {
@@ -153,25 +154,25 @@ type CharacterHealth struct {
 
 // EconomicStateTracker tracks both families' economic data at this point in time.
 type EconomicStateTracker struct {
-	Chapter   int            `json:"chapter"`
-	SongWan   *FamilyEconomy `json:"song_wan,omitempty"`
-	JiangCi   *FamilyEconomy `json:"jiang_ci,omitempty"`
+	Chapter int            `json:"chapter"`
+	SongWan *FamilyEconomy `json:"song_wan,omitempty"`
+	JiangCi *FamilyEconomy `json:"jiang_ci,omitempty"`
 }
 
 type FamilyEconomy struct {
-	MonthlyIncome   int    `json:"monthly_income"`
-	MajorExpense    string `json:"major_expense,omitempty"`
-	DebtLevel       string `json:"debt_level"`    // "none" / "low" / "medium" / "high"
-	StressLevel     string `json:"stress_level"`  // "comfortable" / "okay" / "tight" / "severe"
+	MonthlyIncome int    `json:"monthly_income"`
+	MajorExpense  string `json:"major_expense,omitempty"`
+	DebtLevel     string `json:"debt_level"`   // "none" / "low" / "medium" / "high"
+	StressLevel   string `json:"stress_level"` // "comfortable" / "okay" / "tight" / "severe"
 }
 
 // ScentStateSnapshot tracks the 药味 state at this chapter.
 type ScentStateSnapshot struct {
-	Chapter        int     `json:"chapter"`
-	SongWanLevel   float64 `json:"song_wan_level"`   // 0.0 - 1.0
-	JiangCiLevel   float64 `json:"jiang_ci_level"`
-	Comparison     string  `json:"comparison"`        // "same" / "different" / "song_wan_gone"
-	EventNote      string  `json:"event_note,omitempty"`
+	Chapter      int     `json:"chapter"`
+	SongWanLevel float64 `json:"song_wan_level"` // 0.0 - 1.0
+	JiangCiLevel float64 `json:"jiang_ci_level"`
+	Comparison   string  `json:"comparison"` // "same" / "different" / "song_wan_gone"
+	EventNote    string  `json:"event_note,omitempty"`
 }
 
 // ChapterRenderPackage is the only object the renderer should need in order
@@ -180,7 +181,7 @@ type ChapterRenderPackage struct {
 	Chapter             ChapterDef
 	Contract            StoryContract
 	Snapshot            WorldStateSnapshot
-	IntentPlan          ChapterIntentPlan   // P6: chapter-level narrative intent (deterministic, pre-generation)
+	IntentPlan          ChapterIntentPlan // P6: chapter-level narrative intent (deterministic, pre-generation)
 	CharacterPairs      []CharacterPair
 	PreviousSummary     string
 	PreviousText        string
@@ -188,6 +189,15 @@ type ChapterRenderPackage struct {
 	FeedbackPrompt      string // P2: latest-round correction prompt (no history accumulation)
 	FlashbackCandidates string // P3: flashback candidates from World Engine
 	DreamContext        string // P3: dream tick context (memory risk, NPC lifecycle, narrative beats)
+	// PromisePlanHints are per-chapter hints derived from loaded promise_plan.json.
+	ProseStyle       *NovelProseStyle // T6: prose style rules from prose_style.json
+	PromisePlanHints []string
+	QualityContract  *NovelQualityContract
+	// ChapterContext is the compiled visibility packet from
+	// setting-compiler's chapter_context/chNN.json (Phase 2+).
+	// When non-nil, constrain generation via generation_surface, observation_frames, boundary_risks.
+	// Nil = graceful degradation (no packet available).
+	ChapterContext *ChapterContextPacket
 }
 
 func BuildStoryContract(ch ChapterDef) StoryContract {
@@ -247,6 +257,194 @@ func BuildStoryContract(ch ChapterDef) StoryContract {
 	return contract
 }
 
+// buildChapterRenderPackageWithError returns a ChapterRenderPackage or an error.
+// When strictWorldTruth is enabled, snapshot construction failures are propagated
+// as errors rather than silently degraded.
+func (p *Plugin) buildChapterRenderPackageWithError(ctx context.Context, n int, summaries string) (ChapterRenderPackage, error) {
+	var ch ChapterDef
+	if len(p.chaptersDef) > 0 && n > 0 && n <= len(p.chaptersDef) {
+		ch = p.chaptersDef[n-1]
+	} else {
+		ch = ChapterDef{
+			Number: n, Title: fmt.Sprintf("第%d章", n), POV: "",
+			WordTarget: p.WordsPerBatch,
+			KeyDetails: []string{fmt.Sprintf("写出第%d章正文", n)},
+		}
+	}
+
+	// ── strict_world_truth: validate WE config ──
+	if p.strictWorldTruth {
+		if p.worldEngineDB == "" || p.worldEngineProject == "" {
+			return ChapterRenderPackage{}, fmt.Errorf("strict_world_truth: world engine config incomplete (WorldEngineDB=%q, WorldEngineProject=%q)", p.worldEngineDB, p.worldEngineProject)
+		}
+	}
+
+	// ── Try World Engine snapshot ──
+	var snapshot WorldStateSnapshot
+	var usedWE bool
+	if p.weProvider != nil {
+		povIDs := p.povForChapter(n)
+		weSnap, err := p.queryWorldStateSnapshot(ctx, n)
+		if err != nil || weSnap == nil {
+			if p.strictWorldTruth {
+				return ChapterRenderPackage{}, fmt.Errorf("strict_world_truth: missing_world_snapshot (err=%v)", err)
+			}
+			// Non-strict: fall through to legacy
+		}
+		if weSnap != nil {
+			weSnap.WorldTruthSource = "we_snapshot"
+			if p.strictWorldTruth {
+				// Validate snapshot completeness
+				if !weSnap.WorldInitialized {
+					return ChapterRenderPackage{}, fmt.Errorf("strict_world_truth: initialization — WorldInitialized=false")
+				}
+				if len(weSnap.InitializationIssues) > 0 {
+					return ChapterRenderPackage{}, fmt.Errorf("strict_world_truth: initialization — issues: %v", weSnap.InitializationIssues)
+				}
+				if len(weSnap.CharacterStates) == 0 {
+					return ChapterRenderPackage{}, fmt.Errorf("strict_world_truth: missing_world_fact — CharacterStates is empty")
+				}
+				if len(weSnap.RelevantObjects) == 0 {
+					return ChapterRenderPackage{}, fmt.Errorf("strict_world_truth: missing_world_fact — RelevantObjects is empty")
+				}
+				snapshot = *weSnap
+				usedWE = true
+				// strict: no computeWorldRulesConstraints fallback
+			} else {
+				// Non-strict: populate missing fields
+				if len(weSnap.CharacterStates) == 0 {
+					weSnap.CharacterStates = charactersForChapter(n, p.chaptersDef)
+				}
+				if len(weSnap.OpenPlotThreads) == 0 {
+					weSnap.OpenPlotThreads = openPlotThreadsForChapter(n)
+				}
+				if len(weSnap.RelevantObjects) == 0 {
+					weSnap.RelevantObjects = objectsForChapter(n)
+				}
+				if len(weSnap.OpenConsequences) == 0 {
+					weSnap.OpenConsequences = openConsequencesForChapter(n)
+				}
+				p.computeWorldRulesConstraints(n, povIDs, weSnap)
+				if weSnap.ReaderKnowledge == nil {
+					weSnap.ReaderKnowledge = p.buildReaderKnowledgeSnapshot(n, povIDs)
+				}
+				snapshots := loadWorldSnapshots()
+				if idx := snapshotIndexForChapter(n); idx >= 0 && idx < len(snapshots) {
+					s := snapshots[idx]
+					if weSnap.EpistemicState == nil {
+						weSnap.EpistemicState = s.EpistemicState
+					}
+					if weSnap.HealthState == nil {
+						weSnap.HealthState = s.HealthState
+					}
+					if weSnap.EconomicState == nil {
+						weSnap.EconomicState = s.EconomicState
+					}
+					if weSnap.ScentState == nil {
+						weSnap.ScentState = s.ScentState
+					}
+				}
+				snapshot = *weSnap
+				usedWE = true
+			}
+		}
+	}
+
+	// ── Non-strict legacy fallback (only when WE was not used) ──
+	if !usedWE {
+		if p.strictWorldTruth {
+			return ChapterRenderPackage{}, fmt.Errorf("strict_world_truth: missing_world_snapshot — no World Engine snapshot available")
+		}
+		povIDs := p.povForChapter(n)
+		snapshot = WorldStateSnapshot{
+			WorldID:          zhongyaoweiWorldID,
+			Chapter:          n,
+			POVCharacterIDs:  povIDs,
+			RecentUnderwater: append([]string(nil), p.underwaterEventDescs...),
+		}
+		snapshots := loadWorldSnapshots()
+		if idx := snapshotIndexForChapter(n); idx >= 0 && idx < len(snapshots) {
+			s := snapshots[idx]
+			snapshot.EpistemicState = s.EpistemicState
+			snapshot.HealthState = s.HealthState
+			snapshot.EconomicState = s.EconomicState
+			snapshot.ScentState = s.ScentState
+		}
+		snapshot.CharacterStates = charactersForChapter(n, p.chaptersDef)
+		snapshot.OpenPlotThreads = openPlotThreadsForChapter(n)
+		snapshot.RelevantObjects = objectsForChapter(n)
+		snapshot.OpenConsequences = openConsequencesForChapter(n)
+		for _, cid := range snapshot.POVCharacterIDs {
+			for _, fact := range knownFactsForCharacterID(cid) {
+				if !factVisibleToReaderByChapter(fact, n) {
+					continue
+				}
+				if !containsString(snapshot.KnownFacts, fact) {
+					snapshot.KnownFacts = append(snapshot.KnownFacts, fact)
+				}
+			}
+		}
+		p.computeWorldRulesConstraints(n, povIDs, &snapshot)
+		snapshot.ReaderKnowledge = p.buildReaderKnowledgeSnapshot(n, povIDs)
+		if len(snapshot.RecentUnderwater) == 0 {
+			snapshot.InitializationIssues = append(snapshot.InitializationIssues, "no underwater events available for this chapter window")
+		}
+		if n == 1 && len(snapshot.CharacterStates) == 0 {
+			snapshot.InitializationIssues = append(snapshot.InitializationIssues, "chapter has no character state")
+		}
+		snapshot.WorldInitialized = len(snapshot.InitializationIssues) == 0
+		snapshot.WorldTruthSource = "legacy_fallback"
+	}
+
+	// Merge chapter_forbidden from prose_style.json into chapter constraints.
+	if p.proseStyle != nil && len(p.proseStyle.ChapterForbidden) > 0 {
+		key := fmt.Sprintf("%d", n)
+		if rules, ok := p.proseStyle.ChapterForbidden[key]; ok {
+			seen := make(map[string]bool, len(ch.Constraints))
+			for _, r := range ch.Constraints {
+				seen[r] = true
+			}
+			for _, r := range rules {
+				if !seen[r] {
+					ch.Constraints = append(ch.Constraints, r)
+					seen[r] = true
+				}
+			}
+		}
+	}
+	pkg := ChapterRenderPackage{
+		Chapter:          ch,
+		Contract:         BuildStoryContract(ch),
+		Snapshot:         snapshot,
+		CharacterPairs:   DefaultCharacterPairs(),
+		PreviousSummary:  summaries,
+		PreviousText:     p.previousChapterContextText(n),
+		ProseStyle:       p.proseStyle,
+		PromisePlanHints: BuildChapterPromiseHints(p.promisePlan, n),
+		QualityContract:  p.qualityContract,
+		ChapterContext:   LoadChapterContextPacket(p.novelDataDir, n),
+	}
+
+	// 戏剧反讽
+	if len(p.chaptersDef) > 0 && n > 0 && n <= len(p.chaptersDef) {
+		if p.strictWorldTruth {
+			if snapshot.ReaderKnowledge != nil && !snapshot.ReaderKnowledge.isEmpty() {
+				pkg.DramaticIrony = buildDramaticIronySection(snapshot.ReaderKnowledge)
+			}
+		} else {
+			povIDs := []string{ch.POV}
+			if snap := p.buildReaderKnowledgeSnapshot(n, povIDs); snap != nil && !snap.isEmpty() {
+				pkg.DramaticIrony = buildDramaticIronySection(snap)
+			}
+		}
+	}
+
+	// P6: Build ChapterIntentPlan
+	pkg.IntentPlan = BuildChapterIntentPlan(ch, pkg.Contract, pkg.Snapshot, summaries)
+
+	return pkg, nil
+}
+
 func (p *Plugin) buildWorldStateSnapshot(chapterNum int) WorldStateSnapshot {
 	// Prefer World Engine snapshot when available.
 	if weSnap, _ := p.queryWorldStateSnapshot(context.Background(), chapterNum); weSnap != nil {
@@ -269,23 +467,23 @@ func (p *Plugin) buildWorldStateSnapshot(chapterNum int) WorldStateSnapshot {
 		if weSnap.ReaderKnowledge == nil {
 			weSnap.ReaderKnowledge = p.buildReaderKnowledgeSnapshot(chapterNum, povIDs)
 		}
-			// T5: Merge expanded state from snapshot fallback
-			snapshots := loadWorldSnapshots()
-			if idx := snapshotIndexForChapter(chapterNum); idx >= 0 && idx < len(snapshots) {
-				s := snapshots[idx]
-				if weSnap.EpistemicState == nil {
-					weSnap.EpistemicState = s.EpistemicState
-				}
-				if weSnap.HealthState == nil {
-					weSnap.HealthState = s.HealthState
-				}
-				if weSnap.EconomicState == nil {
-					weSnap.EconomicState = s.EconomicState
-				}
-				if weSnap.ScentState == nil {
-					weSnap.ScentState = s.ScentState
-				}
+		// T5: Merge expanded state from snapshot fallback
+		snapshots := loadWorldSnapshots()
+		if idx := snapshotIndexForChapter(chapterNum); idx >= 0 && idx < len(snapshots) {
+			s := snapshots[idx]
+			if weSnap.EpistemicState == nil {
+				weSnap.EpistemicState = s.EpistemicState
 			}
+			if weSnap.HealthState == nil {
+				weSnap.HealthState = s.HealthState
+			}
+			if weSnap.EconomicState == nil {
+				weSnap.EconomicState = s.EconomicState
+			}
+			if weSnap.ScentState == nil {
+				weSnap.ScentState = s.ScentState
+			}
+		}
 		return *weSnap
 	}
 
@@ -326,6 +524,7 @@ func (p *Plugin) buildWorldStateSnapshot(chapterNum int) WorldStateSnapshot {
 
 	// T2: Compute world rules constraints inline (mirrors world_rules.py)
 	p.computeWorldRulesConstraints(chapterNum, povIDs, &snapshot)
+	snapshot.WorldTruthSource = "legacy_fallback"
 
 	// T4: Compute reader knowledge snapshot
 	snapshot.ReaderKnowledge = p.buildReaderKnowledgeSnapshot(chapterNum, povIDs)
@@ -339,7 +538,6 @@ func (p *Plugin) buildWorldStateSnapshot(chapterNum int) WorldStateSnapshot {
 	snapshot.WorldInitialized = len(snapshot.InitializationIssues) == 0
 	return snapshot
 }
-
 
 // snapshotIndexForChapter maps a chapter number to its snapshot index.
 func snapshotIndexForChapter(chapterNum int) int {
@@ -379,13 +577,33 @@ func (p *Plugin) buildChapterRenderPackage(n int, summaries string) ChapterRende
 		}
 	}
 
+	// Merge chapter_forbidden from prose_style.json into chapter constraints.
+	if p.proseStyle != nil && len(p.proseStyle.ChapterForbidden) > 0 {
+		key := fmt.Sprintf("%d", n)
+		if rules, ok := p.proseStyle.ChapterForbidden[key]; ok {
+			seen := make(map[string]bool, len(ch.Constraints))
+			for _, r := range ch.Constraints {
+				seen[r] = true
+			}
+			for _, r := range rules {
+				if !seen[r] {
+					ch.Constraints = append(ch.Constraints, r)
+					seen[r] = true
+				}
+			}
+		}
+	}
 	pkg := ChapterRenderPackage{
-		Chapter:         ch,
-		Contract:        BuildStoryContract(ch),
-		Snapshot:        p.buildWorldStateSnapshot(n),
-		CharacterPairs:  DefaultCharacterPairs(),
-		PreviousSummary: summaries,
-		PreviousText:    p.previousChapterContextText(n),
+		Chapter:          ch,
+		Contract:         BuildStoryContract(ch),
+		Snapshot:         p.buildWorldStateSnapshot(n),
+		CharacterPairs:   DefaultCharacterPairs(),
+		PreviousSummary:  summaries,
+		PreviousText:     p.previousChapterContextText(n),
+		ProseStyle:       p.proseStyle,
+		PromisePlanHints: BuildChapterPromiseHints(p.promisePlan, n),
+		QualityContract:  p.qualityContract,
+		ChapterContext:   LoadChapterContextPacket(p.novelDataDir, n),
 	}
 
 	// 计算戏剧反讽
@@ -560,6 +778,9 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	// MEDIUM: WorldStateSnapshot header + initialization issues
 	var snapshotHeader strings.Builder
 	snapshotHeader.WriteString("\n=== WorldStateSnapshot：本章世界快照 ===\n")
+	if pkg.Snapshot.WorldTruthSource != "" {
+		snapshotHeader.WriteString(fmt.Sprintf("（世界事实来源：%s）\n", pkg.Snapshot.WorldTruthSource))
+	}
 	if len(pkg.Snapshot.InitializationIssues) > 0 {
 		snapshotHeader.WriteString("初始化告警：\n")
 		for _, issue := range pkg.Snapshot.InitializationIssues {
@@ -616,8 +837,6 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 			name: "RelationshipBidirectional", content: relContent, priority: priorityMedium,
 		})
 	}
-
-
 
 	// LOW: CharacterStates details
 	if len(pkg.Snapshot.CharacterStates) > 0 {
@@ -695,6 +914,30 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 		name: "RenderInstructions", content: renderBuilder.String(), priority: priorityCritical,
 	})
 
+	// HIGH: QualityContract — contract traceability context
+	qualityContractContent := buildQualityContractSection(pkg)
+	if qualityContractContent != "" {
+		sections = append(sections, promptSection{
+			name: "QualityContract", content: qualityContractContent, priority: priorityHigh,
+		})
+	}
+
+	// HIGH: PromisePlan hints for setup/payoff/force behavior protection
+	promisePlanContent := buildPromisePlanPromptSection(pkg)
+	if promisePlanContent != "" {
+		sections = append(sections, promptSection{
+			name: "PromisePlan", content: promisePlanContent, priority: priorityHigh,
+		})
+	}
+
+	// CRITICAL: ProseStyle rules (T6)
+	proseStyleContent := buildProseStyleSection(pkg)
+	if proseStyleContent != "" {
+		sections = append(sections, promptSection{
+			name: "ProseStyle", content: proseStyleContent, priority: priorityCritical,
+		})
+	}
+
 	// HIGH: NPC时间线
 	npcTimeline := buildNPCTimelineSection(pkg)
 	if npcTimeline != "" {
@@ -710,8 +953,6 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 			name: "CausalContext", content: causalSection, priority: priorityHigh,
 		})
 	}
-
-
 
 	// CRITICAL: WorldRulesConstraint (T2 — 世界规则约束注入，SLOT G)
 	constraintContent := buildWorldRulesConstraintSection(pkg)
@@ -738,6 +979,14 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 		sb.WriteString("\n")
 		sections = append(sections, promptSection{
 			name: "FlashbackCandidates", content: sb.String(), priority: priorityMedium,
+		})
+	}
+
+	// HIGH: ChapterContextPacket (Phase 2+ — compiled visibility constraints)
+	chapterContextContent := buildChapterContextSection(pkg)
+	if chapterContextContent != "" {
+		sections = append(sections, promptSection{
+			name: "ChapterContext", content: chapterContextContent, priority: priorityHigh,
 		})
 	}
 
@@ -842,6 +1091,132 @@ func buildCausalContextSection(pkg ChapterRenderPackage) string {
 		displayed++
 	}
 	if displayed == 0 {
+		return ""
+	}
+	return b.String()
+}
+
+// buildPromisePlanPromptSection formats PromisePlanHints as a prompt section.
+// Returns empty string when no hints are available.
+func buildPromisePlanPromptSection(pkg ChapterRenderPackage) string {
+	if len(pkg.PromisePlanHints) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 承诺/力场提示 ===\n")
+	for _, hint := range pkg.PromisePlanHints {
+		if strings.TrimSpace(hint) == "" {
+			continue
+		}
+		b.WriteString(fmt.Sprintf("- %s\n", hint))
+	}
+	return b.String()
+}
+
+// buildQualityContractSection formats the loaded quality contract as prompt context.
+// Shows schema_version, profile_id, rule_count and top rules relevant to generation.
+// Returns empty string when no quality contract is available.
+func buildQualityContractSection(pkg ChapterRenderPackage) string {
+	qc := pkg.QualityContract
+	if qc == nil {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n=== 质量契约关联 ===\n")
+	b.WriteString(fmt.Sprintf("- schema_version: %s\n", qc.SchemaVersion))
+	b.WriteString(fmt.Sprintf("- profile_id: %s\n", qc.ProfileID))
+	b.WriteString(fmt.Sprintf("- rule_count: %d\n", len(qc.Rules)))
+
+	// Show up to 10 most relevant rules
+	limit := 10
+	if len(qc.Rules) < limit {
+		limit = len(qc.Rules)
+	}
+	for i := 0; i < limit; i++ {
+		rule := qc.Rules[i]
+		line := fmt.Sprintf("[%s] %s", rule.Severity, rule.Description)
+		if rule.RuleID != "" {
+			line = fmt.Sprintf("%s (%s)", line, rule.RuleID)
+		}
+		b.WriteString(fmt.Sprintf("- %s\n", line))
+	}
+
+	return b.String()
+}
+
+// buildProseStyleSection formats the prose style rules for prompt injection.
+// It includes global_rules, chapter-specific forbidden rules, and character voice.
+func buildProseStyleSection(pkg ChapterRenderPackage) string {
+	ps := pkg.ProseStyle
+	if ps == nil {
+		return ""
+	}
+	ch := pkg.Chapter
+
+	var b strings.Builder
+	hasContent := false
+
+	// ── Global rules ──
+	if len(ps.GlobalRules) > 0 {
+		hasContent = true
+		b.WriteString("\n=== 文体规则（全局） ===\n")
+		for _, rule := range ps.GlobalRules {
+			desc := strings.TrimSpace(rule.Description)
+			if desc == "" {
+				continue
+			}
+			if rule.Priority != "" {
+				b.WriteString(fmt.Sprintf("- [%s] %s\n", rule.Priority, desc))
+			} else {
+				b.WriteString(fmt.Sprintf("- %s\n", desc))
+			}
+		}
+	}
+
+	// ── Chapter-specific forbidden ──
+	if ch.Number > 0 {
+		key := fmt.Sprintf("%d", ch.Number)
+		if rules, ok := ps.ChapterForbidden[key]; ok && len(rules) > 0 {
+			hasContent = true
+			b.WriteString("\n=== 本章禁区 ===\n")
+			for _, rule := range rules {
+				if strings.TrimSpace(rule) == "" {
+					continue
+				}
+				b.WriteString(fmt.Sprintf("- %s\n", rule))
+			}
+		}
+	}
+
+	// ── Character voice for current POV ──
+	if ch.POV != "" && len(ps.CharacterVoices) > 0 {
+		nameToVoice := make(map[string]string)
+		for _, cv := range ps.CharacterVoices {
+			n := strings.TrimSpace(cv.Name)
+			if n != "" && cv.NarrativeVoice != "" {
+				nameToVoice[n] = cv.NarrativeVoice
+			}
+		}
+		povNames := strings.Split(ch.POV, "+")
+		for _, povName := range povNames {
+			povName = strings.TrimSpace(povName)
+			if povName == "" {
+				continue
+			}
+			if voice, ok := nameToVoice[povName]; ok {
+				hasContent = true
+				if len(povNames) > 1 {
+					b.WriteString(fmt.Sprintf("\n=== POV 文体提示（%s）===\n", povName))
+				} else {
+					b.WriteString("\n=== POV 文体提示 ===\n")
+				}
+				b.WriteString(fmt.Sprintf("- %s\n", voice))
+			}
+		}
+	}
+
+	if !hasContent {
 		return ""
 	}
 	return b.String()
@@ -1151,6 +1526,128 @@ func (pkg ChapterRenderPackage) BuildSegmentPrompt(basePrompt string, segment, t
 	}
 
 	b.WriteString(fmt.Sprintf("\n请仅输出本段正文（约%d字），不要添加章节标题或其他标记。\n", wordsForSegment))
+	return b.String()
+}
+
+// buildChapterContextSection formats the compiled ChapterContextPacket as a
+// prompt section. It renders generation_surface constraints, observation_frames
+// boundaries, promise stages, and boundary_risks — but NEVER renders author_only
+// truth contents. Returns empty string when no packet is available.
+func buildChapterContextSection(pkg ChapterRenderPackage) string {
+	cc := pkg.ChapterContext
+	if cc == nil {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n=== 本章可见上下文（ChapterContextPacket）===\n")
+
+	// ── Generation surface ──
+	gs := cc.GenerationSurface
+	if gs != nil {
+		if len(gs.AllowedCharacters) > 0 {
+			b.WriteString("- 允许出场角色：")
+			b.WriteString(strings.Join(gs.AllowedCharacters, "、"))
+			b.WriteString("\n")
+		}
+		if len(gs.AllowedObjects) > 0 {
+			b.WriteString("- 允许出现物件：")
+			b.WriteString(strings.Join(gs.AllowedObjects, "、"))
+			b.WriteString("\n")
+		}
+		if len(gs.AllowedActions) > 0 {
+			b.WriteString("- 允许动作：\n")
+			for _, a := range gs.AllowedActions {
+				b.WriteString(fmt.Sprintf("  · %s\n", a))
+			}
+		}
+		if len(gs.MustEstablish) > 0 {
+			b.WriteString("- 必须建立：\n")
+			for _, m := range gs.MustEstablish {
+				b.WriteString(fmt.Sprintf("  · %s\n", m))
+			}
+		}
+		if len(gs.MustNotSurface) > 0 {
+			b.WriteString("- 禁止写入：")
+			b.WriteString(strings.Join(gs.MustNotSurface, " / "))
+			b.WriteString("\n")
+		}
+	}
+
+	// ── Observation frames ──
+	for _, of := range cc.ObservationFrames {
+		b.WriteString(fmt.Sprintf("\n[观察框：%s]\n", of.POV))
+		if of.TemporalBoundary != nil && len(of.TemporalBoundary.Allowed) > 0 {
+			b.WriteString("- 时间范围：")
+			b.WriteString(strings.Join(of.TemporalBoundary.Allowed, "、"))
+			b.WriteString("\n")
+		}
+		if of.SpatialBoundary != nil && len(of.SpatialBoundary.AllowedLocations) > 0 {
+			b.WriteString("- 空间范围：")
+			b.WriteString(strings.Join(of.SpatialBoundary.AllowedLocations, "、"))
+			b.WriteString("\n")
+		}
+		if of.EpistemicBoundary != nil && len(of.EpistemicBoundary.Unknown) > 0 {
+			if len(of.EpistemicBoundary.Unknown) <= 3 {
+				b.WriteString("- POV 不知道：")
+				b.WriteString(strings.Join(of.EpistemicBoundary.Unknown, " / "))
+				b.WriteString("\n")
+			} else {
+				b.WriteString(fmt.Sprintf("- POV 不知道%d项事实（详见 author_only 区域）\n", len(of.EpistemicBoundary.Unknown)))
+			}
+		}
+	}
+
+	// ── Promise stages (only setup/active) ──
+	var activePromises []string
+	for _, ps := range cc.PromiseStage {
+		if ps.Stage == "setup" || ps.Stage == "active" {
+			label := ps.PromiseID
+			if ps.Weight >= 0.8 {
+				label += " ★"
+			}
+			activePromises = append(activePromises, fmt.Sprintf("%s（%s）", label, ps.Stage))
+		}
+	}
+	if len(activePromises) > 0 {
+		b.WriteString(fmt.Sprintf("\n活跃承诺（%d项）：", len(activePromises)))
+		b.WriteString(strings.Join(activePromises, "、"))
+		b.WriteString("\n")
+	}
+
+	// ── Boundary risks ──
+	var prohibitions []string
+	for _, br := range cc.BoundaryRisks {
+		for _, term := range br.ProhibitedTerms {
+			if term != "" {
+				prohibitions = append(prohibitions, term)
+			}
+		}
+	}
+	if len(prohibitions) > 0 {
+		b.WriteString("\n边界风险禁止项：")
+		b.WriteString(strings.Join(prohibitions, " / "))
+		b.WriteString("\n")
+	}
+
+	// ── Hidden fact handles (count only, no content) ──
+	if len(cc.HiddenFactHandles) > 0 {
+		b.WriteString(fmt.Sprintf("\n隐藏事实句柄：%d个（已建立但本章不揭示含义）\n", len(cc.HiddenFactHandles)))
+	}
+
+	// ── Author only (count only, no content) ──
+	if len(cc.AuthorOnly) > 0 {
+		b.WriteString(fmt.Sprintf("\n作者专属信息（不进入正文）：%d项\n", len(cc.AuthorOnly)))
+	}
+
+	// ── Previous chapter scrubbed summary ──
+	if len(cc.PreviousChapterScrubbed) > 0 {
+		b.WriteString("\n前章摘要（已过滤）：\n")
+		for _, s := range cc.PreviousChapterScrubbed {
+			b.WriteString(fmt.Sprintf("  · %s\n", s))
+		}
+	}
+
 	return b.String()
 }
 

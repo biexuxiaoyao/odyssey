@@ -25,6 +25,9 @@ type ChapterDef struct {
 	Objects       []ChapterObj
 	PlotThreads   []ChapterThread
 	Foreshadowing []ChapterShadow
+
+	// SceneDensityDirective controls prose allocation per scene
+	SceneDensity []SceneDensityItem `json:"scene_density,omitempty"`
 }
 
 type ChapterChar struct {
@@ -50,6 +53,14 @@ type ChapterShadow struct {
 	PlantedChapter int
 	PayoffChapter  int
 	Status         string // "planted", "reinforced"
+}
+
+// SceneDensityItem controls prose allocation for one scene within a chapter.
+type SceneDensityItem struct {
+	Scene       string `json:"scene"`
+	Label       string `json:"label"`        // "amplify" / "compress" / "omit" / "deny"
+	TargetWords int    `json:"target_words"` // target word count for this scene
+	Reason      string `json:"reason"`       // why this density (for LLM context)
 }
 
 // ── Intentional residual markers ────────────────────────────────
