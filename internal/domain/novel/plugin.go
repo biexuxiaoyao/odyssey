@@ -56,6 +56,7 @@ type Config struct {
 	WordsPerBatch    int
 	ChapterCount     int // number of chapters; when set, FSM uses ch01..chNN states
 	FullChapterCount int // total compiled chapter count before any CLI truncation
+	StartChapter int // 1-based start chapter (0 or 1 = start from ch01)
 	Enhanced         bool
 	LLM              LLM
 	Chapters         []ChapterDef // chapter definitions for knowledge-aware generation
@@ -142,6 +143,7 @@ type Plugin struct {
 	chapterCount          int
 	requestedChapterCount int
 	fullChapterCount      int
+	startChapter          int
 	enhanced              bool
 	llm                   LLM
 	chaptersDef           []ChapterDef
@@ -284,6 +286,7 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 		chapterCount:          cfg.ChapterCount,
 		requestedChapterCount: cfg.ChapterCount,
 		fullChapterCount:      cfg.FullChapterCount,
+			startChapter:          cfg.StartChapter,
 		enhanced:              cfg.Enhanced,
 		llm:                   llm,
 		chaptersDef:           cfg.Chapters,
@@ -344,7 +347,16 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 			}
 			if len(loadedChapters) > 0 {
 				if p.chapterCount > 0 && p.chapterCount < len(loadedChapters) {
-					p.chaptersDef = loadedChapters[:p.chapterCount]
+					startIdx := 0
+					if p.startChapter > 1 {
+						startIdx = p.startChapter - 1
+					}
+					endIdx := startIdx + p.chapterCount
+					if endIdx > len(loadedChapters) {
+						endIdx = len(loadedChapters)
+					}
+					p.chaptersDef = loadedChapters[startIdx:endIdx]
+					p.chapterCount = len(p.chaptersDef)
 				} else {
 					p.chaptersDef = loadedChapters
 					p.chapterCount = len(loadedChapters)
@@ -402,14 +414,32 @@ func (p *Plugin) Manifest() plugins.Manifest {
 }
 
 func (p *Plugin) Definition() fsm.Definition {
-	count := p.batchCount
+	count := p.chapterCount
+	if count <= 0 {
+		count = p.batchCount
+	}
 	useChapterNames := p.chapterCount > 0
-	if useChapterNames {
-		count = p.chapterCount
+
+	// Determine first chapter number
+	start := 1
+	if p.startChapter > 1 {
+		start = p.startChapter
+	}
+	if len(p.chaptersDef) > 0 && p.chaptersDef[0].Number > 1 {
+		start = p.chaptersDef[0].Number
+		count = len(p.chaptersDef)
 	}
 
-	states := []string{"outline"}
-	for i := 1; i <= count; i++ {
+	skipOutline := start > 1
+
+	// Build states
+	states := []string{}
+	if !skipOutline {
+		states = append(states, "outline")
+	}
+	lastState := start
+	for i := start; i < start+count; i++ {
+		lastState = i
 		if useChapterNames {
 			states = append(states, fmt.Sprintf("ch%02d", i))
 		} else {
@@ -418,22 +448,30 @@ func (p *Plugin) Definition() fsm.Definition {
 	}
 	states = append(states, "completed")
 
-	firstState := stateName(1, useChapterNames)
-	var transitions []fsm.Transition
-	transitions = append(transitions, fsm.Transition{
-		From: "outline", To: firstState, Trigger: "start_writing",
-	})
-	for i := 1; i < count; i++ {
+	// Initial state
+	initialState := stateName(start, useChapterNames)
+	if !skipOutline {
+		initialState = "outline"
+	}
+
+	// Build transitions
+	transitions := []fsm.Transition{}
+	if !skipOutline {
+		transitions = append(transitions, fsm.Transition{
+			From: "outline", To: stateName(start, useChapterNames), Trigger: "start_writing",
+		})
+	}
+	for i := start; i < lastState; i++ {
 		transitions = append(transitions, fsm.Transition{
 			From: stateName(i, useChapterNames), To: stateName(i+1, useChapterNames), Trigger: "continue_writing",
 		})
 	}
 	transitions = append(transitions, fsm.Transition{
-		From: stateName(count, useChapterNames), To: "completed", Trigger: "finish",
+		From: stateName(lastState, useChapterNames), To: "completed", Trigger: "finish",
 	})
 
 	return fsm.Definition{
-		InitialState: "outline",
+		InitialState: initialState,
 		States:       states,
 		Transitions:  transitions,
 		Version:      "0.3.0",
@@ -1365,8 +1403,12 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 				p.reloadChaptersFromArtifacts(ctx, input.TaskID, n-1)
 			}
 
-			// Seed knowledge on first chapter if not yet seeded
-			if len(p.chaptersDef) > 0 && n == 1 {
+			// Seed knowledge on first effective chapter
+			effectiveStart := p.startChapter
+			if effectiveStart < 1 {
+				effectiveStart = 1
+			}
+			if len(p.chaptersDef) > 0 && n == effectiveStart {
 				mgr := p.rt.GetKnowledgeManager()
 				if mgr != nil {
 					ver, err := mgr.GetLatestVersion(ctx, input.TaskID)
@@ -1379,7 +1421,6 @@ func (p *Plugin) enterChapterHook(state string) fsm.Hook {
 					}
 				}
 			}
-
 			if p.worldEngineDB != "" || p.worldEngineProject != "" {
 				initResult, err := p.weProvider.Initialize(ctx)
 				if err != nil {

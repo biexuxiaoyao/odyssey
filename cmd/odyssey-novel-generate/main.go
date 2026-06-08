@@ -39,6 +39,7 @@ func main() {
 		worldEngineProject = flag.String("world-engine-project", os.ExpandEnv("$HOME/Projects/active/ai/world-engine"), "path to world-engine project root")
 		worldEngineDB      = flag.String("world-engine-db", "", "path to world-engine SQLite DB")
 		worldEngineMode    = flag.String("world-engine-mode", "", "WE mode (empty=V1/V2, tick-lite=EventLog only)")
+		startChapter      = flag.Int("start-chapter", 0, "start from chapter N (0 or 1 = first chapter)")
 		llmBackend         = flag.String("llm", "api", "LLM backend: api, claude, file")
 		novelDataDirFlag   = flag.String("novel-data-dir", "", "compiler output (auto-detected if empty)")
 		proseDirFlag       = flag.String("prose-dir", "", "chapter .txt files (default: <output-dir>/chapters)")
@@ -142,13 +143,23 @@ func main() {
 	// and falls back to hardcoded AllChapters only as last resort.
 	chapterDefs, sourceInfo := noveldomain.LoadChapterDefsFromDataDirOrFallback(novelDataDir, noveldomain.AllChapters)
 	fullChapterCount := len(chapterDefs)
+	if *startChapter > 0 {
+		startIdx := *startChapter - 1
+		endIdx := startIdx + *chapters
+		if endIdx > len(chapterDefs) { endIdx = len(chapterDefs) }
+		chapterDefs = chapterDefs[startIdx:endIdx]
+	} else if *chapters > 0 && *chapters < len(chapterDefs) {
+
+
 	if *chapters > 0 && *chapters < len(chapterDefs) {
 		chapterDefs = chapterDefs[:*chapters]
+	}
 	}
 	fmt.Printf("  Chapter source:   %s\n", sourceInfo.String())
 
 	novelPlugin := novel.NewPluginWithConfig(novel.Config{
 		ChapterCount:       *chapters,
+		StartChapter:      *startChapter,
 		FullChapterCount:   fullChapterCount,
 		WordsPerBatch:      10000,
 		Enhanced:           true,

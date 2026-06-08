@@ -31,6 +31,7 @@ func main() {
 	weDB := flag.String("we-db", "", "path to world-engine SQLite DB")
 	compiledDir := flag.String("compiled-dir", "", "path to compiled novel data")
 	chapters := flag.Int("chapters", 3, "number of chapters to generate")
+	startChapter := flag.Int("start-chapter", 0, "start from chapter N")
 	flag.Parse()
 
 	if *weProject == "" || *weDB == "" || *compiledDir == "" {
@@ -58,7 +59,12 @@ func main() {
 
 	// ── Chapter definitions ──
 	chapterDefs, _ := noveldomain.LoadChapterDefsFromDataDirOrFallback(*compiledDir, noveldomain.AllChapters)
-	if len(chapterDefs) > *chapters {
+	if *startChapter > 0 {
+		startIdx := *startChapter - 1
+		endIdx := startIdx + *chapters
+		if endIdx > len(chapterDefs) { endIdx = len(chapterDefs) }
+		chapterDefs = chapterDefs[startIdx:endIdx]
+	} else if *chapters > 0 && *chapters < len(chapterDefs) {
 		chapterDefs = chapterDefs[:*chapters]
 	}
 	fmt.Printf("Chapters: %d (from %s)\n", len(chapterDefs), *compiledDir)
@@ -66,6 +72,7 @@ func main() {
 	// ── Plugin with tick-lite adapter ──
 	novelPlugin := novel.NewPluginWithConfig(noveldomain.Config{
 		ChapterCount:       len(chapterDefs),
+		StartChapter:      *startChapter,
 		FullChapterCount:   len(chapterDefs),
 		WordsPerBatch:      200,
 		Enhanced:           true,

@@ -162,18 +162,21 @@ func (a *TickLiteWorldEngineProvider) QueryWorldSnapshot(ctx context.Context, ch
 		"--db", a.DBPath,
 		"--chapter", fmt.Sprintf("%d", chapterNum),
 	}
+	if a.CompiledDir != "" {
+		args = append(args, "--world-seed", a.CompiledDir)
+	}
 	for _, pid := range povIDs {
 		args = append(args, "--pov", pid)
 	}
+
 
 	var snap WorldSnapshot
 	err := a.runScript(ctx, &snap, "snapshot", args...)
 	if err != nil {
 		fmt.Printf("  ⚠ tick-lite snapshot (ch%02d): %v\n", chapterNum, err)
-		return nil, nil // graceful degradation — same pattern as V1 adapter
+		return nil, nil
 	}
 
-	// Fill in defaults if the Python script didn't provide them.
 	if snap.WorldID == "" {
 		snap.WorldID = "tick_lite_world"
 	}
@@ -187,7 +190,6 @@ func (a *TickLiteWorldEngineProvider) QueryWorldSnapshot(ctx context.Context, ch
 
 	return &snap, nil
 }
-
 // ── Stub methods (delegate to noop — Tick-lite doesn't need these yet) ────
 
 func (a *TickLiteWorldEngineProvider) QueryForbiddenFacts(ctx context.Context, characterIDs []string) ([]ForbiddenFact, error) {
