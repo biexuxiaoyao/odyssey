@@ -9,7 +9,7 @@ import (
 func BuildChapterPrompt(ch ChapterDef) string {
 	var b strings.Builder
 
-	b.WriteString(fmt.Sprintf("你正在写《病怏怏的中药味》第%d章：「%s」\n\n", ch.Number, ch.Title))
+	b.WriteString(fmt.Sprintf("你正在写《病怏怏的中药味》「%s」\n\n", ch.Title))
 	b.WriteString(fmt.Sprintf("卷：%s（第%d卷）\n", ch.Volume, ch.VolumeNum))
 	b.WriteString(fmt.Sprintf("时间：%s\n", ch.TimeLabel))
 	b.WriteString(fmt.Sprintf("视角：%s\n", ch.POV))
@@ -116,11 +116,11 @@ func BuildChapterPrompt(ch ChapterDef) string {
 	}
 
 	b.WriteString("\n---\n")
-	b.WriteString(fmt.Sprintf("请用中文写出第%d章「%s」的正文。", ch.Number, ch.Title))
+	b.WriteString(fmt.Sprintf("请用中文写出「%s」的正文。", ch.Title))
 	if ch.POV != "" {
 		b.WriteString(fmt.Sprintf("本章视角：%s。", ch.POV))
 	}
-	b.WriteString("\n")
+	b.WriteString("\n直接以正文开头，不要写任何标题行。\n")
 
 	return b.String()
 }
