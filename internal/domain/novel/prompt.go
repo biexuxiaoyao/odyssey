@@ -107,11 +107,15 @@ func BuildChapterPrompt(ch ChapterDef) string {
 		}
 	}
 
-	// Writing constraints
+	// Writing constraints from chapters.yaml (per-chapter specific).
+	// Global compiled constraints (102 items) are injected separately via
+	// buildConstraintsSection in render_package.go.
 	if len(ch.Constraints) > 0 {
-		b.WriteString("\n=== 写作约束 ===\n")
+		b.WriteString("\n=== 本章写作约束 ===\n")
+		b.WriteString("（全局分层约束见下方「写作约束（分层）」section）\n")
 		for _, c := range ch.Constraints {
-			b.WriteString(fmt.Sprintf("- %s\n", c))
+			priority := classifyConstraintPriority(c)
+			b.WriteString(fmt.Sprintf("- [%s] %s\n", priority, c))
 		}
 	}
 
@@ -139,3 +143,42 @@ func statusLabel(s string) string {
 		return s
 	}
 }
+
+// classifyConstraintPriority returns a priority tag for a constraint string.
+//   - 关键 (critical): contains hard inviolable keywords
+//   - 重要 (important): contains strong recommendation keywords
+//   - 参考 (reference): writing suggestion, stylistic guidance
+func classifyConstraintPriority(c string) string {
+	// Hard inviolable constraints
+	hardKeywords := []string{
+		"禁止", "不得", "必须", "唯一", "永不", "不能写", "只能写",
+		"不可", "绝不", "绝不要", "必须不",
+	}
+	for _, kw := range hardKeywords {
+		if strings.Contains(c, kw) {
+			return "关键"
+		}
+	}
+	// Strong recommendation
+	importantKeywords := []string{
+		"避免", "不要写", "不要", "拒绝", "不让", "不用",
+		"不使用", "不解释", "不说破", "不揭示",
+	}
+	for _, kw := range importantKeywords {
+		if strings.Contains(c, kw) {
+			return "重要"
+		}
+	}
+	// Stylistic guidance
+	suggestionKeywords := []string{
+		"聚焦", "保持", "限制", "建议", "考虑", "尽量",
+		"通过", "以", "用", "保留",
+	}
+	for _, kw := range suggestionKeywords {
+		if strings.Contains(c, kw) {
+			return "参考"
+		}
+	}
+	return "关键" // Default to critical for safety
+}
+

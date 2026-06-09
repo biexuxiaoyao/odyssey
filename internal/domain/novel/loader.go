@@ -171,6 +171,12 @@ type NovelForceBehavior struct {
 	Description string `json:"description"`
 }
 
+// IntensityPoint is a single intensity measurement at a given tick.
+type IntensityPoint struct {
+	Tick  int     `json:"tick"`
+	Value float64 `json:"value"`
+}
+
 // NovelForceArcOwners handles "owner" being either a string or an array of strings.
 type NovelForceArcOwners struct {
 	Owners []string
@@ -200,6 +206,8 @@ type NovelForceArc struct {
 	ResolutionChapter int                  `json:"resolution_chapter"`
 	ResolveType       string               `json:"resolve_type"`
 	Behaviors         []NovelForceBehavior `json:"behaviors"`
+	// IntensityCurve is the per-chapter intensity curve for this force arc.
+	IntensityCurve    []IntensityPoint     `json:"intensity_curve"`
 }
 
 // OwnerIDs returns the owner identifiers for this force arc.
@@ -637,6 +645,204 @@ func LoadPromisePlan(dataDir string) *NovelPromisePlan {
 		plan.ForceArcs = []NovelForceArc{}
 	}
 	return &plan
+}
+
+// ── Loading constraints.json ────────────────────────────────────────
+
+// NovelConstraintItem is a single constraint from compiled constraints.json.
+type NovelConstraintItem struct {
+	ConstraintID     string      `json:"constraint_id"`
+	Source           string      `json:"source"`
+	Priority         string      `json:"priority"`
+	Description      string      `json:"description"`
+	Category         string      `json:"category"`
+	TargetCharacter  interface{} `json:"target_character,omitempty"`
+}
+
+// LoadConstraints loads constraints.json from dataDir.
+func LoadConstraints(dataDir string) []NovelConstraintItem {
+	if dataDir == "" {
+		return nil
+	}
+	path := filepath.Join(dataDir, "constraints.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "⚠ constraints.json read error at %s: %v\n", path, err)
+		}
+		return nil
+	}
+	var items []NovelConstraintItem
+	if err := json.Unmarshal(data, &items); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠ constraints.json unmarshal error at %s: %v\n", path, err)
+		return nil
+	}
+	if items == nil {
+		items = []NovelConstraintItem{}
+	}
+	return items
+}
+
+// ── Loading symbol_arc.json ─────────────────────────────────────────
+
+// SymbolArcEntry is a single entry in a symbol's arc.
+type SymbolArcEntry struct {
+	Chapter   int     `json:"chapter"`
+	Intensity float64 `json:"intensity"`
+	Meaning   string  `json:"meaning"`
+}
+
+// SymbolArc is a single symbol's arc across chapters.
+type SymbolArc struct {
+	SymbolID        string           `json:"symbol_id"`
+	Name            string           `json:"name"`
+	FirstAppearance int              `json:"first_appearance"`
+	Arc             []SymbolArcEntry `json:"arc"`
+}
+
+// LoadSymbolArcs loads symbol_arc.json from dataDir/packs/novel/.
+func LoadSymbolArcs(dataDir string) []SymbolArc {
+	if dataDir == "" {
+		return nil
+	}
+	path := filepath.Join(dataDir, "packs", "novel", "symbol_arc.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "⚠ symbol_arc.json read error at %s: %v\n", path, err)
+		}
+		return nil
+	}
+	var arcs []SymbolArc
+	if err := json.Unmarshal(data, &arcs); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠ symbol_arc.json unmarshal error at %s: %v\n", path, err)
+		return nil
+	}
+	return arcs
+}
+
+// ── Loading scent_arc.json ──────────────────────────────────────────
+
+// ScentArcEntry is a single scent event in the per-chapter scent arc.
+type ScentArcEntry struct {
+	Chapter            int     `json:"chapter"`
+	SongWanLevel       float64 `json:"song_wan_level"`
+	JiangCiLevel       float64 `json:"jiang_ci_level"`
+	EmotionalIntensity float64 `json:"emotional_intensity"`
+	EventType          string  `json:"event_type"`
+	TypeDetail         string  `json:"type_detail"`
+}
+
+// LoadScentArc loads scent_arc.json from dataDir/packs/novel/.
+func LoadScentArc(dataDir string) []ScentArcEntry {
+	if dataDir == "" {
+		return nil
+	}
+	path := filepath.Join(dataDir, "packs", "novel", "scent_arc.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "⚠ scent_arc.json read error at %s: %v\n", path, err)
+		}
+		return nil
+	}
+	var events []ScentArcEntry
+	if err := json.Unmarshal(data, &events); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠ scent_arc.json unmarshal error at %s: %v\n", path, err)
+		return nil
+	}
+	return events
+}
+
+// ── Loading calendar_context.json ───────────────────────────────────
+
+// CalendarContextEntry is per-chapter calendar info.
+type CalendarContextEntry struct {
+	Chapter    int    `json:"chapter"`
+	Year       int    `json:"year"`
+	Season     string `json:"season"`
+	SongWanAge int    `json:"song_wan_age"`
+	JiangCiAge int    `json:"jiang_ci_age"`
+}
+
+// LoadCalendarContext loads calendar_context.json from dataDir/packs/novel/.
+func LoadCalendarContext(dataDir string) []CalendarContextEntry {
+	if dataDir == "" {
+		return nil
+	}
+	path := filepath.Join(dataDir, "packs", "novel", "calendar_context.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "⚠ calendar_context.json read error at %s: %v\n", path, err)
+		}
+		return nil
+	}
+	var entries []CalendarContextEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠ calendar_context.json unmarshal error at %s: %v\n", path, err)
+		return nil
+	}
+	return entries
+}
+
+// ── World seed sub-loaders ─────────────────────────────────────────
+
+// WorldSeedEconomyEntry is a single economy snapshot from economy_seed.json.
+type WorldSeedEconomyEntry struct {
+	Household      string  `json:"household"`
+	Income         string  `json:"income"`
+	Burden         string  `json:"burden"`
+	DebtLevel      string  `json:"debt_level"`
+	DrugCostRatio  string  `json:"drug_cost_ratio"`
+	Stress         string  `json:"stress"`
+	TickRangeStart int     `json:"tick_range,omitempty"`
+	TickRangeEnd   int     `json:"tick_range_end,omitempty"`
+}
+
+// LoadWorldSeedEconomy loads economy_seed.json from dataDir/world_seed/.
+func LoadWorldSeedEconomy(dataDir string) []map[string]any {
+	if dataDir == "" {
+		return nil
+	}
+	path := filepath.Join(dataDir, "world_seed", "economy_seed.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil
+	}
+	return entries
+}
+
+// WorldSeedHealthEntry is a single health snapshot from health_seed.json.
+type WorldSeedHealthEntry struct {
+	Tick        int      `json:"tick"`
+	CharacterID string   `json:"character_id"`
+	Phase       string   `json:"phase"`
+	Medication  string   `json:"medication"`
+	Energy      string   `json:"energy"`
+	Symptoms    string   `json:"symptoms"`
+	Forbidden   []string `json:"forbidden,omitempty"`
+}
+
+// LoadWorldSeedHealth loads health_seed.json from dataDir/world_seed/.
+func LoadWorldSeedHealth(dataDir string) []WorldSeedHealthEntry {
+	if dataDir == "" {
+		return nil
+	}
+	path := filepath.Join(dataDir, "world_seed", "health_seed.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var entries []WorldSeedHealthEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil
+	}
+	return entries
 }
 
 // ── Quality contract rule mapping ──────────────────────────────────

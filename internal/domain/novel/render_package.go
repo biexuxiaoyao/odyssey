@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/odyssey-ai/odyssey/internal/domain/novel/adapter"
@@ -193,6 +195,25 @@ type ChapterRenderPackage struct {
 	// PromisePlanHints are per-chapter hints derived from loaded promise_plan.json.
 	ProseStyle       *NovelProseStyle // T6: prose style rules from prose_style.json
 	PromisePlanHints []string
+	// ForceIntensityHints are per-chapter narrative force intensities computed from promise_plan.json.
+	// Each entry describes one active force and its intensity (0.0-1.0) in this chapter.
+	ForceIntensityHints []string
+	// TensionEdgeHints are per-chapter tension edge intensities from novel_contract.json.
+	TensionEdgeHints    []string
+	// NovelContractContext is rendered narrative context from novel_contract.json
+	// (promise_details, narrative_goals, voice_constraints).
+	NovelContractContext string
+	// SymbolArcs holds loaded symbol_arc.json data (per-chapter symbol meanings).
+	SymbolArcs []SymbolArc
+	// ScentArcs holds loaded scent_arc.json data (scent arc across chapters).
+	ScentArcs []ScentArcEntry
+	// CalendarContext holds loaded calendar_context.json data (per-chapter time info).
+	CalendarContext []CalendarContextEntry
+	// WorldSeedEconomy holds economy snapshots from world_seed/economy_seed.json.
+	WorldSeedEconomy []map[string]any
+	// Constraints holds structured constraints from compiled constraints.json.
+	// Grouped by category and priority for stratified prompt injection.
+	Constraints []NovelConstraintItem
 	QualityContract  *NovelQualityContract
 	// ChapterContext is the compiled visibility packet from
 	// setting-compiler's chapter_context/chNN.json (Phase 2+).
@@ -423,6 +444,14 @@ func (p *Plugin) buildChapterRenderPackageWithError(ctx context.Context, n int, 
 		PreviousText:     p.previousChapterContextText(n),
 		ProseStyle:       p.proseStyle,
 		PromisePlanHints: BuildChapterPromiseHints(p.promisePlan, n),
+		ForceIntensityHints: buildForceIntensityHints(p.promisePlan, n),
+		TensionEdgeHints:    buildTensionEdgeHints(p.novelDataDir, n),
+		NovelContractContext: buildNovelContractContextSection(p.novelDataDir, n),
+		SymbolArcs: LoadSymbolArcs(p.novelDataDir),
+		ScentArcs: LoadScentArc(p.novelDataDir),
+		CalendarContext: LoadCalendarContext(p.novelDataDir),
+		WorldSeedEconomy: LoadWorldSeedEconomy(p.novelDataDir),
+		Constraints: LoadConstraints(p.novelDataDir),
 		QualityContract:  p.qualityContract,
 		ChapterContext:   LoadChapterContextPacket(p.novelDataDir, n),
 	}
@@ -604,6 +633,14 @@ func (p *Plugin) buildChapterRenderPackage(n int, summaries string) ChapterRende
 		PreviousText:     p.previousChapterContextText(n),
 		ProseStyle:       p.proseStyle,
 		PromisePlanHints: BuildChapterPromiseHints(p.promisePlan, n),
+		ForceIntensityHints: buildForceIntensityHints(p.promisePlan, n),
+		TensionEdgeHints:    buildTensionEdgeHints(p.novelDataDir, n),
+		NovelContractContext: buildNovelContractContextSection(p.novelDataDir, n),
+		SymbolArcs: LoadSymbolArcs(p.novelDataDir),
+		ScentArcs: LoadScentArc(p.novelDataDir),
+		CalendarContext: LoadCalendarContext(p.novelDataDir),
+		WorldSeedEconomy: LoadWorldSeedEconomy(p.novelDataDir),
+		Constraints: LoadConstraints(p.novelDataDir),
 		QualityContract:  p.qualityContract,
 		ChapterContext:   LoadChapterContextPacket(p.novelDataDir, n),
 	}
@@ -688,6 +725,15 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 	if beatMonoContent != "" {
 		sections = append(sections, promptSection{
 			name: "BeatTypeMonoNoAware", content: beatMonoContent, priority: priorityCritical,
+		})
+	}
+
+	// CRITICAL: ChapterContextPacket (Phase 2+ — compiled visibility constraints)
+	// Placed early so LLM sees boundaries BEFORE key_details.
+	chapterContextContent := buildChapterContextSection(pkg)
+	if chapterContextContent != "" {
+		sections = append(sections, promptSection{
+			name: "ChapterContext", content: chapterContextContent, priority: priorityCritical,
 		})
 	}
 
@@ -935,6 +981,53 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 		})
 	}
 
+	// HIGH: 叙事力量强度 — 本章活跃的叙事力量及其强度曲线
+	forceContent := buildForceIntensitySection(pkg)
+	if forceContent != "" {
+		sections = append(sections, promptSection{
+			name: "ForceIntensity", content: forceContent, priority: priorityHigh,
+		})
+	}
+
+	// HIGH: 张力边 — 本章活跃的冲突结构
+	edgeContent := buildTensionEdgeSection(pkg)
+	if edgeContent != "" {
+		sections = append(sections, promptSection{
+			name: "TensionEdge", content: edgeContent, priority: priorityHigh,
+		})
+	}
+
+	// HIGH: 结构化约束（constraints.json 分层渲染）
+	constraintsContent := buildConstraintsSection(pkg)
+	if constraintsContent != "" {
+		sections = append(sections, promptSection{
+			name: "Constraints", content: constraintsContent, priority: priorityHigh,
+		})
+	}
+
+	// HIGH: NovelContractContext — 叙事目标、承诺详情、声音约束
+	if pkg.NovelContractContext != "" {
+		sections = append(sections, promptSection{
+			name: "NovelContractContext", content: pkg.NovelContractContext, priority: priorityHigh,
+		})
+	}
+
+	// HIGH: 象征弧线 — 本章活跃物象及其含义
+	symbolContent := buildSymbolArcSection(pkg)
+	if symbolContent != "" {
+		sections = append(sections, promptSection{
+			name: "SymbolArc", content: symbolContent, priority: priorityHigh,
+		})
+	}
+
+	// HIGH: 气味弧线 — 本章在全书气味弧线中的位置
+	scentContent := buildScentArcSection(pkg)
+	if scentContent != "" {
+		sections = append(sections, promptSection{
+			name: "ScentArc", content: scentContent, priority: priorityHigh,
+		})
+	}
+
 	// CRITICAL: ProseStyle rules (T6)
 	proseStyleContent := buildProseStyleSection(pkg)
 	if proseStyleContent != "" {
@@ -987,13 +1080,6 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 		})
 	}
 
-	// HIGH: ChapterContextPacket (Phase 2+ — compiled visibility constraints)
-	chapterContextContent := buildChapterContextSection(pkg)
-	if chapterContextContent != "" {
-		sections = append(sections, promptSection{
-			name: "ChapterContext", content: chapterContextContent, priority: priorityHigh,
-		})
-	}
 
 	// MEDIUM: Dream Context (P3 — memory risk, NPC lifecycle, narrative beats)
 	dreamSection := buildDreamContextSection(pkg)
@@ -1148,6 +1234,251 @@ func buildQualityContractSection(pkg ChapterRenderPackage) string {
 	}
 
 	return b.String()
+}
+
+// buildConstraintsSection formats compiled constraints.json into a stratified
+// prompt section grouped by category and priority.
+func buildSymbolArcSection(pkg ChapterRenderPackage) string {
+	if len(pkg.SymbolArcs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 物象弧线 ===\n")
+	b.WriteString("物象含义随章节变化。已建立的物象不要遗忘。\n\n")
+	ch := pkg.Chapter.Number
+	for _, sa := range pkg.SymbolArcs {
+		// Find the entry for this exact chapter
+		var currentEntry *SymbolArcEntry
+		var nextEntry *SymbolArcEntry
+		for i := range sa.Arc {
+			if sa.Arc[i].Chapter == ch {
+				currentEntry = &sa.Arc[i]
+			}
+			if sa.Arc[i].Chapter > ch && (nextEntry == nil || sa.Arc[i].Chapter < nextEntry.Chapter) {
+				nextEntry = &sa.Arc[i]
+			}
+		}
+		if currentEntry != nil {
+			status := ""
+			if sa.FirstAppearance == ch {
+				status = " 【首次出现】"
+			}
+			firstCh := sa.Arc[0].Chapter
+			lastCh := sa.Arc[len(sa.Arc)-1].Chapter
+			b.WriteString(fmt.Sprintf("- [%s] %s（强度=%.1f）%s：%s（第%d章→第%d章）\n",
+				sa.SymbolID, sa.Name, currentEntry.Intensity, status,
+				currentEntry.Meaning, firstCh, lastCh))
+		} else {
+			// Show upcoming/previous
+			firstCh := sa.Arc[0].Chapter
+			if ch < firstCh {
+				b.WriteString(fmt.Sprintf("- [%s] %s（尚未出现，将在第%d章首次出现）\n", sa.SymbolID, sa.Name, firstCh))
+			} else {
+				// Find the most recent past entry for context
+				for i := len(sa.Arc) - 1; i >= 0; i-- {
+					if sa.Arc[i].Chapter < ch {
+						b.WriteString(fmt.Sprintf("- [%s] %s（上次在第%d章：%s）\n", sa.SymbolID, sa.Name, sa.Arc[i].Chapter, sa.Arc[i].Meaning))
+						break
+					}
+				}
+			}
+		}
+	}
+	return b.String()
+}
+
+func buildScentArcSection(pkg ChapterRenderPackage) string {
+	if len(pkg.ScentArcs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 气味弧线 ===\n")
+
+	ch := pkg.Chapter.Number
+
+	// Find current chapter's scent event
+	var currentEvent *ScentArcEntry
+	var firstEvent *ScentArcEntry
+	var lastEvent *ScentArcEntry
+	for i := range pkg.ScentArcs {
+		e := &pkg.ScentArcs[i]
+		if firstEvent == nil || e.Chapter < firstEvent.Chapter {
+			firstEvent = e
+		}
+		if lastEvent == nil || e.Chapter > lastEvent.Chapter {
+			lastEvent = e
+		}
+		if e.Chapter == ch {
+			currentEvent = e
+		}
+	}
+
+	if currentEvent != nil {
+		b.WriteString(fmt.Sprintf("当前气味：宋晚=%.1f，江辞=%.1f（%s）\n", currentEvent.SongWanLevel, currentEvent.JiangCiLevel, currentEvent.EventType))
+		if currentEvent.TypeDetail != "" {
+			b.WriteString(fmt.Sprintf("说明：%s\n", currentEvent.TypeDetail))
+		}
+		if currentEvent.EmotionalIntensity > 0 {
+			b.WriteString(fmt.Sprintf("情感强度：%.1f/1.0\n", currentEvent.EmotionalIntensity))
+		}
+	}
+
+	// Show full arc summary
+	if firstEvent != nil && lastEvent != nil && firstEvent != lastEvent {
+		b.WriteString(fmt.Sprintf("\n全书弧线：第%d章（%.1f）→ ... → 第%d章（%.1f）\n",
+			firstEvent.Chapter, firstEvent.SongWanLevel,
+			lastEvent.Chapter, lastEvent.SongWanLevel))
+	}
+
+	// Show upcoming scent events
+	var upcoming []ScentArcEntry
+	for _, e := range pkg.ScentArcs {
+		if e.Chapter > ch {
+			upcoming = append(upcoming, e)
+		}
+	}
+	if len(upcoming) > 0 {
+		b.WriteString("\n后续气味事件：\n")
+		for _, e := range upcoming {
+			b.WriteString(fmt.Sprintf("- 第%d章：%s（宋晚=%.1f，江辞=%.1f，情感强度=%.1f）\n",
+				e.Chapter, e.EventType, e.SongWanLevel, e.JiangCiLevel, e.EmotionalIntensity))
+		}
+	}
+
+	if currentEvent == nil && len(pkg.ScentArcs) > 0 {
+		b.WriteString("\n（本章无直接气味事件，但气味弧线仍在进展中）\n")
+	}
+
+	return b.String()
+}
+
+// buildCalendarContextSection formats per-chapter calendar context for prompt injection.
+func buildCalendarContextSection(pkg ChapterRenderPackage) string {
+	if len(pkg.CalendarContext) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	ch := pkg.Chapter.Number
+	// Find current chapter's entry
+	var current *CalendarContextEntry
+	for i := range pkg.CalendarContext {
+		if pkg.CalendarContext[i].Chapter == ch {
+			current = &pkg.CalendarContext[i]
+			break
+		}
+	}
+	if current == nil {
+		return ""
+	}
+	b.WriteString("\n=== 日历上下文 ===\n")
+	b.WriteString(fmt.Sprintf("时间：%d年%s\n", current.Year, current.Season))
+	b.WriteString(fmt.Sprintf("角色年龄：宋晚 %d岁，江辞 %d岁\n", current.SongWanAge, current.JiangCiAge))
+	// Show relative time from start
+	if len(pkg.CalendarContext) > 0 && pkg.CalendarContext[0].Chapter > 0 {
+		yearDelta := current.Year - pkg.CalendarContext[0].Year
+		if yearDelta > 0 {
+			b.WriteString(fmt.Sprintf("距故事开始：约%d年\n", yearDelta))
+		}
+	}
+	return b.String()
+}
+
+// buildEconomyContextSection renders economy context from world_seed/economy_seed.json.
+func buildEconomyContextSection(pkg ChapterRenderPackage) string {
+	if len(pkg.WorldSeedEconomy) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 经济背景 ===\n")
+	for _, entry := range pkg.WorldSeedEconomy {
+		household, _ := entry["household"].(string)
+		householdLabel := ""
+		switch household {
+		case "jiang_ci":
+			householdLabel = "江辞家"
+		case "song_wan":
+			householdLabel = "宋晚家"
+		default:
+			householdLabel = household
+		}
+		income, _ := entry["income"].(string)
+		stress, _ := entry["stress"].(string)
+		burden, _ := entry["burden"].(string)
+		drugCost, _ := entry["drug_cost_ratio"].(string)
+		b.WriteString(fmt.Sprintf("- %s：%s（经济压力=%s，药费占比=%s，%s）\n",
+			householdLabel, income, stress, drugCost, burden))
+	}
+	return b.String()
+}
+func buildConstraintsSection(pkg ChapterRenderPackage) string {
+	if len(pkg.Constraints) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n=== 写作约束（分层） ===\n")
+	b.WriteString("约束按类别和优先级分组。关键=必须遵守，高=尽量遵守，中=写作建议\n\n")
+
+	// Group: critical first (regardless of category)
+	critical := filterConstraints(pkg.Constraints, "critical")
+	if len(critical) > 0 {
+		b.WriteString("【关键约束】\n")
+		for _, c := range critical {
+			b.WriteString(fmt.Sprintf("- %s\n", c.Description))
+		}
+		b.WriteString("\n")
+	}
+
+	// Group by category for high/medium
+	for _, cat := range []string{"writing", "character", "scent", "health", "physics"} {
+		items := filterConstraintsByCategory(pkg.Constraints, cat)
+		if len(items) == 0 {
+			continue
+		}
+		catLabel := map[string]string{
+			"writing":    "写作建议",
+			"character":  "角色信念",
+			"scent":      "气味约束",
+			"health":     "健康约束",
+			"physics":    "物理规则",
+		}
+		b.WriteString(fmt.Sprintf("【%s】\n", catLabel[cat]))
+		for _, item := range items {
+			if item.Priority == "critical" {
+				continue // already shown above
+			}
+			priLabel := ""
+			if item.Priority == "high" {
+				priLabel = " [重要]"
+			}
+			b.WriteString(fmt.Sprintf("- %s%s\n", item.Description, priLabel))
+		}
+		b.WriteString("\n")
+	}
+
+	return b.String()
+}
+
+// filterConstraints returns items with the given priority.
+func filterConstraints(items []NovelConstraintItem, priority string) []NovelConstraintItem {
+	var out []NovelConstraintItem
+	for _, item := range items {
+		if item.Priority == priority {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// filterConstraintsByCategory returns items without critical priority for the given category.
+func filterConstraintsByCategory(items []NovelConstraintItem, category string) []NovelConstraintItem {
+	var out []NovelConstraintItem
+	for _, item := range items {
+		if item.Category == category {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // buildProseStyleSection formats the prose style rules for prompt injection.
@@ -1572,6 +1903,20 @@ func buildChapterContextSection(pkg ChapterRenderPackage) string {
 				b.WriteString(fmt.Sprintf("  · %s\n", m))
 			}
 		}
+		// Reader inference — what the reader should feel in this chapter
+		if len(gs.ReaderInference) > 0 {
+			b.WriteString("- 读者应感受到：\n")
+			for _, ri := range gs.ReaderInference {
+				b.WriteString(fmt.Sprintf("  · %s\n", ri))
+			}
+		}
+		// Allowed text literals — exact quotes available for use
+		if len(gs.AllowedLiterals) > 0 {
+			b.WriteString("- 本章可用的原文（必须精确使用）：\n")
+			for _, lit := range gs.AllowedLiterals {
+				b.WriteString(fmt.Sprintf("  \"%s\"\n", lit))
+			}
+		}
 		if len(gs.MustNotSurface) > 0 {
 			b.WriteString("- 禁止写入：")
 			b.WriteString(strings.Join(gs.MustNotSurface, " / "))
@@ -1825,5 +2170,222 @@ func buildIntentPlanSection(pkg ChapterRenderPackage) string {
 		b.WriteString(fmt.Sprintf("- 修订边界：%s\n", strings.Join(plan.RevisionFocus, " / ")))
 	}
 
+	return b.String()
+}
+
+
+// ═══════════════════════════════════════════════════════════════════
+// Narrative Force Intensity functions
+// ═══════════════════════════════════════════════════════════════════
+
+// buildForceIntensityHints computes per-chapter narrative force intensities
+// from the compiled promise_plan.json. Returns a hint for each active force
+// in this chapter: its intensity (0.0-1.0), direction, and description.
+func buildForceIntensityHints(plan *NovelPromisePlan, chapter int) []string {
+	if plan == nil || len(plan.ForceArcs) == 0 {
+		return nil
+	}
+	var hints []string
+	for _, fa := range plan.ForceArcs {
+		intensity := forceIntensityForChapter(fa, chapter)
+		if intensity < 0 {
+			continue
+		}
+		dirLabel := ""
+		switch fa.Direction {
+		case "pulling":
+			dirLabel = "牵引"
+		case "pushing":
+			dirLabel = "推动"
+		case "blocking":
+			dirLabel = "阻碍"
+		default:
+			dirLabel = fa.Direction
+		}
+		hints = append(hints, fmt.Sprintf("[%s] %s（强度=%.1f，方向=%s）：%s",
+			fa.ForceID, fa.Name, intensity, dirLabel, fa.Description))
+	}
+	return hints
+}
+
+// forceIntensityForChapter finds the intensity value for a force arc at a given chapter.
+// Returns -1.0 if no intensity measurement exists for this chapter.
+func forceIntensityForChapter(fa NovelForceArc, chapter int) float64 {
+	for _, pt := range fa.IntensityCurve {
+		ch := pt.Tick/3 + 1 // tick = (ch-1)*3
+		if ch == chapter {
+			return pt.Value
+		}
+	}
+	return -1.0
+}
+
+// TensionEdgeData holds loaded tension edge data from novel_contract.json.
+type TensionEdgeData struct {
+	EdgeID             string              `json:"edge_id"`
+	Forces             []string            `json:"forces"`
+	Description        string              `json:"description"`
+	PeakChapter        int                 `json:"peak_chapter"`
+	PeakType           string              `json:"peak_type"`
+	IntensityByChapter []EdgeIntensityPoint `json:"intensity_by_chapter"`
+}
+
+// EdgeIntensityPoint is a single intensity measurement for a tension edge at a chapter.
+type EdgeIntensityPoint struct {
+	Chapter int     `json:"chapter"`
+	Value   float64 `json:"value"`
+}
+
+// PromiseDetailData is a single promise detail entry from novel_contract.json.
+type PromiseDetailData struct {
+	PromiseID          string `json:"promise_id"`
+	Description        string `json:"description"`
+	CreatedChapter     int    `json:"created_chapter"`
+	ExpectedResolution int   `json:"expected_resolution"`
+	PromiseType        string `json:"promise_type"`
+}
+
+// NovelContractWrapper wraps the loaded novel_contract.json structure.
+type NovelContractWrapper struct {
+	TensionEdges    []TensionEdgeData  `json:"tension_edges"`
+	PromiseDetails  []PromiseDetailData `json:"promise_details"`
+	NarrativeGoals  int                `json:"narrative_goals"`
+	VoiceConstraints int               `json:"voice_constraints"`
+}
+
+// buildTensionEdgeHints loads novel_contract.json from dataDir and extracts
+// per-chapter tension edge intensity for the given chapter.
+func buildTensionEdgeHints(dataDir string, chapter int) []string {
+	if dataDir == "" {
+		return nil
+	}
+	// Try v2 (quality/ subdirectory) first, then v1 (flat)
+	paths := []string{
+		filepath.Join(dataDir, "quality", "novel_contract.json"),
+		filepath.Join(dataDir, "novel_contract.json"),
+	}
+	var data []byte
+	var err error
+	for _, p := range paths {
+		data, err = os.ReadFile(p)
+		if err == nil {
+			break
+		}
+	}
+	if data == nil || err != nil {
+		return nil
+	}
+	var wrapper NovelContractWrapper
+	if err := json.Unmarshal(data, &wrapper); err != nil {
+		return nil
+	}
+	var hints []string
+	for _, edge := range wrapper.TensionEdges {
+		for _, ip := range edge.IntensityByChapter {
+			if ip.Chapter == chapter {
+				peakTag := ""
+				if edge.PeakChapter == chapter {
+					peakTag = " ⬆峰值"
+				}
+				hints = append(hints, fmt.Sprintf("[%s] 强度=%.1f%s：%s（涉及力场：%s）",
+					edge.EdgeID, ip.Value, peakTag, edge.Description,
+					strings.Join(edge.Forces, "、")))
+				break
+			}
+		}
+	}
+	return hints
+}
+
+// buildForceIntensitySection formats force intensity hints as a prompt section.
+func buildForceIntensitySection(pkg ChapterRenderPackage) string {
+	if len(pkg.ForceIntensityHints) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 本章活跃叙事力量 ===\n")
+	b.WriteString("以下力量在本章活跃。强度0.0-1.0：强度越高，本章受该力量驱动越强。\n")
+	for _, hint := range pkg.ForceIntensityHints {
+		b.WriteString(fmt.Sprintf("- %s\n", hint))
+	}
+	return b.String()
+}
+
+// buildNovelContractContextSection renders narrative context from novel_contract.json.
+// Exposes promise_details, narrative_goals count, and voice_constraints count.
+func buildNovelContractContextSection(dataDir string, chapter int) string {
+	if dataDir == "" {
+		return ""
+	}
+	paths := []string{
+		filepath.Join(dataDir, "quality", "novel_contract.json"),
+		filepath.Join(dataDir, "novel_contract.json"),
+	}
+	var raw []byte
+	var err error
+	for _, p := range paths {
+		raw, err = os.ReadFile(p)
+		if err == nil {
+			break
+		}
+	}
+	if raw == nil || err != nil {
+		return ""
+	}
+	var wrapper NovelContractWrapper
+	if err := json.Unmarshal(raw, &wrapper); err != nil {
+		return ""
+	}
+
+	var b strings.Builder
+
+	// Narrative goals context
+	if wrapper.NarrativeGoals > 0 {
+		b.WriteString(fmt.Sprintf("\n=== 叙事目标 ===\n"))
+		b.WriteString(fmt.Sprintf("全书共 %d 个叙事目标。当前章节应推动其中哪些目标由你判断。\n", wrapper.NarrativeGoals))
+	}
+
+	// Voice constraints
+	if wrapper.VoiceConstraints > 0 {
+		b.WriteString(fmt.Sprintf("\n=== 声音约束 ===\n"))
+		b.WriteString(fmt.Sprintf("全书共 %d 条声音约束（叙事声音差异化规则）。请确保本章的角色声音符合整体约束。\n", wrapper.VoiceConstraints))
+	}
+
+	// Promise details — show promises relevant to this chapter
+	if len(wrapper.PromiseDetails) > 0 {
+		b.WriteString("\n=== 全书承诺（创建→兑现）===\n")
+		b.WriteString("以下承诺在本章前后活跃。已创建的不要遗忘，已兑现的不要重提。\n\n")
+		for _, p := range wrapper.PromiseDetails {
+			status := ""
+			if p.ExpectedResolution == chapter {
+				status = " ← 本章兑现"
+			} else if p.CreatedChapter == chapter {
+				status = " ← 本章创建"
+			} else if p.CreatedChapter < chapter && chapter < p.ExpectedResolution {
+				status = "（进行中）"
+			} else if chapter > p.ExpectedResolution {
+				status = "（已兑现）"
+			} else {
+				status = "（未开始）"
+			}
+			b.WriteString(fmt.Sprintf("- [%s] %s（第%d章创建→第%d章兑现）%s\n",
+				p.PromiseType, p.Description, p.CreatedChapter, p.ExpectedResolution, status))
+		}
+	}
+
+	return b.String()
+}
+
+// buildTensionEdgeSection formats tension edge hints as a prompt section.
+func buildTensionEdgeSection(pkg ChapterRenderPackage) string {
+	if len(pkg.TensionEdgeHints) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n=== 本章活跃张力边 ===\n")
+	b.WriteString("张力边是两条叙事力量之间的冲突/张力结构。\n")
+	for _, hint := range pkg.TensionEdgeHints {
+		b.WriteString(fmt.Sprintf("- %s\n", hint))
+	}
 	return b.String()
 }
