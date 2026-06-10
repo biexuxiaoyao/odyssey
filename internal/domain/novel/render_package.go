@@ -94,6 +94,9 @@ type WorldStateSnapshot struct {
 	KnownFacts           []string
 	ForbiddenFacts       []adapter.ForbiddenFact
 	RecentUnderwater     []string
+	RefinedUnderwater   []string `json:"refined_underwater"`
+	ChangeSummary       []string `json:"change_summary"`
+	Grain               string   `json:"grain"`
 	CharacterStates      []Character
 	OpenPlotThreads      []PlotThread
 	RelevantObjects      []Object
@@ -931,20 +934,39 @@ func (pkg ChapterRenderPackage) buildPromptSections() []promptSection {
 		})
 	}
 
-	// MEDIUM: 水下世界（作者应知晓但不直接写入正文的背景）
-	if len(pkg.Snapshot.RecentUnderwater) > 0 {
-		var underwaterBuilder strings.Builder
-		underwaterBuilder.WriteString("\n=== 水下世界（作者应知晓但不直接写入正文的背景） ===\n")
-		for _, event := range pkg.Snapshot.RecentUnderwater {
-			if strings.TrimSpace(event) == "" {
-				continue
+		// MEDIUM: 水下世界（优先使用精炼层输出）
+		if len(pkg.Snapshot.RefinedUnderwater) > 0 {
+			var underwaterBuilder strings.Builder
+			underwaterBuilder.WriteString("\n=== 水下世界（精炼）===\n")
+			// 变化摘要（变化级粒度章节）
+			if len(pkg.Snapshot.ChangeSummary) > 0 {
+				underwaterBuilder.WriteString("[世界状态变化]\n")
+				for _, cs := range pkg.Snapshot.ChangeSummary {
+					underwaterBuilder.WriteString(fmt.Sprintf("- %s\n", cs))
+				}
 			}
-			underwaterBuilder.WriteString(fmt.Sprintf("- %s\n", event))
+			for _, event := range pkg.Snapshot.RefinedUnderwater {
+				if strings.TrimSpace(event) == "" {
+					continue
+				}
+				underwaterBuilder.WriteString(fmt.Sprintf("- %s\n", event))
+			}
+			sections = append(sections, promptSection{
+				name: "UnderwaterEvents", content: underwaterBuilder.String(), priority: priorityMedium,
+			})
+		} else if len(pkg.Snapshot.RecentUnderwater) > 0 {
+			var underwaterBuilder strings.Builder
+			underwaterBuilder.WriteString("\n=== 水下世界（作者应知晓但不直接写入正文的背景）===\n")
+			for _, event := range pkg.Snapshot.RecentUnderwater {
+				if strings.TrimSpace(event) == "" {
+					continue
+				}
+				underwaterBuilder.WriteString(fmt.Sprintf("- %s\n", event))
+			}
+			sections = append(sections, promptSection{
+				name: "UnderwaterEvents", content: underwaterBuilder.String(), priority: priorityMedium,
+			})
 		}
-		sections = append(sections, promptSection{
-			name: "UnderwaterEvents", content: underwaterBuilder.String(), priority: priorityMedium,
-		})
-	}
 
 	// LOW: OpenConsequences
 	var consequencesBuilder strings.Builder

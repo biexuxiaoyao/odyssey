@@ -329,6 +329,19 @@ func NewPluginWithConfig(cfg Config) *Plugin {
 			p.weProvider = adapter.NewTickLiteAdapter(
 				p.worldEngineDB, p.worldEngineProject, compiledDir, p.weTimeout,
 			)
+			// Wire up optional paths for refined snapshot queries.
+			if ada, ok := p.weProvider.(*adapter.TickLiteWorldEngineProvider); ok {
+				pn := filepath.Join(p.novelDataDir, "packs", "novel")
+				if ctr := filepath.Join(pn, "chapter_tick_ranges.json"); fileExists(ctr) {
+					ada.ChapterTickRangesPath = ctr
+				}
+				if cal := filepath.Join(pn, "calendar_context.json"); fileExists(cal) {
+					ada.CalendarFilePath = cal
+				}
+				if cc := filepath.Join(p.novelDataDir, "chapter_context"); dirExists(cc) {
+					ada.ChapterContextDir = cc
+				}
+			}
 		default:
 			p.weProvider = adapter.NewWorldEngineAdapter(
 				p.worldEngineDB, p.worldEngineProject, p.weTimeout, p.novelDataDir,
@@ -2073,4 +2086,14 @@ func (p *Plugin) configureWorldEngineCommand(cmd *exec.Cmd) {
 	cmd.Dir = p.worldEngineProject
 	// Only set UV_CACHE_DIR when explicitly configured; otherwise let uv use its default.
 	// Writing to world-engine/.cache/uv causes sandbox permission errors in tests.
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }

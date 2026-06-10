@@ -29,11 +29,14 @@ import (
 //	    120 * time.Second,
 //	)
 type TickLiteWorldEngineProvider struct {
-	DBPath      string
-	ProjectPath string
-	CompiledDir string
-	Timeout     time.Duration
-	UVCacheDir  string // optional
+	DBPath              string
+	ProjectPath         string
+	CompiledDir         string
+	ChapterTickRangesPath string // optional: path to chapter_tick_ranges.json
+	ChapterContextDir   string // optional: path to compiled chapter_context/
+	CalendarFilePath    string // optional: path to calendar_context.json
+	Timeout             time.Duration
+	UVCacheDir          string // optional
 }
 
 // NewTickLiteAdapter creates a TickLiteWorldEngineProvider.
@@ -127,11 +130,29 @@ func (a *TickLiteWorldEngineProvider) Initialize(ctx context.Context) (*WorldIni
 		EventCount int   `json:"event_count"`
 	}
 
-	// One-shot: init + run to 500 ticks.
+	// Determine max tick from chapter_tick_ranges.json if available.
+	maxTick := 500 // fallback
+	if a.ChapterTickRangesPath != "" {
+		if data, err := os.ReadFile(a.ChapterTickRangesPath); err == nil {
+			var ranges struct {
+				Chapters []struct {
+					TickEnd int `json:"tick_end"`
+				} `json:"chapters"`
+			}
+			if json.Unmarshal(data, &ranges) == nil {
+				for _, r := range ranges.Chapters {
+					if r.TickEnd > maxTick {
+						maxTick = r.TickEnd
+					}
+				}
+			}
+		}
+	}
+	runTo := fmt.Sprintf("%d", maxTick)
 	err := a.runScript(ctx, &result, "init",
 		"--world-seed", a.CompiledDir,
 		"--db", a.DBPath,
-		"--run-to", "500",
+		"--run-to", runTo,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("tick-lite init: %w", err)
@@ -167,6 +188,15 @@ func (a *TickLiteWorldEngineProvider) QueryWorldSnapshot(ctx context.Context, ch
 	}
 	for _, pid := range povIDs {
 		args = append(args, "--pov", pid)
+	if a.ChapterTickRangesPath != "" {
+		args = append(args, "--chapter-tick-ranges", a.ChapterTickRangesPath)
+	}
+	if a.CalendarFilePath != "" {
+		args = append(args, "--calendar-file", a.CalendarFilePath)
+	}
+	if a.ChapterContextDir != "" {
+		args = append(args, "--chapter-context-file", a.ChapterContextDir)
+	}
 	}
 
 

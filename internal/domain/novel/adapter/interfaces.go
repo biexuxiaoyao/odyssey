@@ -70,6 +70,10 @@ type WorldSnapshot struct {
 		ActorID     string `json:"actor_id"`
 	} `json:"forbidden_facts"`
 	RecentUnderwater []string `json:"recent_underwater"`
+	// RefinedUnderwater holds the refined (deduped, narrative-tagged) events.
+	RefinedUnderwater []string `json:"refined_underwater"`
+	// ChangeSummary holds the world-state change summary for change-grain chapters.
+	ChangeSummary []string `json:"change_summary"`
 	CharacterStates  []struct {
 		CharacterID       string   `json:"character_id"`
 		Name              string   `json:"name"`
